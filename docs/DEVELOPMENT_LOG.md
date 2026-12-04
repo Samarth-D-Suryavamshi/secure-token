@@ -35,6 +35,7 @@
 - Added all six context classifications with provenance and evidence-backed reasons.
 - Added Git HEAD/dirty capture and pre/post file manifests, including deleted files.
 - Added memory conflict and approved-requirement precedence reconstruction.
+- Phase 1 implementation commit: `246527f764c2847a5874db0035484224f2fc847e`.
 - Added migration revision `a87b8a2662f2_complete_modules_01_and_02`.
 
 - Reconciled v2.0 source documents and recorded discrepancies.
