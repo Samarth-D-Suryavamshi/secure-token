@@ -1,0 +1,411 @@
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def uuid_string() -> str:
+    return str(uuid.uuid4())
+
+
+class UserAccount(Base):
+    __tablename__ = "user_account"
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="USER")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Project(Base):
+    __tablename__ = "project"
+    project_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    owner_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    repository_path: Mapped[str] = mapped_column(Text, nullable=False)
+    is_authorized: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectRevision(Base):
+    __tablename__ = "project_revision"
+    revision_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    git_head: Mapped[str | None] = mapped_column(String(64))
+    dirty_status: Mapped[bool] = mapped_column(Boolean, default=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Task(Base):
+    __tablename__ = "task"
+    task_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    raw_request: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(String(32), default="CREATED")
+    final_outcome: Mapped[str | None] = mapped_column(String(32))
+    correction_budget_total: Mapped[int] = mapped_column(Integer, default=3)
+    correction_budget_used: Mapped[int] = mapped_column(Integer, default=0)
+    max_task_tokens: Mapped[int] = mapped_column(BigInteger, default=100000)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Requirement(Base):
+    __tablename__ = "requirement"
+    requirement_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    stable_identifier: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RequirementVersion(Base):
+    __tablename__ = "requirement_version"
+    requirement_version_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    requirement_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirement.requirement_id"), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    readiness_state: Mapped[str] = mapped_column(String(2), nullable=False)
+    approval_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    formal_spec_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    assumptions_json: Mapped[list] = mapped_column(JSON, default=list)
+    requirement_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    supersedes_version_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    __table_args__ = (
+        UniqueConstraint("requirement_id", "version_no"),
+        CheckConstraint("readiness_state IN ('R0','R1','R2')"),
+        CheckConstraint("approval_state IN ('PENDING','APPROVED','REJECTED')"),
+    )
+
+
+class AcceptanceCriterion(Base):
+    __tablename__ = "acceptance_criterion"
+    criterion_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    requirement_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"), nullable=False)
+    criterion_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    criticality: Mapped[str] = mapped_column(String(16), nullable=False)
+    __table_args__ = (CheckConstraint("criticality IN ('MANDATORY','CRITICAL','HIGH','NORMAL','OPTIONAL')"),)
+
+
+class ProjectContextItem(Base):
+    __tablename__ = "project_context_item"
+    item_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    freshness_state: Mapped[str] = mapped_column(String(16), nullable=False)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ContextSnapshot(Base):
+    __tablename__ = "context_snapshot"
+    context_snapshot_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    root_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    git_head: Mapped[str | None] = mapped_column(String(64))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ContextSnapshotItem(Base):
+    __tablename__ = "context_snapshot_item"
+    snapshot_item_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    context_snapshot_id: Mapped[str] = mapped_column(String(36), ForeignKey("context_snapshot.context_snapshot_id"), nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class MemoryEntry(Base):
+    __tablename__ = "memory_entry"
+    memory_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    selection_status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectSnapshot(Base):
+    __tablename__ = "project_snapshot"
+    project_snapshot_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    parent_snapshot_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("project_snapshot.project_snapshot_id"))
+    snapshot_kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    manifest_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChangeManifest(Base):
+    __tablename__ = "change_manifest"
+    manifest_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    before_snapshot_id: Mapped[str] = mapped_column(String(36), ForeignKey("project_snapshot.project_snapshot_id"), nullable=False)
+    after_snapshot_id: Mapped[str] = mapped_column(String(36), ForeignKey("project_snapshot.project_snapshot_id"), nullable=False)
+    manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class WorkflowExecution(Base):
+    __tablename__ = "workflow_execution"
+    execution_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    requirement_version_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"))
+    pre_snapshot_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("project_snapshot.project_snapshot_id"))
+    state: Mapped[str] = mapped_column(String(32), default="CREATED")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExecutionEvent(Base):
+    __tablename__ = "execution_event"
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ModelCall(Base):
+    __tablename__ = "model_call"
+    model_call_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    execution_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_hash: Mapped[str | None] = mapped_column(String(64))
+    raw_usage_json: Mapped[dict | None] = mapped_column(JSON)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+
+
+class TokenUsageSnapshot(Base):
+    __tablename__ = "token_usage_snapshot"
+    usage_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False)
+    usage_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    usage_provenance: Mapped[str] = mapped_column(String(32), nullable=False)
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    total_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    breakdown_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    normalization_version: Mapped[str] = mapped_column(String(32), default="norm-v1.2")
+
+
+class EvaluationRun(Base):
+    __tablename__ = "evaluation_run"
+    evaluation_run_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CriterionEvaluation(Base):
+    __tablename__ = "criterion_evaluation"
+    criterion_evaluation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    evaluation_run_id: Mapped[str] = mapped_column(String(36), ForeignKey("evaluation_run.evaluation_run_id"), nullable=False)
+    criterion_id: Mapped[str] = mapped_column(String(36), ForeignKey("acceptance_criterion.criterion_id"), nullable=False)
+    result_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    evidence_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class EvaluationDimensionResult(Base):
+    __tablename__ = "evaluation_dimension_result"
+    dimension_result_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    evaluation_run_id: Mapped[str] = mapped_column(String(36), ForeignKey("evaluation_run.evaluation_run_id"), nullable=False)
+    dimension: Mapped[str] = mapped_column(String(64), nullable=False)
+    score: Mapped[Decimal] = mapped_column(Numeric(9, 6), nullable=False)
+    evidence_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class EvidenceArtifact(Base):
+    __tablename__ = "evidence_artifact"
+    artifact_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    artifact_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FailureInvestigation(Base):
+    __tablename__ = "failure_investigation"
+    investigation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FailureCause(Base):
+    __tablename__ = "failure_cause"
+    cause_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    investigation_id: Mapped[str] = mapped_column(String(36), ForeignKey("failure_investigation.investigation_id"), nullable=False)
+    attribution_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    cause_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    cause_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+    evidence_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CorrectionAttempt(Base):
+    __tablename__ = "correction_attempt"
+    attempt_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    repair_prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PolicyVersion(Base):
+    __tablename__ = "policy_version"
+    policy_version_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    policy_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    config_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Claim(Base):
+    __tablename__ = "claim"
+    claim_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    evidence_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="SUBMITTED")
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (CheckConstraint("is_simulated = 1"),)
+
+
+class ClaimInteraction(Base):
+    __tablename__ = "claim_interaction"
+    interaction_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claim.claim_id"), nullable=False)
+    actor: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Investigation(Base):
+    __tablename__ = "investigation"
+    investigation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claim.claim_id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="OPEN")
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Finding(Base):
+    __tablename__ = "finding"
+    finding_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    investigation_id: Mapped[str] = mapped_column(String(36), ForeignKey("investigation.investigation_id"), nullable=False)
+    finding_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    attribution_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    evidence_hashes_json: Mapped[list] = mapped_column(JSON, default=list)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class PricingSchedule(Base):
+    __tablename__ = "pricing_schedule"
+    schedule_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    schedule_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class PricingRate(Base):
+    __tablename__ = "pricing_rate"
+    rate_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    schedule_id: Mapped[str] = mapped_column(String(36), ForeignKey("pricing_schedule.schedule_id"), nullable=False)
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    rate_per_million: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Calculation(Base):
+    __tablename__ = "calculation"
+    calculation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claim.claim_id"), nullable=False)
+    policy_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("policy_version.policy_version_id"), nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class CalculationLine(Base):
+    __tablename__ = "calculation_line"
+    line_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    calculation_id: Mapped[str] = mapped_column(String(36), ForeignKey("calculation.calculation_id"), nullable=False)
+    model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class InsurancePool(Base):
+    __tablename__ = "insurance_pool"
+    pool_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    balance: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False, default=Decimal(0))
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class PoolLedgerEntry(Base):
+    __tablename__ = "pool_ledger_entry"
+    entry_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    pool_id: Mapped[str] = mapped_column(String(36), ForeignKey("insurance_pool.pool_id"), nullable=False)
+    claim_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("claim.claim_id"))
+    entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Wallet(Base):
+    __tablename__ = "wallet"
+    wallet_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False, unique=True)
+    balance: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False, default=Decimal(0))
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class WalletLedgerEntry(Base):
+    __tablename__ = "wallet_ledger_entry"
+    entry_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    wallet_id: Mapped[str] = mapped_column(String(36), ForeignKey("wallet.wallet_id"), nullable=False)
+    claim_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("claim.claim_id"))
+    entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -1,0 +1,11 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: sqlite:///./secure_token.db
+      SANDBOX_NETWORK_DISABLED: "true"
+    volumes:
+      - ./secure_token.db:/app/secure_token.db
+      - ./artifacts:/app/artifacts

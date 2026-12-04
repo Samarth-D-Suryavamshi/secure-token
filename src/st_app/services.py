@@ -1,0 +1,179 @@
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from .models import (
+    AcceptanceCriterion,
+    CriterionEvaluation,
+    ProjectSnapshot,
+    RequirementVersion,
+    Task,
+)
+
+SECRET_PATTERNS = (
+    "api[_-]?key",
+    "password",
+    "secret",
+    "private[_-]?key",
+    "access[_-]?token",
+)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def canonical_requirement_hash(
+    title: str,
+    description: str,
+    priority: str,
+    formal_spec_json: dict,
+    assumptions_json: list,
+    acceptance_criteria: list,
+) -> str:
+    payload = {
+        "title": title,
+        "description": description,
+        "priority": priority,
+        "formal_spec_json": formal_spec_json,
+        "assumptions_json": assumptions_json,
+        "acceptance_criteria": acceptance_criteria,
+    }
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256_bytes(canonical.encode("utf-8"))
+
+
+def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
+    root = root.resolve()
+    items: list[dict] = []
+    if not root.exists() or not root.is_dir():
+        return sha256_bytes(b"missing"), items
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        if any(part.startswith(".") for part in Path(relative).parts):
+            continue
+        if relative.startswith(("node_modules/", "dist/", "build/", ".venv/", "venv/")):
+            continue
+        try:
+            content = path.read_bytes()
+        except OSError:
+            continue
+        lowered = content.decode("utf-8", errors="ignore").lower()
+        if any(marker in lowered for marker in SECRET_PATTERNS):
+            content = b"[REDACTED SECRET]"
+        items.append({"path": relative, "sha256": sha256_bytes(content)})
+    root_payload = json.dumps(items, sort_keys=True, separators=(",", ":")).encode()
+    return sha256_bytes(root_payload), items
+
+
+def normalize_usage(provider: str, raw_usage: dict | None) -> dict:
+    if not raw_usage:
+        return {
+            "usage_status": "NOT_REPORTED",
+            "usage_provenance": "PROVIDER_NOT_REPORTED",
+            "input_tokens": None,
+            "output_tokens": None,
+            "total_tokens": None,
+            "breakdown_json": {},
+        }
+    provider = provider.lower()
+    if provider == "anthropic":
+        uncached = raw_usage.get("input_tokens")
+        cached_read = raw_usage.get("cache_read_input_tokens")
+        cache_write = raw_usage.get("cache_creation_input_tokens")
+        if uncached is None and cached_read is None and cache_write is None:
+            input_tokens = None
+        else:
+            input_tokens = (uncached or 0) + (cached_read or 0) + (cache_write or 0)
+        output_tokens = raw_usage.get("output_tokens")
+    else:
+        input_tokens = raw_usage.get("prompt_tokens")
+        output_tokens = raw_usage.get("completion_tokens")
+    if input_tokens is None or output_tokens is None:
+        status = "NOT_REPORTED"
+        provenance = "PARTIALLY_PROVIDER_REPORTED"
+    elif input_tokens == 0 and output_tokens == 0:
+        status = "ZERO"
+        provenance = "PROVIDER_REPORTED"
+    else:
+        status = "REPORTED"
+        provenance = "PROVIDER_REPORTED"
+    total = None if input_tokens is None or output_tokens is None else input_tokens + output_tokens
+    return {
+        "usage_status": status,
+        "usage_provenance": provenance,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total,
+        "breakdown_json": raw_usage,
+    }
+
+
+def fixed_route(policy: str, task_features: dict) -> dict:
+    experimental = policy != "fixed"
+    model_id = "local/qwen" if task_features.get("prefer_local") else "mock-central-model"
+    provider_id = "ollama" if task_features.get("prefer_local") else "openai-compatible"
+    return {
+        "policy": policy,
+        "model_id": model_id,
+        "provider_id": provider_id,
+        "experimental": experimental,
+    }
+
+
+def hard_gate(db: Session, evaluation_run_id: str) -> str:
+    rows = db.query(CriterionEvaluation).filter(
+        CriterionEvaluation.evaluation_run_id == evaluation_run_id
+    ).all()
+    for result in rows:
+        criterion = db.get(AcceptanceCriterion, result.criterion_id)
+        if (
+            criterion
+            and criterion.criticality in {"MANDATORY", "CRITICAL"}
+            and result.result_status in {"FAIL", "CONFLICTING", "INCONCLUSIVE", "NOT_ASSESSED"}
+        ):
+            return "INCONCLUSIVE" if result.result_status != "FAIL" else "FAIL"
+    return "PASS" if rows else "NOT_ASSESSED"
+
+
+def core_evidence_hash(
+    task: Task,
+    requirement_version: RequirementVersion | None,
+    pre_snapshot: ProjectSnapshot | None,
+) -> str:
+    payload = {
+        "task_id": task.task_id,
+        "raw_request": task.raw_request,
+        "requirement_version_id": (
+            requirement_version.requirement_version_id if requirement_version else None
+        ),
+        "requirement_hash": requirement_version.requirement_hash if requirement_version else None,
+        "pre_snapshot_hash": pre_snapshot.snapshot_hash if pre_snapshot else None,
+    }
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256_bytes(canonical.encode("utf-8"))
+
+
+def restricted_command(command: list[str], cwd: Path, timeout: int = 300) -> dict:
+    resolved_cwd = cwd.resolve()
+    if not resolved_cwd.exists():
+        raise ValueError("authorized workspace does not exist")
+    completed = subprocess.run(
+        command,
+        cwd=resolved_cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    return {
+        "returncode": completed.returncode,
+        "stdout": completed.stdout,
+        "stderr": completed.stderr,
+        "isolation_level": "RESTRICTED_PROCESS",
+    }

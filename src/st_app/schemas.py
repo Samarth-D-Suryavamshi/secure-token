@@ -1,0 +1,113 @@
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectCreate(ORMModel):
+    owner_user_id: str
+    name: str = Field(min_length=1)
+    repository_path: str = Field(min_length=1)
+    is_authorized: bool = False
+
+
+class ProjectOut(ORMModel):
+    project_id: str
+    owner_user_id: str
+    name: str
+    repository_path: str
+    is_authorized: bool
+    created_at: datetime
+
+
+class TaskCreate(ORMModel):
+    project_id: str
+    user_id: str
+    raw_request: str = Field(min_length=1)
+    correction_budget_total: int = Field(default=3, ge=0, le=100)
+    max_task_tokens: int = Field(default=100000, ge=1)
+
+
+class TaskOut(ORMModel):
+    task_id: str
+    project_id: str
+    user_id: str
+    raw_request: str
+    state: str
+    final_outcome: str | None
+    correction_budget_total: int
+    correction_budget_used: int
+    max_task_tokens: int
+    created_at: datetime
+
+
+class RequirementDraft(ORMModel):
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    readiness_state: Literal["R0", "R1", "R2"] = "R1"
+    formal_spec_json: dict[str, Any] = Field(default_factory=dict)
+    assumptions_json: list[str] = Field(default_factory=list)
+    acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
+
+
+class RequirementVersionOut(ORMModel):
+    requirement_version_id: str
+    requirement_id: str
+    version_no: int
+    readiness_state: str
+    approval_state: str
+    description: str
+    formal_spec_json: dict[str, Any]
+    assumptions_json: list[str]
+    requirement_hash: str
+    supersedes_version_id: str | None
+    approved_at: datetime | None
+    approved_by_user_id: str | None
+
+
+class ApprovalRequest(ORMModel):
+    approved_by: str = Field(min_length=1)
+
+
+class ContextSnapshotOut(ORMModel):
+    context_snapshot_id: str
+    project_id: str
+    root_hash: str
+    git_head: str | None
+    captured_at: datetime
+
+
+class RoutingRequest(ORMModel):
+    execution_class: Literal["CENTRAL", "LOCAL"] = "CENTRAL"
+    task_features: dict[str, Any] = Field(default_factory=dict)
+    policy: Literal["fixed", "cost_transfer"] = "fixed"
+
+
+class RoutingOut(ORMModel):
+    policy: str
+    model_id: str
+    provider_id: str
+    experimental: bool
+
+
+class EvaluationRequest(ORMModel):
+    task_id: str
+    execution_id: str
+    results: dict[str, str] = Field(default_factory=dict)
+
+
+class CriterionResultOut(ORMModel):
+    criterion_id: str
+    criticality: str
+    result_status: str
+
+
+class ClaimCreate(ORMModel):
+    user_id: str
+    task_id: str
+    idempotency_key: str = Field(min_length=1)
+    evidence_hash: str = Field(min_length=64, max_length=64)
