@@ -44,6 +44,7 @@
 - Fixed latest approved requirement selection for snapshots and evidence.
 - Added regex secret redaction and explicit symlink EXCLUDED handling.
 - Phase 1.1 full suite: 56 passed, 1 skipped, 82.20% coverage.
+- Phase 1.1 implementation commit: `774fee02c1582e27feb9f1749b888f36bb3edb9f`.
 
 - Reconciled v2.0 source documents and recorded discrepancies.
 - Added FastAPI/SQLAlchemy backend and 37 explicitly named database models.
