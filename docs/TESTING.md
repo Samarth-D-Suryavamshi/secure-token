@@ -11,6 +11,10 @@ npm run build
 
 Latest automated result:
 
-- 28 backend tests passed
-- 81.89% measured coverage
+- 50 backend tests passed
+- 80.12% measured coverage
 - Frontend production build passed
+- Frontend lint passed with 9 Fast Refresh warnings and no errors
+- Ruff passed
+- `pip check` passed
+- Alembic upgrade/downgrade/re-upgrade integration test passed

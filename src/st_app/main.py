@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,16 +11,24 @@ from sqlalchemy.orm import Session
 from .database import get_db, verify_migrations
 from .models import (
     AcceptanceCriterion,
+    ChangeManifest,
+    ChangeManifestEntry,
     Claim,
+    ClarificationAnswer,
+    ClarificationQuestion,
     ContextSnapshot,
     ContextSnapshotItem,
     CriterionEvaluation,
     EvaluationRun,
     InsurancePool,
+    MemoryEntry,
     PoolLedgerEntry,
     Project,
+    ProjectContextItem,
     ProjectSnapshot,
     Requirement,
+    RequirementFinding,
+    RequirementTransition,
     RequirementVersion,
     Task,
     UserAccount,
@@ -31,22 +39,32 @@ from .models import (
 from .schemas import (
     ApprovalRequest,
     ClaimCreate,
+    ClarificationAnswerCreate,
+    ClarificationQuestionCreate,
+    ContextClassificationUpdate,
     ContextSnapshotOut,
     EvaluationRequest,
     ProjectCreate,
     ProjectOut,
+    RejectionCreate,
     RequirementDraft,
+    RequirementFindingCreate,
     RequirementVersionOut,
     RoutingOut,
     RoutingRequest,
+    SuccessorVersionCreate,
     TaskCreate,
     TaskOut,
 )
 from .services import (
+    analyze_requirement_text,
+    assess_readiness,
     canonical_requirement_hash,
     core_evidence_hash,
     fixed_route,
+    git_repository_state,
     hard_gate,
+    manifest_hash,
     snapshot_directory,
 )
 
@@ -128,13 +146,25 @@ def create_requirement(task_id: str, payload: RequirementDraft, db: Session = De
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
-    requirement = Requirement(
-        task_id=task_id,
-        stable_identifier=f"REQ-{task_id[:8].upper()}",
-        title=payload.title,
-    )
-    db.add(requirement)
-    db.flush()
+    requirement = db.scalars(
+        select(Requirement).where(Requirement.task_id == task_id)
+    ).first()
+    if requirement is None:
+        requirement = Requirement(
+            task_id=task_id,
+            stable_identifier=f"REQ-{task_id[:8].upper()}",
+            title=payload.title,
+        )
+        db.add(requirement)
+        db.flush()
+    else:
+        latest = db.scalars(
+            select(RequirementVersion).where(
+                RequirementVersion.requirement_id == requirement.requirement_id
+            ).order_by(RequirementVersion.version_no.desc())
+        ).first()
+        if latest and latest.approval_state == "APPROVED":
+            raise HTTPException(409, "use the successor-version endpoint to modify an approved requirement")
     existing = db.scalars(
         select(RequirementVersion).where(RequirementVersion.requirement_id == requirement.requirement_id)
     ).all()
@@ -161,6 +191,26 @@ def create_requirement(task_id: str, payload: RequirementDraft, db: Session = De
     )
     db.add(version)
     db.flush()
+    for finding_data in analyze_requirement_text(
+        payload.description,
+        payload.formal_spec_json,
+        criteria_json,
+    ):
+        finding = RequirementFinding(
+            requirement_version_id=version.requirement_version_id,
+            **finding_data,
+        )
+        db.add(finding)
+        db.flush()
+        db.add(ClarificationQuestion(
+            requirement_version_id=version.requirement_version_id,
+            finding_id=finding.finding_id,
+            question=f"Please clarify: {finding.description}",
+            status="OPEN",
+        ))
+    db.flush()
+    readiness = assess_readiness(db, version.requirement_version_id)
+    version.readiness_state = readiness
     for index, criterion in enumerate(criteria_json, start=1):
         db.add(
             AcceptanceCriterion(
@@ -174,6 +224,258 @@ def create_requirement(task_id: str, payload: RequirementDraft, db: Session = De
     db.commit()
     db.refresh(version)
     return version
+
+
+@app.post("/api/requirements/{version_id}/findings")
+def add_requirement_finding(
+    version_id: str,
+    payload: RequirementFindingCreate,
+    db: Session = Depends(get_db),
+):
+    version = db.get(RequirementVersion, version_id)
+    if not version:
+        raise HTTPException(404, "requirement version not found")
+    if version.approval_state == "APPROVED":
+        raise HTTPException(409, "approved requirement versions are immutable")
+    finding = RequirementFinding(
+        requirement_version_id=version_id,
+        finding_type=payload.finding_type,
+        category=payload.category,
+        description=payload.description,
+        source_span=payload.source_span,
+        resolved=payload.resolved,
+        evidence_json=payload.evidence_json,
+    )
+    db.add(finding)
+    db.flush()
+    version.readiness_state = assess_readiness(db, version_id)
+    db.commit()
+    db.refresh(finding)
+    return finding
+
+
+@app.post("/api/requirements/{version_id}/questions")
+def add_clarification_question(
+    version_id: str,
+    payload: ClarificationQuestionCreate,
+    db: Session = Depends(get_db),
+):
+    version = db.get(RequirementVersion, version_id)
+    if not version:
+        raise HTTPException(404, "requirement version not found")
+    actor = db.get(UserAccount, payload.actor_user_id)
+    if not actor:
+        raise HTTPException(404, "clarifying user not found")
+    requirement = db.get(Requirement, version.requirement_id)
+    task = db.get(Task, requirement.task_id)
+    project = db.get(Project, task.project_id)
+    if project.owner_user_id != payload.actor_user_id:
+        raise HTTPException(403, "clarifying user does not own the task project")
+    if version.approval_state == "APPROVED":
+        raise HTTPException(409, "approved requirement versions are immutable")
+    if payload.finding_id:
+        finding = db.get(RequirementFinding, payload.finding_id)
+        if not finding or finding.requirement_version_id != version_id:
+            raise HTTPException(409, "finding does not belong to this requirement version")
+    question = ClarificationQuestion(
+        requirement_version_id=version_id,
+        finding_id=payload.finding_id,
+        question=payload.question,
+        status="OPEN",
+    )
+    db.add(question)
+    db.flush()
+    version.readiness_state = "R0"
+    db.add(RequirementTransition(
+        requirement_version_id=version_id,
+        transition_type="CLARIFICATION",
+        actor_user_id=payload.actor_user_id,
+        prior_state=version.readiness_state,
+        resulting_state="R0",
+    ))
+    db.commit()
+    db.refresh(question)
+    return question
+
+
+@app.post("/api/requirements/questions/{question_id}/answers")
+def answer_clarification_question(
+    question_id: str,
+    payload: ClarificationAnswerCreate,
+    db: Session = Depends(get_db),
+):
+    question = db.get(ClarificationQuestion, question_id)
+    if not question:
+        raise HTTPException(404, "clarification question not found")
+    user = db.get(UserAccount, payload.answered_by)
+    if not user:
+        raise HTTPException(404, "answering user not found")
+    version = db.get(RequirementVersion, question.requirement_version_id)
+    if version.approval_state == "APPROVED":
+        raise HTTPException(409, "approved requirement versions are immutable")
+    answer = ClarificationAnswer(
+        question_id=question_id,
+        answer_text=payload.answer_text,
+        answered_by_user_id=payload.answered_by,
+    )
+    db.add(answer)
+    question.status = "ANSWERED"
+    if question.finding_id:
+        finding = db.get(RequirementFinding, question.finding_id)
+        if finding:
+            finding.resolved = True
+    db.flush()
+    version.readiness_state = assess_readiness(db, version.requirement_version_id)
+    db.add(RequirementTransition(
+        requirement_version_id=version.requirement_version_id,
+        transition_type="CLARIFICATION",
+        actor_user_id=payload.answered_by,
+        prior_state="R0",
+        resulting_state=version.readiness_state,
+        reason=payload.answer_text,
+    ))
+    db.commit()
+    db.refresh(answer)
+    return answer
+
+
+@app.get("/api/requirements/{version_id}/findings")
+def list_requirement_findings(version_id: str, db: Session = Depends(get_db)):
+    return db.scalars(
+        select(RequirementFinding).where(
+            RequirementFinding.requirement_version_id == version_id
+        ).order_by(RequirementFinding.created_at.asc())
+    ).all()
+
+
+@app.get("/api/requirements/{version_id}/questions")
+def list_clarification_questions(version_id: str, db: Session = Depends(get_db)):
+    return db.scalars(
+        select(ClarificationQuestion).where(
+            ClarificationQuestion.requirement_version_id == version_id
+        ).order_by(ClarificationQuestion.created_at.asc())
+    ).all()
+
+
+@app.get("/api/requirements/questions/{question_id}/answers")
+def list_clarification_answers(question_id: str, db: Session = Depends(get_db)):
+    return db.scalars(
+        select(ClarificationAnswer).where(
+            ClarificationAnswer.question_id == question_id
+        ).order_by(ClarificationAnswer.answered_at.asc())
+    ).all()
+
+
+@app.get("/api/tasks/{task_id}/requirement-versions")
+def list_requirement_versions(task_id: str, db: Session = Depends(get_db)):
+    requirement = db.scalars(
+        select(Requirement).where(Requirement.task_id == task_id)
+    ).first()
+    if not requirement:
+        raise HTTPException(404, "requirement not found")
+    return db.scalars(
+        select(RequirementVersion).where(
+            RequirementVersion.requirement_id == requirement.requirement_id
+        ).order_by(RequirementVersion.version_no.asc())
+    ).all()
+
+
+@app.post("/api/requirements/{version_id}/reject", response_model=RequirementVersionOut)
+def reject_requirement(
+    version_id: str,
+    payload: RejectionCreate,
+    db: Session = Depends(get_db),
+):
+    version = db.get(RequirementVersion, version_id)
+    if not version:
+        raise HTTPException(404, "requirement version not found")
+    if version.approval_state == "APPROVED":
+        raise HTTPException(409, "approved requirement versions are immutable")
+    user = db.get(UserAccount, payload.rejected_by)
+    if not user:
+        raise HTTPException(404, "rejecting user not found")
+    prior = version.approval_state
+    version.approval_state = "REJECTED"
+    version.rejected_at = datetime.now(UTC)
+    version.rejected_by_user_id = payload.rejected_by
+    version.rejection_reason = payload.reason
+    db.add(RequirementTransition(
+        requirement_version_id=version_id,
+        transition_type="REJECTION",
+        actor_user_id=payload.rejected_by,
+        reason=payload.reason,
+        prior_state=prior,
+        resulting_state="REJECTED",
+    ))
+    db.commit()
+    db.refresh(version)
+    return version
+
+
+@app.post("/api/requirements/{version_id}/successor", response_model=RequirementVersionOut)
+def create_successor_version(
+    version_id: str,
+    payload: SuccessorVersionCreate,
+    db: Session = Depends(get_db),
+):
+    source = db.get(RequirementVersion, version_id)
+    if not source:
+        raise HTTPException(404, "requirement version not found")
+    actor = db.get(UserAccount, payload.actor_user_id)
+    if not actor:
+        raise HTTPException(404, "actor user not found")
+    if source.approval_state not in {"APPROVED", "REJECTED", "PENDING"}:
+        raise HTTPException(409, "invalid source approval state")
+    requirement = db.get(Requirement, source.requirement_id)
+    task = db.get(Task, requirement.task_id)
+    project = db.get(Project, task.project_id)
+    if project.owner_user_id != payload.actor_user_id:
+        raise HTTPException(403, "actor does not own the task project")
+    previous_versions = db.scalars(
+        select(RequirementVersion).where(
+            RequirementVersion.requirement_id == source.requirement_id
+        ).order_by(RequirementVersion.version_no.desc())
+    ).all()
+    successor = RequirementVersion(
+        requirement_id=source.requirement_id,
+        version_no=(previous_versions[0].version_no + 1),
+        readiness_state=payload.readiness_state,
+        approval_state="PENDING",
+        description=payload.description,
+        formal_spec_json=payload.formal_spec_json,
+        assumptions_json=payload.assumptions_json,
+        requirement_hash=canonical_requirement_hash(
+            payload.title,
+            payload.description,
+            "M",
+            payload.formal_spec_json,
+            payload.assumptions_json,
+            payload.acceptance_criteria,
+        ),
+        supersedes_version_id=source.requirement_version_id,
+    )
+    db.add(successor)
+    db.flush()
+    for index, criterion in enumerate(payload.acceptance_criteria, start=1):
+        db.add(AcceptanceCriterion(
+            requirement_version_id=successor.requirement_version_id,
+            criterion_code=criterion.get("criterion_code", f"AC-{index}"),
+            description=criterion.get("description", ""),
+            criticality=criterion.get("criticality", "MANDATORY"),
+        ))
+    db.add(RequirementTransition(
+        requirement_version_id=source.requirement_version_id,
+        transition_type="SUCCESSOR",
+        actor_user_id=payload.actor_user_id,
+        reason=payload.reason,
+        prior_state=source.approval_state,
+        resulting_state="PENDING",
+    ))
+    db.flush()
+    successor.readiness_state = assess_readiness(db, successor.requirement_version_id)
+    db.commit()
+    db.refresh(successor)
+    return successor
 
 
 @app.post("/api/requirements/{version_id}/approve", response_model=RequirementVersionOut)
@@ -227,7 +529,12 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
     else:
         raise HTTPException(409, "execution blocked: requirement version is missing")
     root_hash, items = snapshot_directory(Path(project.repository_path), project.project_id)
-    snapshot = ContextSnapshot(project_id=project.project_id, root_hash=root_hash)
+    git_state = git_repository_state(Path(project.repository_path))
+    snapshot = ContextSnapshot(
+        project_id=project.project_id,
+        root_hash=root_hash,
+        git_head=git_state["git_head"],
+    )
     db.add(snapshot)
     db.flush()
     for item in items:
@@ -236,12 +543,32 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
             file_path=item["path"],
             sha256=item["sha256"],
             state="CURRENT",
+            classification="CURRENT",
+            source_uri=str((Path(project.repository_path) / item["path"]).resolve()),
+            observed_revision=git_state["git_head"],
+            redacted=item["redacted"],
+            reason="Secret redacted before hashing" if item["redacted"] else "File discovered in authorized repository snapshot",
+        ))
+        db.add(ProjectContextItem(
+            project_id=project.project_id,
+            file_path=item["path"],
+            sha256=item["sha256"],
+            freshness_state="CURRENT",
+            metadata_json={"git_head": git_state["git_head"]},
+            classification="CURRENT",
+            source_uri=str((Path(project.repository_path) / item["path"]).resolve()),
+            source_timestamp=datetime.now(UTC),
+            observed_revision=git_state["git_head"],
+            redacted=item["redacted"],
+            reason="Secret redacted before hashing" if item["redacted"] else "Repository file captured",
         ))
     pre = ProjectSnapshot(
         task_id=task_id,
         snapshot_kind="PRE",
         snapshot_hash=root_hash,
         manifest_json={"items": items},
+        git_head=git_state["git_head"],
+        git_dirty=git_state["git_dirty"],
     )
     db.add(pre)
     db.flush()
@@ -256,6 +583,204 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(snapshot)
     return snapshot
+
+
+@app.post("/api/tasks/{task_id}/snapshots/post")
+def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    project = db.get(Project, task.project_id)
+    if not project or not project.is_authorized:
+        raise HTTPException(403, "project is not authorized")
+    pre = db.scalars(
+        select(ProjectSnapshot).where(
+            ProjectSnapshot.task_id == task_id,
+            ProjectSnapshot.snapshot_kind == "PRE",
+        ).order_by(ProjectSnapshot.captured_at.desc())
+    ).first()
+    if not pre:
+        raise HTTPException(409, "pre-change snapshot is missing")
+    root_hash, current_items = snapshot_directory(Path(project.repository_path), project.project_id)
+    git_state = git_repository_state(Path(project.repository_path))
+    after = ProjectSnapshot(
+        task_id=task_id,
+        parent_snapshot_id=pre.project_snapshot_id,
+        snapshot_kind="POST",
+        snapshot_hash=root_hash,
+        manifest_json={"items": current_items},
+        git_head=git_state["git_head"],
+        git_dirty=git_state["git_dirty"],
+    )
+    db.add(after)
+    db.flush()
+    before_items = {
+        item["path"]: item["sha256"]
+        for item in pre.manifest_json.get("items", [])
+    }
+    after_items = {
+        item["path"]: item["sha256"]
+        for item in current_items
+    }
+    entries: list[dict] = []
+    for path in sorted(set(before_items) | set(after_items)):
+        before_hash = before_items.get(path)
+        after_hash = after_items.get(path)
+        if before_hash is None:
+            change_type = "ADDED"
+        elif after_hash is None:
+            change_type = "DELETED"
+        elif before_hash == after_hash:
+            change_type = "UNCHANGED"
+        else:
+            change_type = "MODIFIED"
+        entries.append({
+            "file_path": path,
+            "change_type": change_type,
+            "before_sha256": before_hash,
+            "after_sha256": after_hash,
+        })
+    manifest = ChangeManifest(
+        task_id=task_id,
+        before_snapshot_id=pre.project_snapshot_id,
+        after_snapshot_id=after.project_snapshot_id,
+        manifest_hash=manifest_hash(entries),
+        metadata_json={"git_head": git_state["git_head"], "git_dirty": git_state["git_dirty"]},
+    )
+    db.add(manifest)
+    db.flush()
+    for entry in entries:
+        db.add(ChangeManifestEntry(
+            manifest_id=manifest.manifest_id,
+            file_path=entry["file_path"],
+            change_type=entry["change_type"],
+            before_sha256=entry["before_sha256"],
+            after_sha256=entry["after_sha256"],
+        ))
+    db.commit()
+    db.refresh(manifest)
+    return {
+        "manifest_id": manifest.manifest_id,
+        "manifest_hash": manifest.manifest_hash,
+        "before_snapshot_id": pre.project_snapshot_id,
+        "after_snapshot_id": after.project_snapshot_id,
+        "entries": entries,
+    }
+
+
+@app.get("/api/tasks/{task_id}/snapshots")
+def list_task_snapshots(task_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    snapshots = db.scalars(
+        select(ProjectSnapshot).where(
+            ProjectSnapshot.task_id == task_id
+        ).order_by(ProjectSnapshot.captured_at.asc())
+    ).all()
+    return snapshots
+
+
+@app.post("/api/projects/{project_id}/memory")
+def add_project_memory(project_id: str, content: str, actor_user_id: str, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "project not found")
+    if project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own the project")
+    memory = MemoryEntry(
+        project_id=project_id,
+        content=content,
+        selection_status="ACTIVE",
+    )
+    db.add(memory)
+    db.commit()
+    db.refresh(memory)
+    return memory
+
+
+@app.post("/api/projects/{project_id}/memory/{memory_id}/conflict")
+def conflict_project_memory(
+    project_id: str,
+    memory_id: str,
+    reason: str,
+    db: Session = Depends(get_db),
+):
+    memory = db.get(MemoryEntry, memory_id)
+    if not memory or memory.project_id != project_id:
+        raise HTTPException(404, "memory entry not found")
+    memory.conflict_status = "CONFLICTING"
+    memory.conflict_reason = reason
+    memory.selection_status = "REJECTED_CONFLICT"
+    db.commit()
+    db.refresh(memory)
+    return memory
+
+
+@app.post("/api/context-items/{item_id}/classification")
+def classify_context_item(
+    item_id: str,
+    payload: ContextClassificationUpdate,
+    db: Session = Depends(get_db),
+):
+    item = db.get(ProjectContextItem, item_id)
+    if not item:
+        raise HTTPException(404, "context item not found")
+    item.classification = payload.classification
+    item.reason = payload.reason
+    item.source_uri = payload.source_uri
+    item.observed_revision = payload.observed_revision
+    item.redacted = payload.redacted
+    item.metadata_json = {
+        "classification": payload.classification,
+        "reason": payload.reason,
+        "redacted": payload.redacted,
+    }
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.get("/api/tasks/{task_id}/context-reconstruction")
+def reconstruct_task_context(task_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    project = db.get(Project, task.project_id)
+    snapshots = db.scalars(
+        select(ProjectSnapshot).where(ProjectSnapshot.task_id == task_id).order_by(ProjectSnapshot.captured_at.asc())
+    ).all()
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task_id)).first()
+    approved = None
+    if requirement:
+        approved = db.scalars(
+            select(RequirementVersion).where(
+                RequirementVersion.requirement_id == requirement.requirement_id,
+                RequirementVersion.approval_state == "APPROVED",
+                RequirementVersion.readiness_state == "R2",
+            ).order_by(RequirementVersion.version_no.desc())
+        ).first()
+    conflicts = db.scalars(
+        select(MemoryEntry).where(
+            MemoryEntry.project_id == project.project_id,
+            MemoryEntry.conflict_status.in_(["CONFLICTING", "REJECTED_CONFLICT"]),
+        )
+    ).all()
+    return {
+        "approved_requirement": approved,
+        "snapshots": snapshots,
+        "historical_memory": [
+            {
+                "memory_id": memory.memory_id,
+                "content": memory.content,
+                "conflict_status": memory.conflict_status,
+                "conflict_reason": memory.conflict_reason,
+                "precedence": "REJECTED" if memory.selection_status == "REJECTED_CONFLICT" else "SUBORDINATE",
+            }
+            for memory in conflicts
+        ],
+        "precedence_rule": "APPROVED_REQUIREMENT_V1_R2_FIRST",
+    }
 
 
 @app.post("/api/routing/decide", response_model=RoutingOut)

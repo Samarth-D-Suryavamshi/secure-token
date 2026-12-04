@@ -33,3 +33,10 @@
 - Correction/re-regression loop.
 - Append-only telemetry, efficiency reporting, and central/local resource aggregation.
 - Evidence export, historical pricing, pool findings/calculations, reversals, and export-hash verification.
+
+## Phase 1 limitations
+
+- Requirement ambiguity and contradiction analysis are deterministic heuristics, not semantic model analysis.
+- Clarification answer submission updates clarification status and linked finding resolution, but it does not perform a full requirement redraft.
+- Baseline build/test health remains `NOT_RUN`; it is not executed during snapshot creation.
+- Git symlinks are excluded from file snapshots rather than represented as explicit `EXCLUDED` context items.

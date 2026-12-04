@@ -1,12 +1,19 @@
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from src.st_app.database import SessionLocal
 from src.st_app.main import app
-from src.st_app.models import ProjectSnapshot, Requirement, RequirementVersion, Task
-from src.st_app.services import core_evidence_hash
+from src.st_app.models import (
+    ProjectContextItem,
+    ProjectSnapshot,
+    Requirement,
+    RequirementVersion,
+    Task,
+)
+from src.st_app.services import core_evidence_hash, manifest_hash
 
 client = TestClient(app)
 
@@ -72,7 +79,7 @@ def test_health_and_readiness_gate(tmp_path):
             "title": "Lifecycle requirement",
             "description": "The lifecycle must execute under approval.",
             "readiness_state": "R2",
-            "formal_spec_json": {},
+            "formal_spec_json": {"language": "python"},
             "assumptions_json": [],
             "acceptance_criteria": [
                 {
@@ -337,3 +344,326 @@ def test_claim_rejects_wrong_evidence_hash(tmp_path):
         },
     )
     assert response.status_code in {409}
+
+
+def test_clarification_question_and_answer_history(tmp_path):
+    user = client.post("/api/users", params={"display_name": "Clarification User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": "Clarification Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project.json()["project_id"],
+            "user_id": user_id,
+            "raw_request": "Clarify behavior",
+        },
+    )
+    draft = client.post(
+        f"/api/tasks/{task.json()['task_id']}/requirements",
+        json={
+            "title": "Clarification requirement",
+            "description": "A complete behavior",
+            "readiness_state": "R1",
+            "formal_spec_json": {"language": "python"},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {"criterion_code": "AC-1", "description": "Pass", "criticality": "MANDATORY"}
+            ],
+        },
+    )
+    version_id = draft.json()["requirement_version_id"]
+    question = client.post(
+        f"/api/requirements/{version_id}/questions",
+        json={
+            "question": "Which error code is required?",
+            "finding_id": None,
+            "actor_user_id": user_id,
+        },
+    )
+    assert question.status_code == 200
+    question_id = question.json()["question_id"]
+    answer = client.post(
+        f"/api/requirements/questions/{question_id}/answers",
+        json={"answer_text": "Use error code E42.", "answered_by": user_id},
+    )
+    assert answer.status_code == 200
+    history = client.get(f"/api/requirements/questions/{question_id}/answers")
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+    assert history.json()[0]["answer_text"] == "Use error code E42."
+
+
+def test_approved_mutation_attempt_is_blocked_and_successor_lineage_is_preserved(tmp_path):
+    user = client.post("/api/users", params={"display_name": "Lineage User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": "Lineage Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project.json()["project_id"],
+            "user_id": user_id,
+            "raw_request": "Preserve requirement lineage",
+        },
+    )
+    task_id = task.json()["task_id"]
+    draft = client.post(
+        f"/api/tasks/{task_id}/requirements",
+        json={
+            "title": "Stable requirement",
+            "description": "Implement exact behavior",
+            "readiness_state": "R2",
+            "formal_spec_json": {"language": "python"},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {"criterion_code": "AC-1", "description": "Tests pass", "criticality": "MANDATORY"}
+            ],
+        },
+    )
+    source = draft.json()
+    approved = client.post(
+        f"/api/requirements/{source['requirement_version_id']}/approve",
+        json={"approved_by": user_id},
+    )
+    assert approved.status_code == 200
+
+    mutation = client.post(
+        f"/api/requirements/{source['requirement_version_id']}/findings",
+        json={
+            "finding_type": "AMBIGUITY",
+            "category": "UNRESOLVED",
+            "description": "Mutation attempt",
+        },
+    )
+    assert mutation.status_code == 409
+
+    successor = client.post(
+        f"/api/requirements/{source['requirement_version_id']}/successor",
+        json={
+            "title": "Stable requirement",
+            "description": "Implement exact behavior with a successor edit",
+            "readiness_state": "R2",
+            "formal_spec_json": {"language": "python", "edition": 2},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {"criterion_code": "AC-1", "description": "Tests pass", "criticality": "MANDATORY"}
+            ],
+            "actor_user_id": user_id,
+            "reason": "Requirement changed after approval",
+        },
+    )
+    assert successor.status_code == 200
+    successor_json = successor.json()
+    assert successor_json["approval_state"] == "PENDING"
+    assert successor_json["supersedes_version_id"] == source["requirement_version_id"]
+
+
+def test_rejection_does_not_inherit_approval(tmp_path):
+    user = client.post("/api/users", params={"display_name": "Reject User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": "Reject Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project.json()["project_id"],
+            "user_id": user_id,
+            "raw_request": "Reject draft",
+        },
+    )
+    draft = client.post(
+        f"/api/tasks/{task.json()['task_id']}/requirements",
+        json={
+            "title": "Rejected requirement",
+            "description": "Draft behavior",
+            "readiness_state": "R1",
+            "formal_spec_json": {"language": "python"},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {"criterion_code": "AC-1", "description": "Pass", "criticality": "MANDATORY"}
+            ],
+        },
+    )
+    version_id = draft.json()["requirement_version_id"]
+    rejected = client.post(
+        f"/api/requirements/{version_id}/reject",
+        json={"rejected_by": user_id, "reason": "Requirements are still unclear"},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["approval_state"] == "REJECTED"
+    assert rejected.json()["approved_at"] is None
+
+
+def test_deleted_file_is_manifested_and_hash_verified(tmp_path):
+    (tmp_path / "deleted.txt").write_text("before", encoding="utf-8")
+    user = client.post("/api/users", params={"display_name": "Snapshot User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": "Snapshot Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project.json()["project_id"],
+            "user_id": user_id,
+            "raw_request": "Track deleted file",
+        },
+    )
+    task_id = task.json()["task_id"]
+    draft = client.post(
+        f"/api/tasks/{task_id}/requirements",
+        json={
+            "title": "Snapshot requirement",
+            "description": "Capture file changes",
+            "readiness_state": "R2",
+            "formal_spec_json": {"language": "python"},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {"criterion_code": "AC-1", "description": "Snapshot is complete", "criticality": "MANDATORY"}
+            ],
+        },
+    )
+    version_id = draft.json()["requirement_version_id"]
+    client.post(f"/api/requirements/{version_id}/approve", json={"approved_by": user_id})
+    pre = client.post(f"/api/tasks/{task_id}/snapshot")
+    assert pre.status_code == 200
+
+    (tmp_path / "deleted.txt").unlink()
+    post = client.post(f"/api/tasks/{task_id}/snapshots/post")
+    assert post.status_code == 200
+    body = post.json()
+    deleted = [entry for entry in body["entries"] if entry["change_type"] == "DELETED"]
+    assert deleted
+    assert deleted[0]["before_sha256"]
+    assert deleted[0]["after_sha256"] is None
+    assert len(body["manifest_hash"]) == 64
+    assert manifest_hash(body["entries"]) == body["manifest_hash"]
+    assert body["before_snapshot_id"] != body["after_snapshot_id"]
+
+
+@pytest.mark.parametrize(
+    "classification",
+    ["CURRENT", "STALE", "MISSING", "CONFLICTING", "UNAVAILABLE", "EXCLUDED"],
+)
+def test_context_classifications_are_persisted(tmp_path, classification):
+    user = client.post("/api/users", params={"display_name": f"{classification} User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": f"{classification} Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    db = SessionLocal()
+    item = ProjectContextItem(
+        project_id=project.json()["project_id"],
+        file_path="context.txt",
+        sha256="0" * 64,
+        freshness_state="CURRENT",
+        classification="MISSING",
+        reason="Initial",
+    )
+    db.add(item)
+    db.commit()
+    item_id = item.item_id
+    db.close()
+    response = client.post(
+        f"/api/context-items/{item_id}/classification",
+        json={
+            "classification": classification,
+            "reason": f"Evidence-backed reason for {classification}",
+            "source_uri": str(tmp_path / "context.txt"),
+            "observed_revision": "abc123",
+            "redacted": classification == "EXCLUDED",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["classification"] == classification
+    assert response.json()["reason"]
+
+
+def test_memory_conflict_is_reconstructed_below_approved_requirement(tmp_path):
+    user = client.post("/api/users", params={"display_name": "Memory User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": "Memory Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    project_id = project.json()["project_id"]
+    memory = client.post(
+        f"/api/projects/{project_id}/memory",
+        params={"content": "Historical instruction", "actor_user_id": user_id},
+    )
+    assert memory.status_code == 200
+    conflict = client.post(
+        f"/api/projects/{project_id}/memory/{memory.json()['memory_id']}/conflict",
+        params={"reason": "Contradicts approved requirement"},
+    )
+    assert conflict.status_code == 200
+    assert conflict.json()["conflict_status"] == "CONFLICTING"
+
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project_id,
+            "user_id": user_id,
+            "raw_request": "Precedence test",
+        },
+    )
+    task_id = task.json()["task_id"]
+    draft = client.post(
+        f"/api/tasks/{task_id}/requirements",
+        json={
+            "title": "Approved behavior",
+            "description": "The approved behavior wins",
+            "readiness_state": "R2",
+            "formal_spec_json": {"rule": "current"},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {"criterion_code": "AC-1", "description": "Current requirement passes", "criticality": "MANDATORY"}
+            ],
+        },
+    )
+    version_id = draft.json()["requirement_version_id"]
+    client.post(f"/api/requirements/{version_id}/approve", json={"approved_by": user_id})
+    reconstruction = client.get(f"/api/tasks/{task_id}/context-reconstruction")
+    assert reconstruction.status_code == 200
+    body = reconstruction.json()
+    assert body["approved_requirement"]["approval_state"] == "APPROVED"
+    assert body["historical_memory"][0]["precedence"] == "REJECTED"

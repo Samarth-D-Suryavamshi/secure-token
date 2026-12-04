@@ -29,6 +29,14 @@
 - Frontend build passed; ESLint passed with 9 Fast Refresh/export warnings and no errors.
 - Ruff and `pip check` passed.
 
+### Phase 1 — Requirements and Context Completion
+
+- Added requirement findings, clarification questions/answers, immutable successor lineage, rejection transitions, and reproducibility from findings.
+- Added all six context classifications with provenance and evidence-backed reasons.
+- Added Git HEAD/dirty capture and pre/post file manifests, including deleted files.
+- Added memory conflict and approved-requirement precedence reconstruction.
+- Added migration revision `a87b8a2662f2_complete_modules_01_and_02`.
+
 - Reconciled v2.0 source documents and recorded discrepancies.
 - Added FastAPI/SQLAlchemy backend and 37 explicitly named database models.
 - Generated and applied the SQLite Alembic migration.

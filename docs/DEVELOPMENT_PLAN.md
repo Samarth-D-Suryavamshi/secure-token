@@ -20,3 +20,11 @@ Completed foundation scope:
 - Evaluation execution/criterion relationship checks
 - Pool evidence-hash and ownership checks
 - ESLint 9 flat configuration
+
+## Phase 1 — Requirements and Context
+
+- Persist requirement findings and clarification history.
+- Add immutable successor and rejection transitions.
+- Persist context provenance and all six classifications.
+- Capture Git state and pre/post change manifests.
+- Record memory conflicts and approved-requirement precedence.

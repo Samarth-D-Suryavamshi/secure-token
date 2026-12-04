@@ -111,3 +111,54 @@ class ClaimCreate(ORMModel):
     task_id: str
     idempotency_key: str = Field(min_length=1)
     evidence_hash: str = Field(min_length=64, max_length=64)
+
+
+class RequirementFindingCreate(ORMModel):
+    finding_type: Literal[
+        "AMBIGUITY",
+        "MISSING_INFORMATION",
+        "CONTRADICTION",
+        "UNVERIFIED_ASSUMPTION",
+        "INCOMPLETE_CRITERION",
+        "MISSING_TECHNICAL_CONSTRAINT",
+    ]
+    category: Literal["FACT", "ASSUMPTION", "UNRESOLVED"]
+    description: str = Field(min_length=1)
+    source_span: str | None = None
+    resolved: bool = False
+    evidence_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class ClarificationQuestionCreate(ORMModel):
+    question: str = Field(min_length=1)
+    finding_id: str | None = None
+    actor_user_id: str
+
+
+class ClarificationAnswerCreate(ORMModel):
+    answer_text: str = Field(min_length=1)
+    answered_by: str
+
+
+class SuccessorVersionCreate(ORMModel):
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    readiness_state: Literal["R0", "R1", "R2"] = "R1"
+    formal_spec_json: dict[str, Any] = Field(default_factory=dict)
+    assumptions_json: list[str] = Field(default_factory=list)
+    acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
+    actor_user_id: str
+    reason: str = Field(min_length=1)
+
+
+class RejectionCreate(ORMModel):
+    rejected_by: str
+    reason: str = Field(min_length=1)
+
+
+class ContextClassificationUpdate(ORMModel):
+    classification: Literal["CURRENT", "STALE", "MISSING", "CONFLICTING", "UNAVAILABLE", "EXCLUDED"]
+    reason: str = Field(min_length=1)
+    source_uri: str | None = None
+    observed_revision: str | None = None
+    redacted: bool = False

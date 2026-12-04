@@ -21,7 +21,7 @@ def test_initial_migration_upgrade_downgrade_cycle(tmp_path):
     metadata = set(models.Base.metadata.tables)
     assert metadata <= migrated
     assert "alembic_version" in migrated
-    assert len(metadata) == 37
+    assert len(metadata) == 42
 
     for table_name in metadata:
         assert table_name in migrated

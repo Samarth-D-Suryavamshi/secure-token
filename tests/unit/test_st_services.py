@@ -6,8 +6,10 @@ import pytest
 from src.st_app.providers import OllamaAdapter, OpenAICompatibleAdapter
 from src.st_app.sandbox import run_sandbox
 from src.st_app.services import (
+    analyze_requirement_text,
     canonical_requirement_hash,
     fixed_route,
+    git_repository_state,
     normalize_usage,
     snapshot_directory,
 )
@@ -102,3 +104,45 @@ def test_snapshot_directory_hashes_and_redacts(tmp_path):
     assert len(root_hash) == 64
     assert items[0]["path"] == "source.py"
     assert len(items[0]["sha256"]) == 64
+
+
+def test_requirement_analysis_detects_unresolved_findings():
+    findings = analyze_requirement_text(
+        "The system is maybe ready, but this behavior is unknown.",
+        {},
+        [],
+    )
+    types = {finding["finding_type"] for finding in findings}
+    assert "AMBIGUITY" in types
+    assert "INCOMPLETE_CRITERION" in types
+    assert "MISSING_TECHNICAL_CONSTRAINT" in types
+
+
+def test_git_state_captures_dirty_and_revision(tmp_path):
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "tracked.txt").write_text("baseline", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "tracked.txt"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "-c", "user.name=ST Test", "-c", "user.email=test@example.invalid", "commit", "-m", "baseline"],
+        check=True,
+        capture_output=True,
+    )
+    state = git_repository_state(tmp_path)
+    assert state["git_head"]
+    assert state["git_dirty"] is False
+    (tmp_path / "tracked.txt").write_text("changed", encoding="utf-8")
+    state = git_repository_state(tmp_path)
+    assert state["git_dirty"] is True
+
+
+def test_missing_snapshot_is_explicit(tmp_path):
+    root_hash, items = snapshot_directory(tmp_path / "missing", "project-1")
+    assert len(root_hash) == 64
+    assert items == []
+
+
+def test_partial_usage_remains_not_reported():
+    result = normalize_usage("openai", {"prompt_tokens": 10})
+    assert result["usage_status"] == "NOT_REPORTED"
+    assert result["input_tokens"] == 10
+    assert result["output_tokens"] is None

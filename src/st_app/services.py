@@ -54,6 +54,8 @@ def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
+        if path.is_symlink():
+            continue
         relative = path.relative_to(root).as_posix()
         if any(part.startswith(".") for part in Path(relative).parts):
             continue
@@ -64,9 +66,10 @@ def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
         except OSError:
             continue
         lowered = content.decode("utf-8", errors="ignore").lower()
-        if any(marker in lowered for marker in SECRET_PATTERNS):
+        redacted = any(marker in lowered for marker in SECRET_PATTERNS)
+        if redacted:
             content = b"[REDACTED SECRET]"
-        items.append({"path": relative, "sha256": sha256_bytes(content)})
+        items.append({"path": relative, "sha256": sha256_bytes(content), "redacted": redacted})
     root_payload = json.dumps(items, sort_keys=True, separators=(",", ":")).encode()
     return sha256_bytes(root_payload), items
 
@@ -156,6 +159,112 @@ def core_evidence_hash(
         "pre_snapshot_hash": pre_snapshot.snapshot_hash if pre_snapshot else None,
     }
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256_bytes(canonical.encode("utf-8"))
+
+
+def analyze_requirement_text(description: str, formal_spec_json: dict, acceptance_criteria: list) -> list[dict]:
+    findings: list[dict] = []
+    lowered = description.lower()
+    if not description.strip():
+        findings.append({
+            "finding_type": "MISSING_INFORMATION",
+            "category": "UNRESOLVED",
+            "description": "The requirement description is missing.",
+            "resolved": False,
+        })
+    if any(marker in lowered for marker in ("tbd", "unknown", "maybe", "unclear")):
+        findings.append({
+            "finding_type": "AMBIGUITY",
+            "category": "UNRESOLVED",
+            "description": "The requirement contains an explicit ambiguity marker.",
+            "resolved": False,
+        })
+    if "always" in lowered and "never" in lowered:
+        findings.append({
+            "finding_type": "CONTRADICTION",
+            "category": "UNRESOLVED",
+            "description": "The requirement contains potentially conflicting absolute constraints.",
+            "resolved": False,
+        })
+    if not acceptance_criteria:
+        findings.append({
+            "finding_type": "INCOMPLETE_CRITERION",
+            "category": "UNRESOLVED",
+            "description": "No measurable acceptance criteria were supplied.",
+            "resolved": False,
+        })
+    if not formal_spec_json:
+        findings.append({
+            "finding_type": "MISSING_TECHNICAL_CONSTRAINT",
+            "category": "UNRESOLVED",
+            "description": "Formal technical constraints are not yet specified.",
+            "resolved": False,
+        })
+    return findings
+
+
+def assess_readiness(db: Session, requirement_version_id: str) -> str:
+    from sqlalchemy import select
+
+    from .models import ClarificationQuestion, RequirementFinding
+
+    unresolved = db.scalars(
+        select(RequirementFinding).where(
+            RequirementFinding.requirement_version_id == requirement_version_id,
+            RequirementFinding.resolved.is_(False),
+        )
+    ).all()
+    open_questions = db.scalars(
+        select(ClarificationQuestion).where(
+            ClarificationQuestion.requirement_version_id == requirement_version_id,
+            ClarificationQuestion.status == "OPEN",
+        )
+    ).all()
+    blockers = {
+            "AMBIGUITY",
+            "MISSING_INFORMATION",
+            "CONTRADICTION",
+            "INCOMPLETE_CRITERION",
+            "MISSING_TECHNICAL_CONSTRAINT",
+    }
+    if open_questions or any(finding.finding_type in blockers for finding in unresolved):
+        return "R0"
+    if unresolved:
+        return "R1"
+    return "R2"
+
+
+def git_repository_state(workspace: Path) -> dict:
+    if not workspace.exists():
+        return {"git_head": None, "git_dirty": None, "changed_files": [], "health": "UNAVAILABLE"}
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return {"git_head": None, "git_dirty": None, "changed_files": [], "health": "UNAVAILABLE"}
+    status = subprocess.run(
+        ["git", "-C", str(workspace), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    ).stdout
+    changed_files = [line[3:] for line in status.splitlines() if len(line) > 3]
+    return {
+        "git_head": head,
+        "git_dirty": bool(status.strip()),
+        "changed_files": changed_files,
+        "health": "NOT_RUN",
+    }
+
+
+def manifest_hash(entries: list[dict]) -> str:
+    canonical = json.dumps(entries, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return sha256_bytes(canonical.encode("utf-8"))
 
 

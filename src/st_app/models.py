@@ -77,6 +77,7 @@ class Requirement(Base):
     stable_identifier: Mapped[str] = mapped_column(String(64), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status: Mapped[str] = mapped_column(String(16), default="ACTIVE")
 
 
 class RequirementVersion(Base):
@@ -93,6 +94,9 @@ class RequirementVersion(Base):
     supersedes_version_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (
         UniqueConstraint("requirement_id", "version_no"),
         CheckConstraint("readiness_state IN ('R0','R1','R2')"),
@@ -110,6 +114,57 @@ class AcceptanceCriterion(Base):
     __table_args__ = (CheckConstraint("criticality IN ('MANDATORY','CRITICAL','HIGH','NORMAL','OPTIONAL')"),)
 
 
+class RequirementFinding(Base):
+    __tablename__ = "requirement_finding"
+    finding_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    requirement_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"), nullable=False)
+    finding_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    source_span: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=Decimal(1))
+    resolved: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        CheckConstraint("finding_type IN ('AMBIGUITY','MISSING_INFORMATION','CONTRADICTION','UNVERIFIED_ASSUMPTION','INCOMPLETE_CRITERION','MISSING_TECHNICAL_CONSTRAINT')"),
+        CheckConstraint("category IN ('FACT','ASSUMPTION','UNRESOLVED')"),
+    )
+
+
+class ClarificationQuestion(Base):
+    __tablename__ = "clarification_question"
+    question_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    requirement_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"), nullable=False)
+    finding_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("requirement_finding.finding_id"))
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (CheckConstraint("status IN ('OPEN','ANSWERED','CLOSED')"),)
+
+
+class ClarificationAnswer(Base):
+    __tablename__ = "clarification_answer"
+    answer_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    question_id: Mapped[str] = mapped_column(String(36), ForeignKey("clarification_question.question_id"), nullable=False)
+    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answered_by_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RequirementTransition(Base):
+    __tablename__ = "requirement_transition"
+    transition_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    requirement_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirement_version.requirement_version_id"), nullable=False)
+    transition_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    prior_state: Mapped[str | None] = mapped_column(String(32))
+    resulting_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (CheckConstraint("transition_type IN ('ANALYSIS','CLARIFICATION','EDIT','REJECTION','APPROVAL','SUCCESSOR')"),)
+
+
 class ProjectContextItem(Base):
     __tablename__ = "project_context_item"
     item_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
@@ -118,6 +173,13 @@ class ProjectContextItem(Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     freshness_state: Mapped[str] = mapped_column(String(16), nullable=False)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    classification: Mapped[str] = mapped_column(String(16), default="MISSING")
+    source_uri: Mapped[str | None] = mapped_column(Text)
+    source_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_revision: Mapped[str | None] = mapped_column(String(64))
+    redacted: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (CheckConstraint("classification IN ('CURRENT','STALE','MISSING','CONFLICTING','UNAVAILABLE','EXCLUDED')"),)
 
 
 class ContextSnapshot(Base):
@@ -136,6 +198,12 @@ class ContextSnapshotItem(Base):
     file_path: Mapped[str] = mapped_column(Text, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
+    classification: Mapped[str] = mapped_column(String(16), default="CURRENT")
+    source_uri: Mapped[str | None] = mapped_column(Text)
+    observed_revision: Mapped[str | None] = mapped_column(String(64))
+    redacted: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (CheckConstraint("classification IN ('CURRENT','STALE','MISSING','CONFLICTING','UNAVAILABLE','EXCLUDED')"),)
 
 
 class MemoryEntry(Base):
@@ -145,6 +213,10 @@ class MemoryEntry(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     selection_status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    conflict_status: Mapped[str] = mapped_column(String(16), default="NONE")
+    conflict_reason: Mapped[str | None] = mapped_column(Text)
+    superseded_by_memory_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("memory_entry.memory_id"))
+    __table_args__ = (CheckConstraint("conflict_status IN ('NONE','CONFLICTING','REJECTED_CONFLICT')"),)
 
 
 class ProjectSnapshot(Base):
@@ -156,6 +228,8 @@ class ProjectSnapshot(Base):
     snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     manifest_json: Mapped[dict] = mapped_column(JSON, default=dict)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    git_head: Mapped[str | None] = mapped_column(String(64))
+    git_dirty: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class ChangeManifest(Base):
@@ -166,6 +240,18 @@ class ChangeManifest(Base):
     after_snapshot_id: Mapped[str] = mapped_column(String(36), ForeignKey("project_snapshot.project_snapshot_id"), nullable=False)
     manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ChangeManifestEntry(Base):
+    __tablename__ = "change_manifest_entry"
+    entry_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    manifest_id: Mapped[str] = mapped_column(String(36), ForeignKey("change_manifest.manifest_id"), nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    change_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    before_sha256: Mapped[str | None] = mapped_column(String(64))
+    after_sha256: Mapped[str | None] = mapped_column(String(64))
+    symlink_escape: Mapped[bool] = mapped_column(Boolean, default=False)
+    __table_args__ = (CheckConstraint("change_type IN ('ADDED','MODIFIED','DELETED','UNCHANGED')"),)
 
 
 class WorkflowExecution(Base):

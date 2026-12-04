@@ -2,8 +2,8 @@
 
 ## Executed
 
-- Backend: 28 tests passed
-- Coverage: 81.89%
+- Backend: 50 tests passed
+- Coverage: 80.12%
 - Ruff: passed
 - Frontend: production build passed
 - Python dependencies: `pip check` passed
