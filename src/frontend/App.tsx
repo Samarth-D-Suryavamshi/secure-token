@@ -38,12 +38,14 @@ export function App() {
   const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
   const [reconstruction, setReconstruction] = useState<ContextReconstruction | null>(null);
   const [toolOperations, setToolOperations] = useState<ToolOperation[]>([]);
+  const [poolSummary, setPoolSummary] = useState<{ funded: string; paid: string; available: string; payout_count: number; claims_count: number; pending_review_count: number; open_investigations: number; pending_appeals: number; evaluation_count: number; evaluator_tokens: number; simulated: boolean } | null>(null);
 
   const [routingPolicy, setRoutingPolicy] = useState<"fixed" | "cost_transfer">("fixed");
   const [executionClass, setExecutionClass] = useState<"CENTRAL" | "LOCAL">("CENTRAL");
   const [routingDecision, setRoutingDecision] = useState<RoutingDecision | null>(null);
 
   const [promptText, setPromptText] = useState("");
+  const [chatResponse, setChatResponse] = useState<{ response: string; model: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showToolRunner, setShowToolRunner] = useState(false);
   const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
@@ -58,6 +60,8 @@ export function App() {
         api<Project[]>("/api/projects"),
         api<Task[]>("/api/tasks"),
       ]);
+      const pool = await api<{ funded: string; paid: string; available: string; payout_count: number; claims_count: number; pending_review_count: number; open_investigations: number; pending_appeals: number; evaluation_count: number; evaluator_tokens: number; simulated: boolean }>("/api/insurance/dashboard").catch(() => null);
+      setPoolSummary(pool);
       setProjects(projectList);
       setTasks(taskList);
       setSelectedProjectId((current) => {
@@ -141,6 +145,7 @@ export function App() {
 
   const handleSelectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
+    setChatResponse(null);
     if (!taskId) {
       setVersions([]);
       setFindings([]);
@@ -178,9 +183,12 @@ export function App() {
         }),
       });
       setPromptText("");
-      await refreshAll();
       setSelectedTaskId(created.task_id);
-      notify("Task created in copilot");
+      setChatResponse(null);
+      await refreshAll();
+      const answer = await api<{ response: string; model: string }>(`/api/tasks/${created.task_id}/chat-response`, { method: "POST" });
+      setChatResponse(answer);
+      notify(`Reply from ${answer.model}`);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Task creation failed", true);
     } finally {
@@ -274,6 +282,7 @@ export function App() {
           <CopilotStream
             activeProject={activeProject}
             activeTask={activeTask}
+            chatResponse={chatResponse}
             versions={versions}
             findings={findings}
             questions={questions}
@@ -321,6 +330,7 @@ export function App() {
         onDecideRoute={decideRoute}
         onRefresh={refreshAll}
         onNotify={notify}
+        poolSummary={poolSummary}
       />
     </div>
   );

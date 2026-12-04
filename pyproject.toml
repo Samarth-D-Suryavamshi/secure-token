@@ -16,6 +16,7 @@ runtime = [
   "alembic",
   "uvicorn",
   "httpx",
+  "jsonschema>=4.25,<5",
   "langgraph",
 ]
 

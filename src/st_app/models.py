@@ -421,6 +421,14 @@ class Claim(Base):
     task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     evidence_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    coverage_limit: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False, default=Decimal(0))
+    deductible: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False, default=Decimal(0))
+    reason: Mapped[str] = mapped_column(String(32), nullable=False, default="UNCLEAR")
+    claimant_statement: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    response_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    decision_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(32), default="SUBMITTED")
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -435,6 +443,39 @@ class ClaimInteraction(Base):
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ClaimEvaluation(Base):
+    __tablename__ = "claim_evaluation"
+    evaluation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claim.claim_id"), nullable=False)
+    evaluation_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, default="ollama")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="qwen3:4b")
+    model_version: Mapped[str | None] = mapped_column(String(128))
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0.0")
+    recommendation: Mapped[str] = mapped_column(String(32), nullable=False, default="RECOMMEND_MANUAL_REVIEW")
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    output_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ClaimAppeal(Base):
+    __tablename__ = "claim_appeal"
+    appeal_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claim.claim_id"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_refs_json: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING_REVIEW")
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Investigation(Base):
@@ -481,6 +522,7 @@ class Calculation(Base):
     calculation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
     claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claim.claim_id"), nullable=False)
     policy_version_id: Mapped[str] = mapped_column(String(36), ForeignKey("policy_version.policy_version_id"), nullable=False)
+    pricing_schedule_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("pricing_schedule.schedule_id"))
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
 
@@ -490,6 +532,14 @@ class CalculationLine(Base):
     line_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
     calculation_id: Mapped[str] = mapped_column(String(36), ForeignKey("calculation.calculation_id"), nullable=False)
     model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False)
+    usage_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("token_usage_snapshot.usage_id"))
+    rate_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("pricing_rate.rate_id"))
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    eligible_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    eligible_output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    rate_per_million: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    rounding_method: Mapped[str | None] = mapped_column(String(32))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
 

@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api";
 import {
   ClarificationQuestion,
@@ -18,6 +18,7 @@ import { SparkleIcon, TerminalIcon } from "./Icons";
 type CopilotStreamProps = {
   activeProject: Project | null;
   activeTask: Task | null;
+  chatResponse: { response: string; model: string } | null;
   versions: RequirementVersion[];
   findings: RequirementFinding[];
   questions: ClarificationQuestion[];
@@ -49,6 +50,7 @@ const TOOL_NAMES = [
 export function CopilotStream({
   activeProject,
   activeTask,
+  chatResponse,
   versions,
   findings,
   questions,
@@ -70,6 +72,19 @@ export function CopilotStream({
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [rejectReason, setRejectReason] = useState("");
   const [showAllDetails, setShowAllDetails] = useState(false);
+  const [requirementDocument, setRequirementDocument] = useState("");
+  const [loadingRequirementDocument, setLoadingRequirementDocument] = useState(false);
+
+  useEffect(() => {
+    if (!activeTask || versions.length) return;
+    let cancelled = false;
+    setLoadingRequirementDocument(true);
+    api<Record<string, unknown>>(`/api/tasks/${activeTask.task_id}/requirements/document`, { method: "POST" })
+      .then((document) => { if (!cancelled) setRequirementDocument(JSON.stringify(document, null, 2)); })
+      .catch((err) => { if (!cancelled) onNotify(err instanceof Error ? err.message : "Qwen requirement understanding failed", true); })
+      .finally(() => { if (!cancelled) setLoadingRequirementDocument(false); });
+    return () => { cancelled = true; };
+  }, [activeTask?.task_id, versions.length, onNotify]);
 
   if (!activeTask) {
     return (
@@ -140,20 +155,20 @@ export function CopilotStream({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const criterionText = String(form.get("criterion") || "").trim();
-      const formalSpecText = String(form.get("formalSpec") || "{}").trim() || "{}";
-      const formalSpec = JSON.parse(formalSpecText) as Record<string, unknown>;
+      const document = JSON.parse(String(form.get("document") || "{}")) as {
+        title?: string; description?: string; acceptance_criteria?: string[]; assumptions?: string[]; open_questions?: string[]; model?: string;
+      };
       await api(`/api/tasks/${activeTask.task_id}/requirements`, {
         method: "POST",
         body: JSON.stringify({
-          title: form.get("title"),
-          description: form.get("description"),
+          title: document.title || "Task requirements",
+          description: document.description || activeTask.raw_request,
           readiness_state: "R1",
-          formal_spec_json: formalSpec,
-          assumptions_json: [],
-          acceptance_criteria: criterionText
-            ? [{ criterion_code: "AC-01", description: criterionText, criticality: "MANDATORY" }]
-            : [],
+          formal_spec_json: { source_model: document.model || "qwen3:4b", open_questions: document.open_questions || [] },
+          assumptions_json: document.assumptions || [],
+          acceptance_criteria: (document.acceptance_criteria || []).map((description, index) => ({
+            criterion_code: `AC-${String(index + 1).padStart(2, "0")}`, description, criticality: "MANDATORY",
+          })),
         }),
       });
       onNotify("Requirement draft analyzed");
@@ -229,7 +244,13 @@ export function CopilotStream({
         method: "POST",
       });
       setPostManifest(res);
-      onNotify("Post-execution snapshot and change manifest captured");
+      if (res.automatic_evaluation) setEvalResult({
+        evaluation_run_id: res.automatic_evaluation.evaluation_run_id || "",
+        status: res.automatic_evaluation.status,
+      });
+      onNotify(res.automatic_evaluation
+        ? `Post-snapshot captured; Qwen evaluation: ${res.automatic_evaluation.status}${res.automatic_evaluation.error ? ` (${res.automatic_evaluation.error})` : ""}`
+        : "Post-execution snapshot and change manifest captured");
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Post-snapshot failed", true);
@@ -252,29 +273,12 @@ export function CopilotStream({
       });
       setToolOutput(res);
       onNotify(`${res.tool_name}: ${res.status}`);
+      if (res.status === "SUCCESS" && ["create_file", "modify_file", "apply_patch", "run_command", "run_tests"].includes(res.tool_name)) {
+        await capturePostSnapshot();
+      }
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Tool execution failed", true);
-    }
-  };
-
-  const submitEvaluation = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    try {
-      const results = JSON.parse(String(form.get("results") || "{}")) as Record<string, string>;
-      const res = await api<{ evaluation_run_id: string; status: string }>("/api/evaluations", {
-        method: "POST",
-        body: JSON.stringify({
-          task_id: activeTask.task_id,
-          execution_id: form.get("executionId"),
-          results,
-        }),
-      });
-      setEvalResult(res);
-      onNotify(`Evaluation completed: ${res.status}`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Evaluation failed", true);
     }
   };
 
@@ -301,6 +305,8 @@ export function CopilotStream({
           </div>
         </div>
       </div>
+
+      {chatResponse && <div className="copilot-turn"><div className="assistant-row"><div className="assistant-avatar"><SparkleIcon size={16} /></div><div className="assistant-card" role="status"><p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{chatResponse.response}</p><span className="muted-text">{chatResponse.model}</span></div></div></div>}
 
       {/* Turn 1: Requirements & R2 Approval Gate */}
       <div className="copilot-turn">
@@ -344,33 +350,13 @@ export function CopilotStream({
 
             {!latestVersion ? (
               <form className="inline-form" onSubmit={submitRequirementDraft}>
-                <p className="muted-text">
-                  No requirement draft yet. Structure the specification below so Module 01 can assess readiness (R0/R1/R2) before execution.
-                </p>
-                <input className="field" name="title" placeholder="Requirement title" required />
-                <textarea
-                  className="field"
-                  name="description"
-                  placeholder="Exact verifiable behavior"
-                  defaultValue={activeTask.raw_request}
-                  required
-                />
-                <div className="field-row">
-                  <input
-                    className="field"
-                    name="criterion"
-                    placeholder="Mandatory acceptance criterion (optional)"
-                  />
-                  <input
-                    className="field"
-                    name="formalSpec"
-                    placeholder='Formal spec JSON e.g. {"language":"python"}'
-                    defaultValue='{"language":"python"}'
-                  />
-                </div>
+                <p className="muted-text">{loadingRequirementDocument ? "Qwen is preparing the editable requirement document…" : "Qwen prepared this requirement document from your request. Edit the document, then save it for readiness analysis."}</p>
+                <textarea className="field" name="document" aria-label="Editable requirement document" rows={14}
+                  value={requirementDocument} onChange={(event) => setRequirementDocument(event.target.value)}
+                  placeholder="Qwen requirement document" required />
                 <div className="btn-row">
-                  <button type="submit" className="btn-primary">
-                    Analyze requirement
+                  <button type="submit" className="btn-primary" disabled={loadingRequirementDocument || !requirementDocument}>
+                    Save and analyze document
                   </button>
                 </div>
               </form>
@@ -629,23 +615,7 @@ export function CopilotStream({
                 )}
               </div>
             </div>
-            <p className="muted-text">
-              Module 07 enforces mandatory and critical criterion gates from verified execution evidence. No PASS outcome is inferred without criterion-level evidence.
-            </p>
-            <form className="inline-form" onSubmit={submitEvaluation}>
-              <div className="field-row">
-                <input className="field" name="executionId" placeholder="Workflow Execution ID" required />
-                <input
-                  className="field"
-                  name="results"
-                  defaultValue="{}"
-                  placeholder='{"<criterion_id>":"PASS"}'
-                />
-                <button type="submit" className="btn-secondary">
-                  Submit criterion evidence
-                </button>
-              </div>
-            </form>
+            <p className="muted-text">The post-snapshot is evaluated automatically by qwen3:4b against the approved criteria. Secure Token applies its mandatory criterion gate to Qwen’s evidence-based results.</p>
           </div>
         </div>
       </div>

@@ -1,5 +1,4 @@
 import os
-
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
@@ -8,11 +7,8 @@ from src.st_app.database import Base
 
 config = context.config
 target_metadata = Base.metadata
-# An explicitly configured URL wins; otherwise follow the application's DATABASE_URL.
-DATABASE_URL = config.get_main_option("sqlalchemy.url") or os.getenv(
-    "DATABASE_URL", "sqlite:///./secure_token.db"
-)
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
+DATABASE_URL = os.getenv("DATABASE_URL") or config.get_main_option("sqlalchemy.url") or "sqlite:///./secure_token.db"
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 
 def run_migrations_offline() -> None:

@@ -1,7 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ORMModel(BaseModel):
@@ -110,9 +111,132 @@ class CriterionResultOut(ORMModel):
 
 class ClaimCreate(ORMModel):
     user_id: str
+    claimant_id: str | None = Field(default=None, min_length=1, max_length=120)
     task_id: str
-    idempotency_key: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1, max_length=128)
     evidence_hash: str = Field(min_length=64, max_length=64)
+    policy_id: str = Field(min_length=1, max_length=64)
+    coverage_limit: Decimal = Field(gt=0, max_digits=18, decimal_places=6)
+    deductible: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=6)
+    reason: Literal[
+        "OBJECTIVE_FAILURE", "PARTIAL_FAILURE", "SUBJECTIVE_MISMATCH", "NO_FAILURE", "UNCLEAR",
+        "REQUIREMENT_MISSED", "INCORRECT_OUTPUT", "INCOMPLETE_OUTPUT", "REGRESSION", "OTHER",
+    ] = "OTHER"
+    requirement: str | None = Field(default=None, max_length=12000)
+    claimant_statement: str = Field(default="", max_length=10000)
+    response_text: str = Field(min_length=1, max_length=50000)
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    input_rate_per_million: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
+    output_rate_per_million: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
+    evidence: str | None = Field(default=None, max_length=10000)
+
+    @field_validator("response_text")
+    @classmethod
+    def response_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("response_text cannot be blank")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def deductible_within_coverage(self):
+        if self.claimant_id and self.claimant_id != self.user_id:
+            raise ValueError("claimant_id must match the ST user_id")
+        if self.deductible > self.coverage_limit:
+            raise ValueError("deductible cannot exceed the coverage limit")
+        return self
+
+
+class ClaimOut(ORMModel):
+    claim_id: str
+    user_id: str
+    task_id: str
+    idempotency_key: str
+    evidence_hash: str
+    policy_id: str
+    coverage_limit: Decimal
+    deductible: Decimal
+    reason: str
+    claimant_statement: str
+    response_text: str
+    decision_reason: str | None
+    status: str
+    is_simulated: bool
+    created_at: datetime
+
+
+class InsurancePoolSummaryOut(ORMModel):
+    funded: Decimal
+    paid: Decimal
+    available: Decimal
+    payout_count: int
+    simulated: bool
+
+
+class SimulatedSettlementOut(ORMModel):
+    claim_id: str
+    status: str
+    amount: Decimal
+    policy_id: str
+    deductible_applied: Decimal
+    coverage_limit: Decimal
+    simulated: bool
+
+
+class ClaimEvaluationOut(ORMModel):
+    evaluation_id: str
+    claim_id: str
+    evaluation_status: str
+    provider: str
+    model: str
+    model_version: str | None
+    input_tokens: int | None
+    output_tokens: int | None
+    latency_ms: int | None
+    schema_version: str
+    recommendation: str
+    confidence: Decimal | None
+    output_json: dict
+    error_message: str | None
+    created_at: datetime
+
+
+class InsuranceDashboardOut(ORMModel):
+    funded: Decimal
+    paid: Decimal
+    available: Decimal
+    payout_count: int
+    claims_count: int
+    pending_review_count: int
+    open_investigations: int
+    pending_appeals: int
+    evaluation_count: int
+    evaluator_tokens: int
+    simulated: bool
+
+
+class InvestigationDecision(ORMModel):
+    decision: Literal["APPROVE", "REJECT", "KEEP_OPEN"]
+    reason: str = Field(min_length=1, max_length=3000)
+
+
+class InsurancePricingCreate(ORMModel):
+    schedule_name: str = Field(min_length=1, max_length=128)
+    provider_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=128)
+    rate_per_million: Decimal = Field(gt=0, max_digits=18, decimal_places=6)
+
+
+class ClaimAppealCreate(ORMModel):
+    user_id: str
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    statement: str = Field(min_length=1, max_length=10000)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=100)
+
+
+class AppealDecision(ORMModel):
+    decision: Literal["APPROVE", "REJECT", "KEEP_OPEN"]
+    reason: str = Field(min_length=1, max_length=3000)
 
 
 class RequirementFindingCreate(ORMModel):

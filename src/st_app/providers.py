@@ -64,7 +64,7 @@ class GeminiAdapter(ProviderAdapter):
 
 class OllamaAdapter(ProviderAdapter):
     def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
-        base_url = os.getenv("LOCAL_PROVIDER_BASE_URL", "http://127.0.0.1:11434")
+        base_url = os.getenv("OLLAMA_BASE_URL", os.getenv("LOCAL_PROVIDER_BASE_URL", "http://127.0.0.1:11434"))
         response = httpx.post(
             f"{base_url.rstrip('/')}/api/generate",
             json={"model": model, "prompt": prompt, "stream": False},

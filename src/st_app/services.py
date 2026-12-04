@@ -142,8 +142,8 @@ def normalize_usage(provider: str, raw_usage: dict | None) -> dict:
 
 def fixed_route(policy: str, task_features: dict) -> dict:
     experimental = policy != "fixed"
-    model_id = "local/qwen" if task_features.get("prefer_local") else "mock-central-model"
-    provider_id = "ollama" if task_features.get("prefer_local") else "openai-compatible"
+    model_id = "qwen3:4b"
+    provider_id = "ollama"
     return {
         "policy": policy,
         "model_id": model_id,
@@ -173,24 +173,45 @@ def hard_gate(db: Session, evaluation_run_id: str) -> str:
     return "PASS"
 
 
+def latest_requirement_versions_for_task(
+    db: Session,
+    task_id: str,
+) -> list[RequirementVersion]:
+    requirements = db.scalars(
+        select(Requirement)
+        .where(Requirement.task_id == task_id)
+        .order_by(Requirement.created_at.desc(), Requirement.requirement_id.desc())
+    ).all()
+    versions = []
+    for requirement in requirements:
+        version = db.scalars(
+            select(RequirementVersion)
+            .where(RequirementVersion.requirement_id == requirement.requirement_id)
+            .order_by(RequirementVersion.version_no.desc())
+        ).first()
+        if version is None:
+            return []
+        versions.append(version)
+    return versions
+
+
 def latest_requirement_version_for_task(
     db: Session,
     task_id: str,
 ) -> RequirementVersion | None:
+    """Return the newest version for the most recently created task requirement."""
     requirement = db.scalars(
         select(Requirement)
         .where(Requirement.task_id == task_id)
-        .order_by(Requirement.created_at.desc())
+        .order_by(Requirement.created_at.desc(), Requirement.requirement_id.desc())
     ).first()
     if requirement is None:
         return None
-
-    version = db.scalars(
+    return db.scalars(
         select(RequirementVersion)
         .where(RequirementVersion.requirement_id == requirement.requirement_id)
         .order_by(RequirementVersion.version_no.desc())
     ).first()
-    return version
 
 
 def is_explicitly_approved_r2_requirement_version(
@@ -199,9 +220,16 @@ def is_explicitly_approved_r2_requirement_version(
     version: RequirementVersion,
 ) -> bool:
     requirement = db.get(Requirement, version.requirement_id)
+    latest_version = db.scalars(
+        select(RequirementVersion)
+        .where(RequirementVersion.requirement_id == version.requirement_id)
+        .order_by(RequirementVersion.version_no.desc())
+    ).first()
     if (
         requirement is None
         or requirement.task_id != task_id
+        or latest_version is None
+        or latest_version.requirement_version_id != version.requirement_version_id
         or version.readiness_state != "R2"
         or version.approval_state != "APPROVED"
         or version.approved_by_user_id is None

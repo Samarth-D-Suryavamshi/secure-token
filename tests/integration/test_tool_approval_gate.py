@@ -1,3 +1,6 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
@@ -6,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.st_app.database import Base, get_db
 from src.st_app.main import app
-from src.st_app.models import RequirementVersion, WorkflowExecution
+from src.st_app.models import Requirement, RequirementVersion, WorkflowExecution
 
 
 @pytest.fixture
@@ -98,6 +101,33 @@ def create_r2_requirement(client, task_id, approve_as=None):
         assert approval.status_code == 200
         version = approval.json()
     return version
+
+
+def create_additional_requirement(sessions, task_id, user_id, approved, created_at):
+    with sessions() as db:
+        requirement = Requirement(
+            task_id=task_id,
+            stable_identifier=f"REQ-{uuid4().hex.upper()}",
+            title="Additional task requirement",
+            created_at=created_at,
+        )
+        db.add(requirement)
+        db.flush()
+        version = RequirementVersion(
+            requirement_id=requirement.requirement_id,
+            version_no=1,
+            readiness_state="R2",
+            approval_state="APPROVED" if approved else "PENDING",
+            description="Additional task requirement.",
+            formal_spec_json={"language": "python"},
+            assumptions_json=[],
+            requirement_hash="a" * 64,
+            approved_by_user_id=user_id if approved else None,
+            approved_at=datetime.now(UTC) if approved else None,
+        )
+        db.add(version)
+        db.commit()
+        return version.requirement_version_id
 
 
 def execute_create_file(client, task_id, user_id, file_name="created.txt", execution_id=None):
@@ -212,6 +242,78 @@ def test_superseded_approval_cannot_authorize_tool_execution(api, tmp_path):
 
     assert response.status_code == 409
     assert not (tmp_path / "created.txt").exists()
+
+
+def test_newest_requirement_cannot_hide_older_unapproved_requirement(api, tmp_path):
+    client, sessions = api
+    user_id, task_id = create_task(client, tmp_path)
+    older_requirement = create_r2_requirement(client, task_id)
+    assert older_requirement["approval_state"] == "PENDING"
+    create_additional_requirement(
+        sessions,
+        task_id,
+        user_id,
+        approved=True,
+        created_at=datetime.now(UTC) + timedelta(seconds=10),
+    )
+
+    response = execute_create_file(client, task_id, user_id)
+
+    assert response.status_code == 409
+    assert not (tmp_path / "created.txt").exists()
+
+
+def test_newest_requirement_cannot_hide_older_superseded_requirement(api, tmp_path):
+    client, sessions = api
+    user_id, task_id = create_task(client, tmp_path)
+    approved = create_r2_requirement(client, task_id, approve_as=user_id)
+    successor = client.post(
+        f"/api/requirements/{approved['requirement_version_id']}/successor",
+        json={
+            "title": "Tool execution requirement",
+            "description": "Revised requirement pending approval.",
+            "readiness_state": "R1",
+            "formal_spec_json": {"language": "python"},
+            "assumptions_json": [],
+            "acceptance_criteria": [],
+            "actor_user_id": user_id,
+            "reason": "The older version has been superseded.",
+        },
+    )
+    assert successor.status_code == 200
+    create_additional_requirement(
+        sessions,
+        task_id,
+        user_id,
+        approved=True,
+        created_at=datetime.now(UTC) + timedelta(seconds=10),
+    )
+
+    response = execute_create_file(client, task_id, user_id)
+
+    assert response.status_code == 409
+    assert not (tmp_path / "created.txt").exists()
+
+
+def test_all_latest_versions_across_multiple_requirements_allow_execution(api, tmp_path):
+    client, sessions = api
+    user_id, task_id = create_task(client, tmp_path)
+    approved = create_r2_requirement(client, task_id, approve_as=user_id)
+    additional_version_id = create_additional_requirement(
+        sessions,
+        task_id,
+        user_id,
+        approved=True,
+        created_at=datetime.now(UTC) + timedelta(seconds=10),
+    )
+
+    response = execute_create_file(client, task_id, user_id)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "SUCCESS"
+    assert (tmp_path / "created.txt").exists()
+    assert approved["approval_state"] == "APPROVED"
+    assert additional_version_id
 
 
 def test_execution_bound_to_another_tasks_approval_is_rejected(api, tmp_path):

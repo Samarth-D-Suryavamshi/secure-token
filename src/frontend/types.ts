@@ -120,6 +120,7 @@ export type PostSnapshotResult = {
     before_sha256: string | null;
     after_sha256: string | null;
   }>;
+  automatic_evaluation?: { evaluation_run_id?: string; status: string; model?: string; error?: string };
 };
 
 export type ActiveDrawer = "none" | "claim" | "settings";
