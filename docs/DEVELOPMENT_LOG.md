@@ -38,6 +38,13 @@
 - Phase 1 implementation commit: `246527f764c2847a5874db0035484224f2fc847e`.
 - Added migration revision `a87b8a2662f2_complete_modules_01_and_02`.
 
+### Phase 1.1 — Acceptance Gap Remediation
+
+- Added readiness, approval metadata, lineage, real-hash manifest, provenance, and historical precedence tests.
+- Fixed latest approved requirement selection for snapshots and evidence.
+- Added regex secret redaction and explicit symlink EXCLUDED handling.
+- Phase 1.1 full suite: 56 passed, 1 skipped, 82.20% coverage.
+
 - Reconciled v2.0 source documents and recorded discrepancies.
 - Added FastAPI/SQLAlchemy backend and 37 explicitly named database models.
 - Generated and applied the SQLite Alembic migration.

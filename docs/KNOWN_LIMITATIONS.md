@@ -40,3 +40,9 @@
 - Clarification answer submission updates clarification status and linked finding resolution, but it does not perform a full requirement redraft.
 - Baseline build/test health remains `NOT_RUN`; it is not executed during snapshot creation.
 - Git symlinks are excluded from file snapshots rather than represented as explicit `EXCLUDED` context items.
+
+## Phase 1.1 limitations
+
+- Contradiction and assumption detection remain deterministic heuristic checks, not semantic analysis.
+- Symlink exclusion support is implemented, but symlink creation was skipped on this Windows environment.
+- Build/test health remains `NOT_RUN`; baseline health is not executed during snapshot capture.

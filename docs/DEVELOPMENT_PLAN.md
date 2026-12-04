@@ -28,3 +28,11 @@ Completed foundation scope:
 - Persist context provenance and all six classifications.
 - Capture Git state and pre/post change manifests.
 - Record memory conflicts and approved-requirement precedence.
+
+## Phase 1.1 — Acceptance gap remediation
+
+- Test fact/assumption/unresolved finding categories.
+- Test R0/R1/R2 readiness transitions and blocker behavior.
+- Test approval metadata, stable identity, lineage, and rejected successors.
+- Test exact Git/provenance and real four-type file manifests.
+- Fix latest-approved lookup, redaction, and symlink handling.

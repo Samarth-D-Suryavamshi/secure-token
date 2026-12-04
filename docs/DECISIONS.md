@@ -22,3 +22,11 @@
 - Context classifications require a persisted reason and provenance.
 - Post snapshots compare root manifests and represent deleted files explicitly.
 - Historical memory conflicts are rejected from active precedence when they contradict an approved R2 requirement.
+
+## Phase 1.1 decisions
+
+- Contradiction and assumption detection is heuristic and explicitly documented.
+- A resolved fact finding does not create an open clarification question.
+- Snapshot and evidence lookup selects the newest approved R2 requirement version.
+- Secret assignment patterns are redacted before hashing.
+- Symlinks are represented as EXCLUDED context entries rather than silently omitted.

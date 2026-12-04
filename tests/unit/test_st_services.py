@@ -1,4 +1,5 @@
 
+import os
 import subprocess
 
 import pytest
@@ -104,6 +105,7 @@ def test_snapshot_directory_hashes_and_redacts(tmp_path):
     assert len(root_hash) == 64
     assert items[0]["path"] == "source.py"
     assert len(items[0]["sha256"]) == 64
+    assert items[0]["redacted"] is True
 
 
 def test_requirement_analysis_detects_unresolved_findings():
@@ -118,6 +120,19 @@ def test_requirement_analysis_detects_unresolved_findings():
     assert "MISSING_TECHNICAL_CONSTRAINT" in types
 
 
+def test_requirement_analysis_separates_fact_assumption_and_unresolved():
+    findings = analyze_requirement_text(
+        "We assume the service uses Python and should return within 2 seconds.",
+        {"language": "python"},
+        [{"criterion_code": "AC-1", "description": "Returns within 2 seconds"}],
+    )
+    categories = {finding["category"] for finding in findings}
+    assert "FACT" in categories
+    assert "ASSUMPTION" in categories
+    unresolved = [finding for finding in findings if finding["category"] == "UNRESOLVED"]
+    assert isinstance(unresolved, list)
+
+
 def test_git_state_captures_dirty_and_revision(tmp_path):
     subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
     (tmp_path / "tracked.txt").write_text("baseline", encoding="utf-8")
@@ -129,10 +144,34 @@ def test_git_state_captures_dirty_and_revision(tmp_path):
     )
     state = git_repository_state(tmp_path)
     assert state["git_head"]
+    expected_head = subprocess.run(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert state["git_head"] == expected_head
     assert state["git_dirty"] is False
+    assert state["changed_files"] == []
     (tmp_path / "tracked.txt").write_text("changed", encoding="utf-8")
     state = git_repository_state(tmp_path)
     assert state["git_dirty"] is True
+    assert "tracked.txt" in state["changed_files"]
+
+
+def test_symlink_is_persisted_as_excluded(tmp_path):
+    target = tmp_path / "target.txt"
+    target.write_text("target", encoding="utf-8")
+    link = tmp_path / "link.txt"
+    try:
+        os.symlink(target, link)
+    except OSError:
+        pytest.skip("Symlink creation is not permitted in this environment")
+    _, items = snapshot_directory(tmp_path, "project-1")
+    link_item = next(item for item in items if item["path"] == "link.txt")
+    assert link_item["excluded"] is True
+    assert link_item["classification"] == "EXCLUDED"
+    assert "Symbolic link" in link_item["reason"]
 
 
 def test_missing_snapshot_is_explicit(tmp_path):

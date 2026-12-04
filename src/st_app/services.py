@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -13,12 +14,8 @@ from .models import (
     Task,
 )
 
-SECRET_PATTERNS = (
-    "api[_-]?key",
-    "password",
-    "secret",
-    "private[_-]?key",
-    "access[_-]?token",
+SECRET_PATTERN = re.compile(
+    r"(?i)(?:api[_-]?key|password|secret|private[_-]?key|access[_-]?token)\s*[:=]",
 )
 
 
@@ -54,22 +51,45 @@ def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
-        if path.is_symlink():
-            continue
         relative = path.relative_to(root).as_posix()
         if any(part.startswith(".") for part in Path(relative).parts):
             continue
         if relative.startswith(("node_modules/", "dist/", "build/", ".venv/", "venv/")):
+            continue
+        if path.is_symlink():
+            try:
+                link_value = str(path.readlink())
+                escaped = not path.resolve(strict=False).is_relative_to(root)
+            except (OSError, RuntimeError):
+                link_value = "unresolved"
+                escaped = True
+            items.append({
+                "path": relative,
+                "sha256": sha256_bytes(link_value.encode("utf-8")),
+                "redacted": False,
+                "excluded": True,
+                "classification": "EXCLUDED",
+                "reason": "Symbolic link escaped authorized workspace" if escaped else "Symbolic link excluded from file snapshot",
+                "symlink_escape": escaped,
+            })
             continue
         try:
             content = path.read_bytes()
         except OSError:
             continue
         lowered = content.decode("utf-8", errors="ignore").lower()
-        redacted = any(marker in lowered for marker in SECRET_PATTERNS)
+        redacted = SECRET_PATTERN.search(lowered) is not None
         if redacted:
             content = b"[REDACTED SECRET]"
-        items.append({"path": relative, "sha256": sha256_bytes(content), "redacted": redacted})
+        items.append({
+            "path": relative,
+            "sha256": sha256_bytes(content),
+            "redacted": redacted,
+            "excluded": False,
+            "classification": "CURRENT",
+            "reason": "Secret redacted before hashing" if redacted else "Repository file captured",
+            "symlink_escape": False,
+        })
     root_payload = json.dumps(items, sort_keys=True, separators=(",", ":")).encode()
     return sha256_bytes(root_payload), items
 
@@ -165,6 +185,13 @@ def core_evidence_hash(
 def analyze_requirement_text(description: str, formal_spec_json: dict, acceptance_criteria: list) -> list[dict]:
     findings: list[dict] = []
     lowered = description.lower()
+    if description.strip():
+        findings.append({
+            "finding_type": "MISSING_TECHNICAL_CONSTRAINT",
+            "category": "FACT",
+            "description": f"Confirmed requirement statement: {description.strip()}",
+            "resolved": True,
+        })
     if not description.strip():
         findings.append({
             "finding_type": "MISSING_INFORMATION",
@@ -184,6 +211,13 @@ def analyze_requirement_text(description: str, formal_spec_json: dict, acceptanc
             "finding_type": "CONTRADICTION",
             "category": "UNRESOLVED",
             "description": "The requirement contains potentially conflicting absolute constraints.",
+            "resolved": False,
+        })
+    if any(marker in lowered for marker in ("assume", "assumed", "likely", "presumed", "should")):
+        findings.append({
+            "finding_type": "UNVERIFIED_ASSUMPTION",
+            "category": "ASSUMPTION",
+            "description": "The requirement contains an unverified assumption.",
             "resolved": False,
         })
     if not acceptance_criteria:

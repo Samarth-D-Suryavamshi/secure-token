@@ -2,8 +2,8 @@
 
 ## Executed
 
-- Backend: 50 tests passed
-- Coverage: 80.12%
+- Backend: 56 tests passed, 1 symlink test skipped
+- Coverage: 82.20%
 - Ruff: passed
 - Frontend: production build passed
 - Python dependencies: `pip check` passed

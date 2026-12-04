@@ -202,12 +202,13 @@ def create_requirement(task_id: str, payload: RequirementDraft, db: Session = De
         )
         db.add(finding)
         db.flush()
-        db.add(ClarificationQuestion(
-            requirement_version_id=version.requirement_version_id,
-            finding_id=finding.finding_id,
-            question=f"Please clarify: {finding.description}",
-            status="OPEN",
-        ))
+        if not finding.resolved:
+            db.add(ClarificationQuestion(
+                requirement_version_id=version.requirement_version_id,
+                finding_id=finding.finding_id,
+                question=f"Please clarify: {finding.description}",
+                status="OPEN",
+            ))
     db.flush()
     readiness = assess_readiness(db, version.requirement_version_id)
     version.readiness_state = readiness
@@ -522,7 +523,7 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
         version = db.scalars(
             select(RequirementVersion).where(
                 RequirementVersion.requirement_id == requirement.requirement_id
-            )
+            ).order_by(RequirementVersion.version_no.desc())
         ).first()
         if not version or version.approval_state != "APPROVED" or version.readiness_state != "R2":
             raise HTTPException(409, "execution blocked: requirement is not approved R2")
@@ -542,25 +543,25 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
             context_snapshot_id=snapshot.context_snapshot_id,
             file_path=item["path"],
             sha256=item["sha256"],
-            state="CURRENT",
-            classification="CURRENT",
+            state=item["classification"],
+            classification=item["classification"],
             source_uri=str((Path(project.repository_path) / item["path"]).resolve()),
             observed_revision=git_state["git_head"],
             redacted=item["redacted"],
-            reason="Secret redacted before hashing" if item["redacted"] else "File discovered in authorized repository snapshot",
+            reason=item["reason"],
         ))
         db.add(ProjectContextItem(
             project_id=project.project_id,
             file_path=item["path"],
             sha256=item["sha256"],
-            freshness_state="CURRENT",
+            freshness_state=item["classification"],
             metadata_json={"git_head": git_state["git_head"]},
-            classification="CURRENT",
+            classification=item["classification"],
             source_uri=str((Path(project.repository_path) / item["path"]).resolve()),
             source_timestamp=datetime.now(UTC),
             observed_revision=git_state["git_head"],
             redacted=item["redacted"],
-            reason="Secret redacted before hashing" if item["redacted"] else "Repository file captured",
+            reason=item["reason"],
         ))
     pre = ProjectSnapshot(
         task_id=task_id,
@@ -639,6 +640,10 @@ def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
             "change_type": change_type,
             "before_sha256": before_hash,
             "after_sha256": after_hash,
+            "symlink_escape": any(
+                item.get("path") == path and item.get("symlink_escape", False)
+                for item in current_items
+            ),
         })
     manifest = ChangeManifest(
         task_id=task_id,
@@ -656,6 +661,7 @@ def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
             change_type=entry["change_type"],
             before_sha256=entry["before_sha256"],
             after_sha256=entry["after_sha256"],
+            symlink_escape=entry["symlink_escape"],
         ))
     db.commit()
     db.refresh(manifest)
@@ -731,6 +737,7 @@ def classify_context_item(
     item.source_uri = payload.source_uri
     item.observed_revision = payload.observed_revision
     item.redacted = payload.redacted
+    item.source_timestamp = datetime.now(UTC)
     item.metadata_json = {
         "classification": payload.classification,
         "reason": payload.reason,
@@ -851,7 +858,7 @@ def create_claim(payload: ClaimCreate, response: Response, db: Session = Depends
                 RequirementVersion.requirement_id == requirement.requirement_id,
                 RequirementVersion.approval_state == "APPROVED",
                 RequirementVersion.readiness_state == "R2",
-            )
+            ).order_by(RequirementVersion.version_no.desc())
         ).first()
     pre_snapshot = db.scalars(
         select(ProjectSnapshot).where(
@@ -897,7 +904,7 @@ def simulate_settlement(claim_id: str, amount: str, db: Session = Depends(get_db
                 RequirementVersion.requirement_id == requirement.requirement_id,
                 RequirementVersion.approval_state == "APPROVED",
                 RequirementVersion.readiness_state == "R2",
-            )
+            ).order_by(RequirementVersion.version_no.desc())
         ).first()
     pre_snapshot = db.scalars(
         select(ProjectSnapshot).where(
