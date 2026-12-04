@@ -2,7 +2,6 @@ import difflib
 import hashlib
 import json
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -11,13 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import (
-    ChangeManifest,
-    ChangeManifestEntry,
     Project,
     Task,
+    ToolMutation,
     ToolOperationAudit,
+    WorkflowExecution,
 )
 from .sandbox import run_sandbox
+from .services import latest_requirement_version_for_task
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
 MAX_OUTPUT_SIZE = 1024 * 1024
@@ -156,6 +156,11 @@ def validate_parent(root: Path, requested: str) -> tuple[Path, Path]:
     return path, parent
 
 
+def reject_git_metadata(root: Path, path: Path) -> None:
+    if any(part.lower().rstrip(". ") == ".git" for part in path.relative_to(root).parts):
+        raise ToolError("Writing to Git metadata is not allowed")
+
+
 def search_workspace(root: Path, args: SearchCodeArgs) -> list[dict]:
     base = resolve_workspace_path(root, args.path)
     if not base.exists():
@@ -203,22 +208,27 @@ def record_mutation(
     after_hash: str | None,
     change_type: str,
 ) -> None:
-    manifest = db.scalars(
-        select(ChangeManifest).where(ChangeManifest.task_id == task.task_id).order_by(ChangeManifest.manifest_id.desc())
-    ).first()
-    if manifest is not None:
-        db.add(ChangeManifestEntry(
-            manifest_id=manifest.manifest_id,
-            file_path=path,
-            change_type=change_type,
-            before_sha256=before_hash,
-            after_sha256=after_hash,
-            execution_id=execution_id,
-            operation_type=tool_name,
-            tool_name=tool_name,
-            result_status="SUCCESS",
-            recorded_at=datetime.now(UTC),
-        ))
+    if execution_id is None:
+        version = latest_requirement_version_for_task(db, task.task_id)
+        if version is not None:
+            execution = db.scalars(
+                select(WorkflowExecution)
+                .where(
+                    WorkflowExecution.task_id == task.task_id,
+                    WorkflowExecution.requirement_version_id == version.requirement_version_id,
+                )
+                .order_by(WorkflowExecution.started_at.desc())
+            ).first()
+            execution_id = execution.execution_id if execution else None
+    db.add(ToolMutation(
+        task_id=task.task_id,
+        execution_id=execution_id,
+        tool_name=tool_name,
+        file_path=path,
+        change_type=change_type,
+        before_sha256=before_hash,
+        after_sha256=after_hash,
+    ))
 
 
 def execute_tool(
@@ -253,7 +263,7 @@ def execute_tool(
     )
     started = time.monotonic()
     status = "SUCCESS"
-    isolation = "RESTRICTED_PROCESS"
+    isolation = "NOT_EXECUTED"
     exit_code: int | None = None
     stdout: str | None = None
     stderr: str | None = None
@@ -291,6 +301,7 @@ def execute_tool(
             output = {"matches": search_workspace(root, parsed)}
         elif tool_name == "create_file":
             path, _ = validate_parent(root, parsed.path)
+            reject_git_metadata(root, path)
             if path.exists():
                 raise ToolError("create_file does not allow overwrites")
             content_bytes = parsed.content.encode("utf-8")
@@ -306,6 +317,7 @@ def execute_tool(
             }
         elif tool_name == "modify_file":
             path, before = validate_existing_file(root, parsed.path)
+            reject_git_metadata(root, path)
             content_bytes = parsed.content.encode("utf-8")
             if len(content_bytes) > MAX_FILE_SIZE:
                 raise ToolError("File exceeds configured size limit")
@@ -322,6 +334,7 @@ def execute_tool(
             }
         elif tool_name == "apply_patch":
             path, before = validate_existing_file(root, parsed.path)
+            reject_git_metadata(root, path)
             text = before.decode("utf-8")
             for hunk in parsed.hunks:
                 count = text.count(hunk.before)

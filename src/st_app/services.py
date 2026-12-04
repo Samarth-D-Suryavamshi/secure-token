@@ -10,11 +10,13 @@ from sqlalchemy.orm import Session
 from .models import (
     AcceptanceCriterion,
     CriterionEvaluation,
+    EvaluationRun,
     Project,
     ProjectSnapshot,
     Requirement,
     RequirementVersion,
     Task,
+    WorkflowExecution,
 )
 
 SECRET_PATTERN = re.compile(
@@ -82,15 +84,13 @@ def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
             continue
         lowered = content.decode("utf-8", errors="ignore").lower()
         redacted = SECRET_PATTERN.search(lowered) is not None
-        if redacted:
-            content = b"[REDACTED SECRET]"
         items.append({
             "path": relative,
             "sha256": sha256_bytes(content),
             "redacted": redacted,
             "excluded": False,
             "classification": "CURRENT",
-            "reason": "Secret redacted before hashing" if redacted else "Repository file captured",
+            "reason": "Secret marker detected; only the content hash is stored" if redacted else "Repository file captured",
             "symlink_escape": False,
         })
     root_payload = json.dumps(items, sort_keys=True, separators=(",", ":")).encode()
@@ -156,15 +156,21 @@ def hard_gate(db: Session, evaluation_run_id: str) -> str:
     rows = db.query(CriterionEvaluation).filter(
         CriterionEvaluation.evaluation_run_id == evaluation_run_id
     ).all()
-    for result in rows:
-        criterion = db.get(AcceptanceCriterion, result.criterion_id)
-        if (
-            criterion
-            and criterion.criticality in {"MANDATORY", "CRITICAL"}
-            and result.result_status in {"FAIL", "CONFLICTING", "INCONCLUSIVE", "NOT_ASSESSED"}
-        ):
-            return "INCONCLUSIVE" if result.result_status != "FAIL" else "FAIL"
-    return "PASS" if rows else "NOT_ASSESSED"
+    if not rows:
+        return "NOT_ASSESSED"
+    run = db.get(EvaluationRun, evaluation_run_id)
+    execution = db.get(WorkflowExecution, run.execution_id)
+    required = db.query(AcceptanceCriterion).filter(
+        AcceptanceCriterion.requirement_version_id == execution.requirement_version_id,
+        AcceptanceCriterion.criticality.in_(["MANDATORY", "CRITICAL"]),
+    ).all()
+    submitted = {row.criterion_id: row.result_status for row in rows}
+    statuses = [submitted.get(criterion.criterion_id, "NOT_ASSESSED") for criterion in required]
+    if "FAIL" in statuses:
+        return "FAIL"
+    if any(status != "PASS" for status in statuses):
+        return "INCONCLUSIVE"
+    return "PASS"
 
 
 def latest_requirement_version_for_task(

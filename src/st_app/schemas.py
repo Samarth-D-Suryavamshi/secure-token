@@ -97,7 +97,9 @@ class RoutingOut(ORMModel):
 class EvaluationRequest(ORMModel):
     task_id: str
     execution_id: str
-    results: dict[str, str] = Field(default_factory=dict)
+    results: dict[str, Literal["PASS", "FAIL", "CONFLICTING", "INCONCLUSIVE", "NOT_ASSESSED"]] = Field(
+        default_factory=dict
+    )
 
 
 class CriterionResultOut(ORMModel):

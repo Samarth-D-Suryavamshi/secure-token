@@ -1,5 +1,13 @@
+import os
 import subprocess
+import uuid
 from pathlib import Path
+
+UNSANDBOXED_OPT_IN = "ST_ALLOW_UNSANDBOXED"
+SAFE_ENVIRONMENT_KEYS = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+    "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+)
 
 
 def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict:
@@ -18,8 +26,10 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
     except (FileNotFoundError, subprocess.TimeoutExpired):
         docker_available = False
     if docker_available:
+        container_name = f"st-sandbox-{uuid.uuid4().hex}"
         docker_command = [
             "docker", "run", "--rm",
+            "--name", container_name,
             "--network=none",
             "--cpus=1",
             "--memory=1g",
@@ -37,6 +47,8 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
                 check=False,
             )
         except subprocess.TimeoutExpired:
+            # Killing the docker client does not stop the container.
+            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=30, check=False)
             return {
                 "returncode": None,
                 "stdout": "",
@@ -49,10 +61,17 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
             "stderr": completed.stderr,
             "isolation_level": "CONTAINER_ISOLATED",
         }
+    if os.getenv(UNSANDBOXED_OPT_IN, "").lower() != "true":
+        raise RuntimeError(
+            "Docker is unavailable, so the command was not run. "
+            f"Set {UNSANDBOXED_OPT_IN}=true to run commands without isolation."
+        )
+    environment = {key: os.environ[key] for key in SAFE_ENVIRONMENT_KEYS if key in os.environ}
     try:
         completed = subprocess.run(
             command,
             cwd=workspace,
+            env=environment,
             capture_output=True,
             text=True,
             timeout=timeout,

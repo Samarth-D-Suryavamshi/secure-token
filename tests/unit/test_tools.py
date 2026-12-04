@@ -52,12 +52,14 @@ def test_sandbox_timeout_is_explicit(monkeypatch, tmp_path):
         raise subprocess.TimeoutExpired(cmd="python", timeout=1)
 
     monkeypatch.setattr(subprocess, "run", timeout_run)
+    monkeypatch.setenv("ST_ALLOW_UNSANDBOXED", "true")
     result = run_sandbox(["python", "-V"], tmp_path, timeout=1)
     assert result["returncode"] is None
     assert "timed out" in result["stderr"].lower()
 
 
-def test_tool_execution_read_list_search_diff_and_command(tmp_path):
+def test_tool_execution_read_list_search_diff_and_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("ST_ALLOW_UNSANDBOXED", "true")
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 

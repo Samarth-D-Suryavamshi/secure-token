@@ -18,3 +18,4 @@ secure_token.db
 *.sqlite
 *.sqlite3
 artifacts/
+data/

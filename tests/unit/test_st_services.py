@@ -88,6 +88,7 @@ def test_sandbox_records_restricted_process_fallback(monkeypatch, tmp_path):
         return Completed()
 
     monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("ST_ALLOW_UNSANDBOXED", "true")
     result = run_sandbox(["python", "-V"], tmp_path)
     assert result["isolation_level"] == "RESTRICTED_PROCESS"
 

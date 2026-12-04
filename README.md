@@ -28,6 +28,8 @@ npm run dev
 
 Open `http://127.0.0.1:5173`.
 
+Commands run through the tools need Docker. To run them without isolation, set `$env:ST_ALLOW_UNSANDBOXED="true"` before starting the API; they can then reach any file your user can.
+
 ## API
 
 - OpenAPI documentation: `http://127.0.0.1:8000/docs`
