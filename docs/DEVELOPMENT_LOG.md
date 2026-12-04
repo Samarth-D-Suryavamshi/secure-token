@@ -16,6 +16,19 @@
 - Updated module status, known limitations, and repository audit report under `docs/`.
 - Made no implementation changes during this phase.
 
+### Phase 0.5 — Foundation Stabilization
+
+- Initial verified Git baseline commit: `98256992dc5be776daff37462e8293a68625fd40`.
+- Initial Alembic migration revision: `4fdcc6bba1d7_create_complete_secure_token_schema`.
+- Replaced the empty migration with metadata-driven creation and deletion of all 37 ORM tables.
+- Removed import-time `create_all()` behavior and added explicit migration startup verification.
+- Added R2 approval persistence for `approved_by_user_id`, ownership checks, evaluation execution/criterion relationship checks, and pool evidence-hash verification.
+- Added ESLint 9 flat configuration.
+- Verified migration upgrade/downgrade/re-upgrade in an integration test.
+- Backend baseline: 35 tests passed with 80.48% coverage.
+- Frontend build passed; ESLint passed with 9 Fast Refresh/export warnings and no errors.
+- Ruff and `pip check` passed.
+
 - Reconciled v2.0 source documents and recorded discrepancies.
 - Added FastAPI/SQLAlchemy backend and 37 explicitly named database models.
 - Generated and applied the SQLite Alembic migration.
