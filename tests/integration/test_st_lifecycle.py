@@ -21,6 +21,32 @@ from src.st_app.services import core_evidence_hash, manifest_hash
 client = TestClient(app)
 
 
+def approve_r2_for_tools(task_id: str, user_id: str) -> None:
+    draft = client.post(
+        f"/api/tasks/{task_id}/requirements",
+        json={
+            "title": "Coding tool requirement",
+            "description": "Perform the requested coding task.",
+            "readiness_state": "R2",
+            "formal_spec_json": {"language": "python"},
+            "assumptions_json": [],
+            "acceptance_criteria": [
+                {
+                    "criterion_code": "AC-01",
+                    "description": "Complete the requested coding task.",
+                    "criticality": "MANDATORY",
+                }
+            ],
+        },
+    )
+    assert draft.status_code == 200
+    approval = client.post(
+        f"/api/requirements/{draft.json()['requirement_version_id']}/approve",
+        json={"approved_by": user_id},
+    )
+    assert approval.status_code == 200
+
+
 def make_evidence_hash(task_id: str) -> str:
     db = SessionLocal()
     task = db.get(Task, task_id)
@@ -1030,6 +1056,7 @@ def test_coding_agent_create_modify_and_patch(tmp_path):
         },
     )
     task_id = task.json()["task_id"]
+    approve_r2_for_tools(task_id, user_id)
 
     created = client.post(
         "/api/tools/execute",
@@ -1114,6 +1141,7 @@ def test_coding_agent_blocks_traversal_disallowed_command_and_foreign_user(tmp_p
         },
     )
     task_id = task.json()["task_id"]
+    approve_r2_for_tools(task_id, owner_id)
 
     traversal = client.post(
         "/api/tools/execute",
@@ -1184,6 +1212,7 @@ def test_tool_registry_and_audit_listing_endpoints(tmp_path):
         "/api/tasks",
         json={"project_id": project["project_id"], "user_id": user["user_id"], "raw_request": "Audit tools"},
     ).json()
+    approve_r2_for_tools(task["task_id"], user["user_id"])
 
     exec_res = client.post(
         "/api/tools/execute",

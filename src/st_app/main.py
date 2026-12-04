@@ -66,6 +66,8 @@ from .services import (
     fixed_route,
     git_repository_state,
     hard_gate,
+    is_explicitly_approved_r2_requirement_version,
+    latest_requirement_version_for_task,
     manifest_hash,
     snapshot_directory,
 )
@@ -108,12 +110,23 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
         raise HTTPException(404, "project not found")
     if task.user_id != payload.user_id or project.owner_user_id != payload.user_id:
         raise HTTPException(403, "user does not own the task project")
+    execution: WorkflowExecution | None = None
     if payload.execution_id:
         execution = db.get(WorkflowExecution, payload.execution_id)
         if not execution:
             raise HTTPException(404, "workflow execution not found")
         if execution.task_id != payload.task_id:
             raise HTTPException(409, "execution does not belong to the task")
+    approved_version = latest_requirement_version_for_task(db, payload.task_id)
+    if approved_version is None or not is_explicitly_approved_r2_requirement_version(
+        db, payload.task_id, approved_version
+    ):
+        raise HTTPException(409, "tool execution requires the current approved R2 requirement version")
+    if (
+        execution is not None
+        and execution.requirement_version_id != approved_version.requirement_version_id
+    ):
+        raise HTTPException(409, "execution is not bound to the current approved R2 requirement version")
     try:
         return execute_tool(
             db,
@@ -573,17 +586,11 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
     project = db.get(Project, task.project_id)
     if not project or not project.is_authorized:
         raise HTTPException(403, "project is not authorized")
-    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task_id)).first()
-    if requirement:
-        version = db.scalars(
-            select(RequirementVersion).where(
-                RequirementVersion.requirement_id == requirement.requirement_id
-            ).order_by(RequirementVersion.version_no.desc())
-        ).first()
-        if not version or version.approval_state != "APPROVED" or version.readiness_state != "R2":
-            raise HTTPException(409, "execution blocked: requirement is not approved R2")
-    else:
+    version = latest_requirement_version_for_task(db, task_id)
+    if version is None:
         raise HTTPException(409, "execution blocked: requirement version is missing")
+    if not is_explicitly_approved_r2_requirement_version(db, task_id, version):
+        raise HTTPException(409, "execution blocked: requirement is not approved R2")
     root_hash, items = snapshot_directory(Path(project.repository_path), project.project_id)
     git_state = git_repository_state(Path(project.repository_path))
     snapshot = ContextSnapshot(

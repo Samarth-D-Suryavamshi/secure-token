@@ -4,12 +4,15 @@ import re
 import subprocess
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import (
     AcceptanceCriterion,
     CriterionEvaluation,
+    Project,
     ProjectSnapshot,
+    Requirement,
     RequirementVersion,
     Task,
 )
@@ -162,6 +165,47 @@ def hard_gate(db: Session, evaluation_run_id: str) -> str:
         ):
             return "INCONCLUSIVE" if result.result_status != "FAIL" else "FAIL"
     return "PASS" if rows else "NOT_ASSESSED"
+
+
+def latest_requirement_version_for_task(
+    db: Session,
+    task_id: str,
+) -> RequirementVersion | None:
+    requirement = db.scalars(
+        select(Requirement)
+        .where(Requirement.task_id == task_id)
+        .order_by(Requirement.created_at.desc())
+    ).first()
+    if requirement is None:
+        return None
+
+    version = db.scalars(
+        select(RequirementVersion)
+        .where(RequirementVersion.requirement_id == requirement.requirement_id)
+        .order_by(RequirementVersion.version_no.desc())
+    ).first()
+    return version
+
+
+def is_explicitly_approved_r2_requirement_version(
+    db: Session,
+    task_id: str,
+    version: RequirementVersion,
+) -> bool:
+    requirement = db.get(Requirement, version.requirement_id)
+    if (
+        requirement is None
+        or requirement.task_id != task_id
+        or version.readiness_state != "R2"
+        or version.approval_state != "APPROVED"
+        or version.approved_by_user_id is None
+        or version.approved_at is None
+    ):
+        return False
+
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task is not None else None
+    return project is not None and version.approved_by_user_id == project.owner_user_id
 
 
 def core_evidence_hash(
