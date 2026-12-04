@@ -259,6 +259,20 @@ class ChangeManifestEntry(Base):
     __table_args__ = (CheckConstraint("change_type IN ('ADDED','MODIFIED','DELETED','UNCHANGED')"),)
 
 
+class ToolMutation(Base):
+    __tablename__ = "tool_mutation"
+    mutation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    execution_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"))
+    tool_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    change_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    before_sha256: Mapped[str | None] = mapped_column(String(64))
+    after_sha256: Mapped[str | None] = mapped_column(String(64))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (CheckConstraint("change_type IN ('ADDED','MODIFIED','DELETED','UNCHANGED')"),)
+
+
 class ToolOperationAudit(Base):
     __tablename__ = "tool_operation_audit"
     operation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
@@ -410,7 +424,7 @@ class Claim(Base):
     status: Mapped[str] = mapped_column(String(32), default="SUBMITTED")
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    __table_args__ = (CheckConstraint("is_simulated = 1"),)
+    __table_args__ = (CheckConstraint("is_simulated = true"),)
 
 
 class ClaimInteraction(Base):

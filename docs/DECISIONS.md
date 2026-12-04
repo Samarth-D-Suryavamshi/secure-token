@@ -28,5 +28,5 @@
 - Contradiction and assumption detection is heuristic and explicitly documented.
 - A resolved fact finding does not create an open clarification question.
 - Snapshot and evidence lookup selects the newest approved R2 requirement version.
-- Secret assignment patterns are redacted before hashing.
+- Superseded: files with secret assignment patterns are flagged, and their real bytes are hashed so changes stay detectable.
 - Symlinks are represented as EXCLUDED context entries rather than silently omitted.

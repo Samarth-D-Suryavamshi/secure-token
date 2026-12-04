@@ -31,6 +31,7 @@ from .models import (
     RequirementTransition,
     RequirementVersion,
     Task,
+    ToolMutation,
     ToolOperationAudit,
     UserAccount,
     Wallet,
@@ -88,6 +89,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+
+def require_version_owner(db: Session, version: RequirementVersion, user_id: str, role: str) -> None:
+    requirement = db.get(Requirement, version.requirement_id)
+    task = db.get(Task, requirement.task_id)
+    project = db.get(Project, task.project_id)
+    if project.owner_user_id != user_id:
+        raise HTTPException(403, f"{role} does not own the task project")
 
 
 @app.get("/api/health")
@@ -354,12 +363,13 @@ def add_clarification_question(
     )
     db.add(question)
     db.flush()
+    prior_state = version.readiness_state
     version.readiness_state = "R0"
     db.add(RequirementTransition(
         requirement_version_id=version_id,
         transition_type="CLARIFICATION",
         actor_user_id=payload.actor_user_id,
-        prior_state=version.readiness_state,
+        prior_state=prior_state,
         resulting_state="R0",
     ))
     db.commit()
@@ -380,8 +390,10 @@ def answer_clarification_question(
     if not user:
         raise HTTPException(404, "answering user not found")
     version = db.get(RequirementVersion, question.requirement_version_id)
+    require_version_owner(db, version, payload.answered_by, "answering user")
     if version.approval_state == "APPROVED":
         raise HTTPException(409, "approved requirement versions are immutable")
+    prior_readiness = version.readiness_state
     answer = ClarificationAnswer(
         question_id=question_id,
         answer_text=payload.answer_text,
@@ -399,7 +411,7 @@ def answer_clarification_question(
         requirement_version_id=version.requirement_version_id,
         transition_type="CLARIFICATION",
         actor_user_id=payload.answered_by,
-        prior_state="R0",
+        prior_state=prior_readiness,
         resulting_state=version.readiness_state,
         reason=payload.answer_text,
     ))
@@ -463,6 +475,7 @@ def reject_requirement(
     user = db.get(UserAccount, payload.rejected_by)
     if not user:
         raise HTTPException(404, "rejecting user not found")
+    require_version_owner(db, version, payload.rejected_by, "rejecting user")
     prior = version.approval_state
     version.approval_state = "REJECTED"
     version.rejected_at = datetime.now(UTC)
@@ -727,7 +740,21 @@ def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
         ))
     db.commit()
     db.refresh(manifest)
+    mutations = db.scalars(
+        select(ToolMutation).where(ToolMutation.task_id == task_id).order_by(ToolMutation.recorded_at.asc())
+    ).all()
     return {
+        "tool_mutations": [
+            {
+                "execution_id": mutation.execution_id,
+                "tool_name": mutation.tool_name,
+                "file_path": mutation.file_path,
+                "change_type": mutation.change_type,
+                "before_sha256": mutation.before_sha256,
+                "after_sha256": mutation.after_sha256,
+            }
+            for mutation in mutations
+        ],
         "manifest_id": manifest.manifest_id,
         "manifest_hash": manifest.manifest_hash,
         "before_snapshot_id": pre.project_snapshot_id,
@@ -890,7 +917,7 @@ def evaluate(payload: EvaluationRequest, db: Session = Depends(get_db)):
                 evaluation_run_id=evaluation.evaluation_run_id,
                 criterion_id=criterion_id,
                 result_status=status,
-                evidence_json={"source": "deterministic"},
+                evidence_json={"source": "client_submitted"},
             ))
     db.flush()
     decision = hard_gate(db, evaluation.evaluation_run_id)
@@ -933,6 +960,8 @@ def create_claim(payload: ClaimCreate, response: Response, db: Session = Depends
         raise HTTPException(409, "evidence hash does not match the Core task record")
     existing = db.scalar(select(Claim).where(Claim.idempotency_key == payload.idempotency_key))
     if existing:
+        if existing.user_id != payload.user_id or existing.task_id != payload.task_id:
+            raise HTTPException(409, "idempotency key is already in use")
         response.status_code = 200
         return existing
     claim = Claim(**payload.model_dump())
@@ -982,14 +1011,25 @@ def simulate_settlement(claim_id: str, amount: str, db: Session = Depends(get_db
         payout = Decimal(amount)
     except Exception as exc:
         raise HTTPException(422, "amount must be decimal") from exc
-    if payout <= 0:
+    if not payout.is_finite() or payout <= 0:
         raise HTTPException(422, "amount must be positive")
     idempotency_key = f"settle-{claim_id}"
     existing_pool = db.scalar(
         select(PoolLedgerEntry).where(PoolLedgerEntry.idempotency_key == idempotency_key)
     )
     if existing_pool:
+        if existing_pool.amount != payout:
+            raise HTTPException(409, "claim is already settled with a different amount")
         return {"claim_id": claim_id, "status": "SETTLED", "amount": str(payout), "simulated": True}
+    settled_sibling = db.scalar(
+        select(Claim).where(
+            Claim.task_id == claim.task_id,
+            Claim.claim_id != claim_id,
+            Claim.status == "SETTLED",
+        )
+    )
+    if settled_sibling:
+        raise HTTPException(409, "another claim for this task is already settled")
     pool = db.scalar(select(InsurancePool))
     wallet = db.scalar(select(Wallet).where(Wallet.user_id == claim.user_id))
     if not pool or not wallet:
