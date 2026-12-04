@@ -1,6 +1,7 @@
 # Secure Token (ST) v2.0
 
 Local-first implementation of the Secure Token lifecycle. The backend is a modular FastAPI monolith with SQLAlchemy, SQLite compatibility, provider-neutral model adapters, a restricted/Docker sandbox fallback, a hard evaluation gate, and an explicitly simulated insurance-pool boundary.
+A working model of reducing coding agent token consumption.
 
 ## Prerequisites
 
