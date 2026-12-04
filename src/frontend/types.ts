@@ -1,0 +1,127 @@
+export type Project = {
+  project_id: string;
+  owner_user_id: string;
+  name: string;
+  repository_path: string;
+  is_authorized: boolean;
+  created_at: string;
+};
+
+export type Task = {
+  task_id: string;
+  project_id: string;
+  user_id: string;
+  raw_request: string;
+  state: string;
+  final_outcome: string | null;
+  correction_budget_total: number;
+  correction_budget_used: number;
+  max_task_tokens: number;
+  created_at: string;
+};
+
+export type RequirementVersion = {
+  requirement_version_id: string;
+  requirement_id: string;
+  version_no: number;
+  readiness_state: "R0" | "R1" | "R2" | string;
+  approval_state: "PENDING" | "APPROVED" | "REJECTED" | string;
+  description: string;
+  formal_spec_json: Record<string, unknown>;
+  assumptions_json: string[];
+  requirement_hash: string;
+  supersedes_version_id: string | null;
+  approved_at: string | null;
+  approved_by_user_id: string | null;
+};
+
+export type RequirementFinding = {
+  finding_id: string;
+  requirement_version_id: string;
+  finding_type: string;
+  category: "FACT" | "ASSUMPTION" | "UNRESOLVED" | string;
+  description: string;
+  resolved: boolean;
+};
+
+export type ClarificationQuestion = {
+  question_id: string;
+  requirement_version_id: string;
+  finding_id: string | null;
+  question: string;
+  status: "OPEN" | "ANSWERED" | "CLOSED" | string;
+};
+
+export type ProjectSnapshot = {
+  project_snapshot_id: string;
+  task_id: string;
+  parent_snapshot_id: string | null;
+  snapshot_kind: "PRE" | "POST" | string;
+  snapshot_hash: string;
+  git_head: string | null;
+  git_dirty: boolean | null;
+  captured_at: string;
+};
+
+export type ContextReconstruction = {
+  approved_requirement: RequirementVersion | null;
+  snapshots: ProjectSnapshot[];
+  historical_memory: Array<{
+    memory_id: string;
+    content: string;
+    conflict_status: string;
+    conflict_reason: string | null;
+    precedence: string;
+  }>;
+  precedence_rule: string;
+};
+
+export type RoutingDecision = {
+  policy: string;
+  model_id: string;
+  provider_id: string;
+  experimental: boolean;
+};
+
+export type ToolOperation = {
+  operation_id: string;
+  execution_id: string | null;
+  task_id: string;
+  tool_name: string;
+  status: string;
+  isolation_level: string | null;
+  exit_code: number | null;
+  duration_ms: number;
+  created_at: string;
+};
+
+export type ToolExecutionResult = {
+  operation_id: string;
+  tool_name: string;
+  status: string;
+  output: Record<string, unknown>;
+  audit: {
+    input_hash: string;
+    output_hash: string;
+    duration_ms: number;
+    isolation_level: string | null;
+    exit_code: number | null;
+  };
+};
+
+export type PostSnapshotResult = {
+  manifest_id: string;
+  manifest_hash: string;
+  before_snapshot_id: string;
+  after_snapshot_id: string;
+  entries: Array<{
+    file_path: string;
+    change_type: "ADDED" | "MODIFIED" | "DELETED" | "UNCHANGED" | string;
+    before_sha256: string | null;
+    after_sha256: string | null;
+  }>;
+};
+
+export type ActiveDrawer = "none" | "claim" | "settings";
+
+export type ComposerMode = "task" | "requirement" | "tool";

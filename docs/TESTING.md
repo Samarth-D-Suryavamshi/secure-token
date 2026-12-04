@@ -11,10 +11,10 @@ npm run build
 
 Latest automated result:
 
-- 56 backend tests passed, 1 symlink test skipped
-- 82.20% measured coverage
+- 65 backend tests passed, 2 symlink tests skipped (Windows privilege limitation)
+- 81.05% measured coverage
 - Frontend production build passed
-- Frontend lint passed with 9 Fast Refresh warnings and no errors
+- Frontend lint passed with 0 errors and 0 warnings
 - Ruff passed
 - `pip check` passed
 - Alembic upgrade/downgrade/re-upgrade integration test passed

@@ -31,6 +31,7 @@ from .models import (
     RequirementTransition,
     RequirementVersion,
     Task,
+    ToolOperationAudit,
     UserAccount,
     Wallet,
     WalletLedgerEntry,
@@ -55,6 +56,7 @@ from .schemas import (
     SuccessorVersionCreate,
     TaskCreate,
     TaskOut,
+    ToolExecutionRequest,
 )
 from .services import (
     analyze_requirement_text,
@@ -67,6 +69,7 @@ from .services import (
     manifest_hash,
     snapshot_directory,
 )
+from .tools import TOOL_REGISTRY, execute_tool
 
 
 @asynccontextmanager
@@ -88,6 +91,58 @@ app.add_middleware(
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "baseline": "2.0"}
+
+
+@app.get("/api/tools/registry")
+def tool_registry():
+    return {"tools": list(TOOL_REGISTRY.values())}
+
+
+@app.post("/api/tools/execute")
+def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depends(get_db)):
+    task = db.get(Task, payload.task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    project = db.get(Project, task.project_id)
+    if not project:
+        raise HTTPException(404, "project not found")
+    if task.user_id != payload.user_id or project.owner_user_id != payload.user_id:
+        raise HTTPException(403, "user does not own the task project")
+    if payload.execution_id:
+        execution = db.get(WorkflowExecution, payload.execution_id)
+        if not execution:
+            raise HTTPException(404, "workflow execution not found")
+        if execution.task_id != payload.task_id:
+            raise HTTPException(409, "execution does not belong to the task")
+    try:
+        return execute_tool(
+            db,
+            payload.task_id,
+            payload.user_id,
+            payload.tool_name,
+            payload.arguments,
+            payload.execution_id,
+        )
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/tasks/{task_id}/tool-operations")
+def list_tool_operations(task_id: str, user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    project = db.get(Project, task.project_id)
+    if not project or task.user_id != user_id or project.owner_user_id != user_id:
+        raise HTTPException(403, "user does not own the task project")
+    operations = db.scalars(
+        select(ToolOperationAudit).where(
+            ToolOperationAudit.task_id == task_id
+        ).order_by(ToolOperationAudit.created_at.asc())
+    ).all()
+    return operations
 
 
 @app.post("/api/users", status_code=201)

@@ -4,20 +4,19 @@ Revision ID: a87b8a2662f2
 Revises: 4fdcc6bba1d7
 Create Date: 2026-12-04 19:01:02.247075
 """
-from typing import Sequence, Union
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
+from alembic import op
 
 revision: str = 'a87b8a2662f2'
-down_revision: Union[str, Sequence[str], None] = '4fdcc6bba1d7'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = '4fdcc6bba1d7'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
     bind = op.get_bind()
-    inspector = sa.inspect(bind)
-    tables = set(inspector.get_table_names())
 
     def ensure_table(name: str, builder):
         if name not in sa.inspect(bind).get_table_names():

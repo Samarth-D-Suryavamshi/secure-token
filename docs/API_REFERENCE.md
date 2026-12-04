@@ -45,3 +45,13 @@ Approved versions are immutable. Successors preserve `supersedes_version_id` and
 - `GET /api/tasks/{task_id}/context-reconstruction`
 
 Context classifications are `CURRENT`, `STALE`, `MISSING`, `CONFLICTING`, `UNAVAILABLE`, or `EXCLUDED` and require evidence-backed reasons. Post snapshots include added, modified, deleted, and unchanged entries.
+
+## Phase 2 — Controlled Coding Agent
+
+- `GET /api/tools/registry`
+- `POST /api/tools/execute`
+- `GET /api/tasks/{task_id}/tool-operations?user_id={user_id}`
+
+The registry exposes `read_file`, `list_directory`, `search_code`, `create_file`, `modify_file`, `apply_patch`, `inspect_diff`, `run_command`, and `run_tests`.
+
+Tool execution requires matching task/project ownership and an authorized project workspace. Tool arguments use Pydantic validation, paths are workspace-resolved, shell metacharacters are rejected, and mutations preserve before/after hashes and operation audits.

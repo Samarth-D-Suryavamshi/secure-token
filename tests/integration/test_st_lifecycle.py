@@ -1007,3 +1007,197 @@ def test_memory_conflict_is_reconstructed_below_approved_requirement(tmp_path):
     body = reconstruction.json()
     assert body["approved_requirement"]["approval_state"] == "APPROVED"
     assert body["historical_memory"][0]["precedence"] == "REJECTED"
+
+
+def test_coding_agent_create_modify_and_patch(tmp_path):
+    user = client.post("/api/users", params={"display_name": "Tool User"})
+    user_id = user.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user_id,
+            "name": "Tool Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project.json()["project_id"],
+            "user_id": user_id,
+            "raw_request": "Exercise coding tools",
+        },
+    )
+    task_id = task.json()["task_id"]
+
+    created = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": user_id,
+            "tool_name": "create_file",
+            "arguments": {"path": "tool.txt", "content": "before"},
+        },
+    )
+    assert created.status_code == 200
+    assert created.json()["status"] == "SUCCESS"
+    assert created.json()["output"]["operation"] == "ADDED"
+
+    modified = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": user_id,
+            "tool_name": "modify_file",
+            "arguments": {"path": "tool.txt", "content": "after"},
+        },
+    )
+    assert modified.status_code == 200
+    assert modified.json()["output"]["operation"] == "MODIFIED"
+    assert modified.json()["output"]["before_sha256"] == hashlib.sha256(b"before").hexdigest()
+    assert modified.json()["output"]["after_sha256"] == hashlib.sha256(b"after").hexdigest()
+
+    patched = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": user_id,
+            "tool_name": "apply_patch",
+            "arguments": {
+                "path": "tool.txt",
+                "hunks": [{"before": "after", "after": "patched"}],
+            },
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.json()["output"]["operation"] == "MODIFIED"
+    assert (tmp_path / "tool.txt").read_text(encoding="utf-8") == "patched"
+
+    stale = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": user_id,
+            "tool_name": "apply_patch",
+            "arguments": {
+                "path": "tool.txt",
+                "hunks": [{"before": "missing", "after": "replacement"}],
+            },
+        },
+    )
+    assert stale.status_code == 200
+    assert stale.json()["status"] == "FAILED"
+    assert "Stale patch context" in stale.json()["output"]["error"]["message"]
+
+
+def test_coding_agent_blocks_traversal_disallowed_command_and_foreign_user(tmp_path):
+    owner = client.post("/api/users", params={"display_name": "Owner User"})
+    owner_id = owner.json()["user_id"]
+    foreign = client.post("/api/users", params={"display_name": "Foreign User"})
+    foreign_id = foreign.json()["user_id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": owner_id,
+            "name": "Restricted Tool Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    )
+    task = client.post(
+        "/api/tasks",
+        json={
+            "project_id": project.json()["project_id"],
+            "user_id": owner_id,
+            "raw_request": "Negative tool operations",
+        },
+    )
+    task_id = task.json()["task_id"]
+
+    traversal = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": owner_id,
+            "tool_name": "read_file",
+            "arguments": {"path": "../outside.txt"},
+        },
+    )
+    assert traversal.status_code == 200
+    assert traversal.json()["status"] == "FAILED"
+
+    disallowed = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": owner_id,
+            "tool_name": "run_command",
+            "arguments": {"executable": "cmd.exe", "arguments": ["/c", "dir"], "working_directory": "."},
+        },
+    )
+    assert disallowed.status_code == 200
+    assert disallowed.json()["status"] == "FAILED"
+
+    foreign = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task_id,
+            "user_id": foreign_id,
+            "tool_name": "read_file",
+            "arguments": {"path": "README.md"},
+        },
+    )
+    assert foreign.status_code == 403
+
+
+def test_coding_agent_unregistered_tool_is_rejected(tmp_path):
+    response = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": "00000000-0000-0000-0000-000000000000",
+            "user_id": "00000000-0000-0000-0000-000000000000",
+            "tool_name": "delete_host",
+            "arguments": {},
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_tool_registry_and_audit_listing_endpoints(tmp_path):
+    registry = client.get("/api/tools/registry")
+    assert registry.status_code == 200
+    names = {tool["name"] for tool in registry.json()["tools"]}
+    assert {"read_file", "create_file", "apply_patch", "run_tests"} <= names
+
+    user = client.post("/api/users", params={"display_name": "Audit User"}).json()
+    project = client.post(
+        "/api/projects",
+        json={
+            "owner_user_id": user["user_id"],
+            "name": "Audit Project",
+            "repository_path": str(tmp_path),
+            "is_authorized": True,
+        },
+    ).json()
+    task = client.post(
+        "/api/tasks",
+        json={"project_id": project["project_id"], "user_id": user["user_id"], "raw_request": "Audit tools"},
+    ).json()
+
+    exec_res = client.post(
+        "/api/tools/execute",
+        json={
+            "task_id": task["task_id"],
+            "user_id": user["user_id"],
+            "tool_name": "list_directory",
+            "arguments": {"path": "."},
+        },
+    )
+    assert exec_res.status_code == 200
+    assert exec_res.json()["status"] == "SUCCESS"
+
+    ops = client.get(f"/api/tasks/{task['task_id']}/tool-operations", params={"user_id": user["user_id"]})
+    assert ops.status_code == 200
+    assert len(ops.json()) == 1
+    assert ops.json()[0]["tool_name"] == "list_directory"

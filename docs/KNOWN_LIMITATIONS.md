@@ -46,3 +46,11 @@
 - Contradiction and assumption detection remain deterministic heuristic checks, not semantic analysis.
 - Symlink exclusion support is implemented, but symlink creation was skipped on this Windows environment.
 - Build/test health remains `NOT_RUN`; baseline health is not executed during snapshot capture.
+
+## Phase 2 limitations
+
+- Docker daemon isolation is not verified in this sandbox.
+- Restricted-process execution remains less isolated and is explicitly labeled.
+- Command allowlisting is limited to configured Python, pytest, Ruff, Git, npm, and Node executables.
+- Patch application supports exact text-hunk replacement rather than parsing arbitrary external unified-diff formats.
+- Symlink replacement/time-of-check edge cases remain platform-dependent.

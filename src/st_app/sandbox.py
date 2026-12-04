@@ -28,27 +28,43 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
             "python:3.11-slim",
             *command,
         ]
-        completed = subprocess.run(
-            docker_command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(
+                docker_command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "returncode": None,
+                "stdout": "",
+                "stderr": "Sandbox execution timed out",
+                "isolation_level": "CONTAINER_ISOLATED",
+            }
         return {
             "returncode": completed.returncode,
             "stdout": completed.stdout,
             "stderr": completed.stderr,
             "isolation_level": "CONTAINER_ISOLATED",
         }
-    completed = subprocess.run(
-        command,
-        cwd=workspace,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "returncode": None,
+            "stdout": "",
+            "stderr": "Sandbox execution timed out",
+            "isolation_level": "RESTRICTED_PROCESS",
+        }
     return {
         "returncode": completed.returncode,
         "stdout": completed.stdout,

@@ -1,0 +1,327 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api";
+import { Composer } from "./components/Composer";
+import { CopilotStream } from "./components/CopilotStream";
+import {
+  InsuranceShieldIcon,
+  RefreshIcon,
+  SettingsIcon,
+  SparkleIcon,
+} from "./components/Icons";
+import { Sidebar } from "./components/Sidebar";
+import { TopBarDrawers } from "./components/TopBarDrawers";
+import {
+  ActiveDrawer,
+  ClarificationQuestion,
+  ContextReconstruction,
+  Project,
+  ProjectSnapshot,
+  RequirementFinding,
+  RequirementVersion,
+  RoutingDecision,
+  Task,
+  ToolOperation,
+} from "./types";
+
+export function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [drawer, setDrawer] = useState<ActiveDrawer>("none");
+
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+
+  const [versions, setVersions] = useState<RequirementVersion[]>([]);
+  const [findings, setFindings] = useState<RequirementFinding[]>([]);
+  const [questions, setQuestions] = useState<ClarificationQuestion[]>([]);
+  const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
+  const [reconstruction, setReconstruction] = useState<ContextReconstruction | null>(null);
+  const [toolOperations, setToolOperations] = useState<ToolOperation[]>([]);
+
+  const [routingPolicy, setRoutingPolicy] = useState<"fixed" | "cost_transfer">("fixed");
+  const [executionClass, setExecutionClass] = useState<"CENTRAL" | "LOCAL">("CENTRAL");
+  const [routingDecision, setRoutingDecision] = useState<RoutingDecision | null>(null);
+
+  const [promptText, setPromptText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [showToolRunner, setShowToolRunner] = useState(false);
+  const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
+
+  const notify = useCallback((text: string, isError = false) => {
+    setBanner({ text, isError });
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [projectList, taskList] = await Promise.all([
+        api<Project[]>("/api/projects"),
+        api<Task[]>("/api/tasks"),
+      ]);
+      setProjects(projectList);
+      setTasks(taskList);
+      setSelectedProjectId((current) => {
+        if (current && projectList.some((p) => p.project_id === current)) return current;
+        return projectList[0]?.project_id || "";
+      });
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Unable to load workspace data", true);
+    }
+  }, [notify]);
+
+  const loadTaskData = useCallback(
+    async (taskId: string, userId: string) => {
+      try {
+        const [reqVersions, taskSnapshots, contextRec, toolOps] = await Promise.all([
+          api<RequirementVersion[]>(`/api/tasks/${taskId}/requirement-versions`).catch(() => []),
+          api<ProjectSnapshot[]>(`/api/tasks/${taskId}/snapshots`).catch(() => []),
+          api<ContextReconstruction>(`/api/tasks/${taskId}/context-reconstruction`).catch(() => null),
+          api<ToolOperation[]>(`/api/tasks/${taskId}/tool-operations?user_id=${encodeURIComponent(userId)}`).catch(
+            () => [],
+          ),
+        ]);
+        setVersions(reqVersions);
+        setSnapshots(taskSnapshots);
+        setReconstruction(contextRec);
+        setToolOperations(toolOps);
+
+        const latest = reqVersions[reqVersions.length - 1];
+        if (latest) {
+          const [verFindings, verQuestions] = await Promise.all([
+            api<RequirementFinding[]>(`/api/requirements/${latest.requirement_version_id}/findings`).catch(() => []),
+            api<ClarificationQuestion[]>(`/api/requirements/${latest.requirement_version_id}/questions`).catch(
+              () => [],
+            ),
+          ]);
+          setFindings(verFindings);
+          setQuestions(verQuestions);
+        } else {
+          setFindings([]);
+          setQuestions([]);
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Unable to load task details", true);
+      }
+    },
+    [notify],
+  );
+
+  const decideRoute = useCallback(
+    async (policy: "fixed" | "cost_transfer", execClass: "CENTRAL" | "LOCAL") => {
+      try {
+        const decision = await api<RoutingDecision>("/api/routing/decide", {
+          method: "POST",
+          body: JSON.stringify({
+            policy,
+            execution_class: execClass,
+            task_features: { prefer_local: execClass === "LOCAL" },
+          }),
+        });
+        setRoutingDecision(decision);
+        return decision;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Routing decision failed", true);
+        return null;
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshAll();
+      void decideRoute("fixed", "CENTRAL");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [refreshAll, decideRoute]);
+
+  const activeTask = tasks.find((t) => t.task_id === selectedTaskId) || null;
+  const activeProject =
+    projects.find((p) => p.project_id === (activeTask?.project_id || selectedProjectId)) || null;
+
+  const handleSelectTask = useCallback((taskId: string | null) => {
+    setSelectedTaskId(taskId);
+    if (!taskId) {
+      setVersions([]);
+      setFindings([]);
+      setQuestions([]);
+      setSnapshots([]);
+      setReconstruction(null);
+      setToolOperations([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeTask) return;
+    const timer = window.setTimeout(() => {
+      void loadTaskData(activeTask.task_id, activeTask.user_id);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTask, loadTaskData]);
+
+  const handleSubmitPrompt = async () => {
+    const text = promptText.trim();
+    if (!text) return;
+    if (!activeProject) {
+      notify("Register and select a project workspace in Settings first", true);
+      setDrawer("settings");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const created = await api<Task>("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: activeProject.project_id,
+          user_id: activeProject.owner_user_id,
+          raw_request: text,
+        }),
+      });
+      setPromptText("");
+      await refreshAll();
+      setSelectedTaskId(created.task_id);
+      notify("Task created in copilot");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Task creation failed", true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleRoutingPolicy = () => {
+    const next = routingPolicy === "fixed" ? "cost_transfer" : "fixed";
+    setRoutingPolicy(next);
+    void decideRoute(next, executionClass);
+  };
+
+  return (
+    <div className="gemini-shell">
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={setSelectedProjectId}
+        tasks={tasks}
+        selectedTaskId={selectedTaskId}
+        onSelectTask={handleSelectTask}
+      />
+
+      <div className="gemini-main">
+        <header className="gemini-topbar">
+          <div className="topbar-brand">
+            <SparkleIcon size={20} />
+            <span className="brand-title">Secure Token</span>
+            {activeProject && <span className="brand-pill">{activeProject.name}</span>}
+          </div>
+
+          <div className="topbar-actions">
+            {routingDecision && (
+              <button
+                type="button"
+                className="route-chip"
+                onClick={toggleRoutingPolicy}
+                title="Switch routing policy"
+              >
+                <span>{routingDecision.provider_id}</span>
+                <span>·</span>
+                <span>{routingDecision.model_id}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void refreshAll()}
+              title="Refresh"
+              aria-label="Refresh workspace"
+            >
+              <RefreshIcon />
+            </button>
+
+            <button
+              type="button"
+              className={`icon-btn${drawer === "claim" ? " active" : ""}`}
+              onClick={() => setDrawer((prev) => (prev === "claim" ? "none" : "claim"))}
+              title="Simulated Insurance Claim"
+              aria-label="Insurance Claim"
+            >
+              <InsuranceShieldIcon />
+            </button>
+
+            <button
+              type="button"
+              className={`icon-btn${drawer === "settings" ? " active" : ""}`}
+              onClick={() => setDrawer((prev) => (prev === "settings" ? "none" : "settings"))}
+              title="Settings"
+              aria-label="Settings"
+            >
+              <SettingsIcon />
+            </button>
+          </div>
+        </header>
+
+        {banner && (
+          <div className={`status-banner ${banner.isError ? "error" : "info"}`} role="alert">
+            <span>{banner.text}</span>
+            <button type="button" className="collapse-toggle" onClick={() => setBanner(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <main className="copilot-scroll">
+          <CopilotStream
+            activeProject={activeProject}
+            activeTask={activeTask}
+            versions={versions}
+            findings={findings}
+            questions={questions}
+            snapshots={snapshots}
+            reconstruction={reconstruction}
+            toolOperations={toolOperations}
+            routingDecision={routingDecision}
+            showToolRunner={showToolRunner}
+            onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+            onPromptSuggestion={(text) => setPromptText(text)}
+            onOpenSettings={() => setDrawer("settings")}
+            onRefreshTaskData={loadTaskData}
+            onRefreshAll={refreshAll}
+            onNotify={notify}
+          />
+        </main>
+
+        <Composer
+          promptText={promptText}
+          onChangePrompt={setPromptText}
+          onSubmitPrompt={handleSubmitPrompt}
+          activeProject={activeProject}
+          activeTask={activeTask}
+          routingPolicy={routingPolicy}
+          showToolRunner={showToolRunner}
+          onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+          onToggleRoutingPolicy={toggleRoutingPolicy}
+          onOpenSettings={() => setDrawer("settings")}
+          submitting={submitting}
+        />
+      </div>
+
+      <TopBarDrawers
+        drawer={drawer}
+        onClose={() => setDrawer("none")}
+        activeProject={activeProject}
+        activeTask={activeTask}
+        routingPolicy={routingPolicy}
+        executionClass={executionClass}
+        onChangeRoutingConfig={(policy, execClass) => {
+          setRoutingPolicy(policy);
+          setExecutionClass(execClass);
+          void decideRoute(policy, execClass);
+        }}
+        onDecideRoute={decideRoute}
+        onRefresh={refreshAll}
+        onNotify={notify}
+      />
+    </div>
+  );
+}

@@ -46,6 +46,19 @@
 - Phase 1.1 full suite: 56 passed, 1 skipped, 82.20% coverage.
 - Phase 1.1 implementation commit: `774fee02c1582e27feb9f1749b888f36bb3edb9f`.
 
+### Phase 2 — Controlled Coding Agent
+
+- Added a centralized nine-tool registry with Pydantic argument schemas.
+- Added workspace-root, traversal, absolute-path, and symlink protections.
+- Added create, modify, apply-patch, read, list, search, diff, command, and test tools.
+- Added command allowlisting, timeout handling, output limits, and isolation labels.
+- Added tool operation and mutation audit persistence.
+- Added tool registry, execution, and audit APIs plus frontend visibility.
+- Added migration `b6d4a8c2e901_phase2_tool_registry` (idempotent upgrade and SQLite batch downgrade preserving `ck_change_manifest_entry_change_type`).
+- Upgraded `secure_token.db` to `b6d4a8c2e901 (head)` and verified `change_manifest_entry` columns and constraints.
+- Resolved all Ruff errors, expanded Module 06 unit/integration tests, and verified 66 passed, 2 skipped, 81.05% coverage.
+- Redesigned frontend into a single-screen Google Gemini-style Copilot interface with top-right Settings and Insurance Claim icon drawers.
+
 - Reconciled v2.0 source documents and recorded discrepancies.
 - Added FastAPI/SQLAlchemy backend and 37 explicitly named database models.
 - Generated and applied the SQLite Alembic migration.

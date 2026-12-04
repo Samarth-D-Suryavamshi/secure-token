@@ -162,3 +162,26 @@ class ContextClassificationUpdate(ORMModel):
     source_uri: str | None = None
     observed_revision: str | None = None
     redacted: bool = False
+
+
+class PatchHunk(ORMModel):
+    before: str = Field(min_length=1)
+    after: str
+
+
+class ToolExecutionRequest(ORMModel):
+    task_id: str
+    user_id: str
+    execution_id: str | None = None
+    tool_name: Literal[
+        "read_file",
+        "list_directory",
+        "search_code",
+        "create_file",
+        "modify_file",
+        "apply_patch",
+        "inspect_diff",
+        "run_command",
+        "run_tests",
+    ]
+    arguments: dict[str, Any] = Field(default_factory=dict)

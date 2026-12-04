@@ -251,7 +251,30 @@ class ChangeManifestEntry(Base):
     before_sha256: Mapped[str | None] = mapped_column(String(64))
     after_sha256: Mapped[str | None] = mapped_column(String(64))
     symlink_escape: Mapped[bool] = mapped_column(Boolean, default=False)
+    execution_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"))
+    operation_type: Mapped[str | None] = mapped_column(String(32))
+    tool_name: Mapped[str | None] = mapped_column(String(64))
+    result_status: Mapped[str | None] = mapped_column(String(16))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (CheckConstraint("change_type IN ('ADDED','MODIFIED','DELETED','UNCHANGED')"),)
+
+
+class ToolOperationAudit(Base):
+    __tablename__ = "tool_operation_audit"
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    execution_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"))
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    output_hash: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    isolation_level: Mapped[str | None] = mapped_column(String(32))
+    exit_code: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    stdout: Mapped[str | None] = mapped_column(Text)
+    stderr: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class WorkflowExecution(Base):
