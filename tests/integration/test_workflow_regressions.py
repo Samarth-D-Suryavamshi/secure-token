@@ -43,7 +43,7 @@ def set_claim(claim_id, **fields):
 def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
     async def passing(requirement, _manifest, _evidence):
         return {"model": "stub", "results": [
-            {"criterion_code": c["criterion_code"], "status": "PASS", "reason": "ok", "evidence_paths": []}
+            {"criterion_code": c["criterion_code"], "status": "PASS", "reason": "Looks complete to me.", "evidence_paths": []}
             for c in requirement["criteria"]
         ]}
 
@@ -56,7 +56,9 @@ def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
     assert client.post(f"/api/requirements/{version}/approve", json={"approved_by": user}).status_code == 200
     assert client.post(f"/api/tasks/{task}/snapshot").status_code == 200
     evaluation = client.post(f"/api/tasks/{task}/snapshots/post").json()["automatic_evaluation"]
-    assert (evaluation["status"], evaluation["error"]) == ("PASS", None)
+    # The evaluator runs, but model advice alone can never grant PASS.
+    assert (evaluation["status"], evaluation["error"]) == ("INCONCLUSIVE", None)
+    assert evaluation["criteria"][0]["advisory"] is None or evaluation["criteria"][0]["advisory"]["status"] == "PASS"
 
 
 def test_first_review_version_can_be_handed_off_once_per_task(tmp_path, monkeypatch):
