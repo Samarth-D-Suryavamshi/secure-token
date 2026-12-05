@@ -1,5 +1,6 @@
 import hashlib
 import io
+import logging
 import os
 import re
 import secrets
@@ -20,9 +21,11 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .database import get_db, verify_migrations
+from .evaluation import evaluate_execution
 from .insurance import MODEL as INSURANCE_LLM_MODEL
 from .insurance import (
     apply_advisory_gates,
@@ -127,7 +130,6 @@ from .services import (
     create_requirement_source_snapshot,
     fixed_route,
     git_repository_state,
-    hard_gate,
     is_explicitly_approved_r2_requirement_version,
     latest_requirement_versions_for_task,
     manifest_hash,
@@ -505,11 +507,12 @@ def _repository_analysis_context(project: Project, source: RequirementSourceSnap
         if budget <= 0 or len(context) >= 40:
             skip(relative, "repository context limit reached")
             continue
+        extracted_length = len(content)
         content = content[:min(6000, budget)]
         if content.strip():
             context.append({"path": relative, "sha256": item["sha256"], "content": content})
             budget -= len(content)
-        if len(content_bytes) > len(content):
+        if extracted_length > len(content):
             skip(relative, "file text truncated to the repository context budget")
     if not context:
         if not snapshot_complete:
@@ -756,6 +759,11 @@ def accept_requirements_review(review_id: str, payload: RequirementsAcceptanceRe
     for index, description in enumerate(criteria, 1):
         db.add(AcceptanceCriterion(requirement_version_id=version.requirement_version_id,
             criterion_code=f"AC-{index:02d}", description=str(description), criticality="MANDATORY"))
+    # A newly accepted review invalidates handoffs packaged from earlier requirements.
+    for stale in db.scalars(select(HarnessHandoff).where(
+        HarnessHandoff.task_id == task.task_id, HarnessHandoff.status == "READY"
+    )).all():
+        stale.status = "SUPERSEDED"
     review.state = "ACCEPTED"
     review.accepted_by_user_id = payload.accepted_by
     review.accepted_at = datetime.now(UTC)
@@ -849,8 +857,7 @@ def get_harness_handoff(task_id: str, actor_user_id: str, db: Session = Depends(
         raise HTTPException(403, "actor does not own this task")
     handoff = db.scalars(select(HarnessHandoff).where(HarnessHandoff.task_id == task_id)
                          .order_by(HarnessHandoff.created_at.desc())).first()
-    review_exists = db.scalar(select(RequirementsReview.review_id).where(RequirementsReview.task_id == task_id))
-    if review_exists and not handoff:
+    if not handoff:
         return None
     return {"handoff_id": handoff.handoff_id, "status": handoff.status,
             "package_sha256": handoff.package_sha256, "created_at": handoff.created_at}
@@ -864,8 +871,9 @@ def create_harness_handoff(task_id: str, actor_user_id: str, db: Session = Depen
         raise HTTPException(404, "task not found")
     if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
         raise HTTPException(403, "actor does not own this task")
-    existing = db.scalars(select(HarnessHandoff).where(HarnessHandoff.task_id == task_id)
-                          .order_by(HarnessHandoff.created_at.desc())).first()
+    existing = db.scalars(select(HarnessHandoff).where(
+        HarnessHandoff.task_id == task_id, HarnessHandoff.status == "READY"
+    ).order_by(HarnessHandoff.created_at.desc())).first()
     if existing:
         return {"handoff_id": existing.handoff_id, "status": existing.status,
                 "model": INSURANCE_LLM_MODEL, "package_sha256": existing.package_sha256,
@@ -1359,58 +1367,24 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
     return snapshot
 
 
-def _automatic_task_evaluation(db: Session, task_id: str, manifest_entries: list[dict]) -> dict:
+logger = logging.getLogger(__name__)
+
+
+def _automatic_task_evaluation(db: Session, task_id: str, pre_snapshot_id: str) -> dict:
     execution = db.scalars(select(WorkflowExecution).where(
-        WorkflowExecution.task_id == task_id
+        WorkflowExecution.task_id == task_id,
+        WorkflowExecution.pre_snapshot_id == pre_snapshot_id,
     ).order_by(WorkflowExecution.started_at.desc())).first()
-    if not execution or not execution.requirement_version_id:
-        return {"status": "NOT_EVALUATED", "reason": "No linked execution and approved requirement."}
-    version = db.get(RequirementVersion, execution.requirement_version_id)
-    criteria = db.scalars(select(AcceptanceCriterion).where(
-        AcceptanceCriterion.requirement_version_id == version.requirement_version_id
-    )).all() if version else []
-    tool_evidence = [{"tool_name": item.tool_name, "status": item.status,
-                      "exit_code": item.exit_code, "stdout": (item.stdout or "")[-8000:],
-                      "stderr": (item.stderr or "")[-3000:], "created_at": item.created_at.isoformat()}
-                     for item in db.scalars(select(ToolOperationAudit).where(
-                         ToolOperationAudit.task_id == task_id
-                     ).order_by(ToolOperationAudit.created_at.asc())).all()]
+    if execution is None:
+        return {"status": "NOT_ASSESSED", "reason": "No execution is linked to the pre-execution snapshot.",
+                "criteria": []}
     try:
-        result = ("asyncio").run(evaluate_task_with_ollama({
-            "description": version.description,
-            "criteria": [{"criterion_code": c.criterion_code, "description": c.description,
-                          "criticality": c.criticality} for c in criteria],
-        }, {"entries": manifest_entries}, tool_evidence))
-        by_code = {item.get("criterion_code"): item for item in result.get("results", [])}
-    except Exception as exc:
-        result = {"model": INSURANCE_LLM_MODEL, "error": str(exc)}
-        by_code = {}
-    evaluation = EvaluationRun(execution_id=execution.execution_id, status="RUNNING")
-    db.add(evaluation)
-    db.flush()
-    for criterion in criteria:
-        item = by_code.get(criterion.criterion_code, {})
-        status = item.get("status", "INCONCLUSIVE")
-        if status not in {"PASS", "FAIL", "CONFLICTING", "INCONCLUSIVE", "NOT_ASSESSED"}:
-            status = "INCONCLUSIVE"
-        # Model supplied evidence paths must be present in the captured manifest.
-        known_paths = {entry["file_path"] for entry in manifest_entries}
-        cited_paths = [path for path in item.get("evidence_paths", []) if path in known_paths]
-        db.add(CriterionEvaluation(
-            evaluation_run_id=evaluation.evaluation_run_id,
-            criterion_id=criterion.criterion_id,
-            result_status=status,
-            evidence_json={"source": "qwen_post_snapshot", "model": result.get("model"),
-                           "reason": item.get("reason", "No Qwen result"), "evidence_paths": cited_paths},
-        ))
-    db.flush()
-    decision = hard_gate(db, evaluation.evaluation_run_id)
-    evaluation.status = decision
-    execution.state = "EVALUATED"
-    execution.completed_at = datetime.now(UTC)
-    db.flush()
-    return {"evaluation_run_id": evaluation.evaluation_run_id, "status": decision,
-            "model": result.get("model", INSURANCE_LLM_MODEL), "error": result.get("error")}
+        # A savepoint keeps the snapshot and manifest if evaluation itself fails.
+        with db.begin_nested():
+            return evaluate_execution(db, execution, model_evaluator=evaluate_task_with_ollama)
+    except (SQLAlchemyError, KeyError, TypeError, ValueError) as exc:
+        logger.exception("task evaluation failed for task %s", task_id)
+        return {"status": "INCONCLUSIVE", "error": f"Evaluation failed: {type(exc).__name__}", "criteria": []}
 
 
 @app.post("/api/tasks/{task_id}/snapshots/post")
@@ -1497,7 +1471,7 @@ def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
             after_sha256=entry["after_sha256"],
             symlink_escape=entry["symlink_escape"],
         ))
-    auto_evaluation = _automatic_task_evaluation(db, task_id, entries)
+    auto_evaluation = _automatic_task_evaluation(db, task_id, pre.project_snapshot_id)
     output_record = {"manifest_id": manifest.manifest_id, "manifest_hash": manifest.manifest_hash,
                      "after_snapshot_id": after.project_snapshot_id,
                      "changed_entries": [entry for entry in entries if entry["change_type"] != "UNCHANGED"],
@@ -1660,7 +1634,6 @@ def evaluate(payload: EvaluationRequest, db: Session = Depends(get_db)):
     if not task:
         raise HTTPException(404, "task not found")
     assert task is not None
-    evaluation = EvaluationRun(execution_id=payload.execution_id, status="RUNNING")
     execution = db.get(WorkflowExecution, payload.execution_id)
     if not execution:
         raise HTTPException(404, "workflow execution not found")
@@ -1675,27 +1648,38 @@ def evaluate(payload: EvaluationRequest, db: Session = Depends(get_db)):
         or requirement_version.readiness_state != "R2"
     ):
         raise HTTPException(409, "execution requirement is not approved R2")
-    db.add(evaluation)
-    db.flush()
-    if payload.results:
-        for criterion_id, status in payload.results.items():
-            criterion = db.get(AcceptanceCriterion, criterion_id)
-            if criterion is None:
-                raise HTTPException(404, "criterion not found")
-            if criterion.requirement_version_id != requirement_version.requirement_version_id:
-                raise HTTPException(409, "criterion does not belong to the approved requirement version")
-            db.add(CriterionEvaluation(
-                evaluation_run_id=evaluation.evaluation_run_id,
-                criterion_id=criterion_id,
-                result_status=status,
-                evidence_json={"source": "client_submitted"},
-            ))
-    db.flush()
-    decision = hard_gate(db, evaluation.evaluation_run_id)
-    evaluation.status = decision
+    for criterion_id in payload.results:
+        criterion = db.get(AcceptanceCriterion, criterion_id)
+        if criterion is None:
+            raise HTTPException(404, "criterion not found")
+        if criterion.requirement_version_id != requirement_version.requirement_version_id:
+            raise HTTPException(409, "criterion does not belong to the approved requirement version")
+    result = evaluate_execution(db, execution, submitted=payload.results)
     db.commit()
-    db.refresh(evaluation)
-    return {"evaluation_run_id": evaluation.evaluation_run_id, "status": decision}
+    return result
+
+
+@app.get("/api/tasks/{task_id}/evaluations")
+def list_task_evaluations(task_id: str, user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    if task.user_id != user_id:
+        raise HTTPException(403, "user does not own the task")
+    runs = db.scalars(select(EvaluationRun).join(
+        WorkflowExecution, WorkflowExecution.execution_id == EvaluationRun.execution_id
+    ).where(WorkflowExecution.task_id == task_id).order_by(EvaluationRun.created_at.desc())).all()
+    return [{
+        "evaluation_run_id": run.evaluation_run_id,
+        "execution_id": run.execution_id,
+        "status": run.status,
+        "created_at": run.created_at,
+        "criteria": [
+            {"criterion_id": row.criterion_id, "result_status": row.result_status, **(row.evidence_json or {})}
+            for row in db.scalars(select(CriterionEvaluation).where(
+                CriterionEvaluation.evaluation_run_id == run.evaluation_run_id))
+        ],
+    } for run in runs]
 
 
 @app.post("/api/claims", response_model=ClaimOut)
@@ -1841,16 +1825,16 @@ def submit_claim_appeal(claim_id: str, payload: ClaimAppealCreate, db: Session =
     assert claim is not None
     if claim.user_id != payload.user_id:
         raise HTTPException(403, "claimant does not own this claim")
-    if claim.status != "REJECTED" or claim.decision_at is None:
-        raise HTTPException(409, "only a decided rejected claim can be appealed")
-    if any(len(ref) > 128 for ref in payload.evidence_refs):
-        raise HTTPException(422, "appeal evidence references must be 128 characters or fewer")
     existing = db.scalar(select(ClaimAppeal).where(ClaimAppeal.idempotency_key == payload.idempotency_key))
     if existing:
         if (existing.claim_id != claim_id or existing.user_id != payload.user_id
                 or existing.statement != payload.statement or existing.evidence_refs_json != payload.evidence_refs):
             raise HTTPException(409, "appeal idempotency key is already in use")
         return existing
+    if claim.status != "REJECTED" or claim.decision_at is None:
+        raise HTTPException(409, "only a decided rejected claim can be appealed")
+    if any(len(ref) > 128 for ref in payload.evidence_refs):
+        raise HTTPException(422, "appeal evidence references must be 128 characters or fewer")
     policy = db.scalars(select(PolicyVersion).where(PolicyVersion.policy_name == claim.policy_id)
                         .order_by(PolicyVersion.version_no.desc())).first()
     window_hours = int((policy.config_json if policy else {}).get(
@@ -1882,6 +1866,9 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
     claim = db.get(Claim, claim_id)
     if not claim:
         raise HTTPException(404, "claim not found")
+    # Re-running the advisory would overwrite a reviewer or settlement decision.
+    if claim.status in {"APPROVED_PENDING_SETTLEMENT", "REJECTED", "APPEAL_PENDING", "SETTLED"}:
+        raise HTTPException(409, "a decided or settled claim cannot be re-evaluated")
     task = db.get(Task, claim.task_id)
     evidence_req = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
     evidence_version = None
@@ -2369,8 +2356,9 @@ def decide_investigation(investigation_id: str, payload: InvestigationDecision,
     claim = db.get(Claim, investigation.claim_id)
     if claim is None:
         raise HTTPException(404, "claim not found")
-    if payload.decision == "KEEP_OPEN":
-        db.add(ClaimInteraction(claim_id=claim.claim_id, actor="REVIEWER", action="INVESTIGATION_CONTINUED",
+    if payload.decision in {"KEEP_OPEN", "REQUEST_EVIDENCE", "ESCALATE"}:
+        action = "INVESTIGATION_CONTINUED" if payload.decision == "KEEP_OPEN" else f"INVESTIGATION_{payload.decision}"
+        db.add(ClaimInteraction(claim_id=claim.claim_id, actor="REVIEWER", action=action,
                                 payload_json={"investigation_id": investigation_id, "reason": payload.reason}))
         db.commit()
         return {"investigation_id": investigation_id, "status": "OPEN", "reason": payload.reason}
@@ -2496,6 +2484,9 @@ def simulate_settlement(claim_id: str, amount: Decimal | None = None, db: Sessio
             raise HTTPException(422, "settlement amount must be a finite decimal")
         if amount <= 0:
             raise HTTPException(422, "settlement amount must be positive")
+    # Serialize settlements on the pool row so concurrent requests cannot lose balance
+    # updates or pay two claims for one task.
+    pool = db.scalar(select(InsurancePool).with_for_update().execution_options(populate_existing=True))
     idempotency_key = f"settle-{claim_id}"
     existing_pool = db.scalar(
         select(PoolLedgerEntry).where(PoolLedgerEntry.idempotency_key == idempotency_key)
@@ -2527,8 +2518,8 @@ def simulate_settlement(claim_id: str, amount: Decimal | None = None, db: Sessio
     )
     if settled_sibling:
         raise HTTPException(409, "another claim for this task is already settled")
-    pool = db.scalar(select(InsurancePool))
-    wallet = db.scalar(select(Wallet).where(Wallet.user_id == claim.user_id))
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == claim.user_id)
+                       .with_for_update().execution_options(populate_existing=True))
     if not pool or not wallet:
         raise HTTPException(409, "simulation pool or wallet unavailable")
     if pool.balance < payout:
@@ -2627,11 +2618,16 @@ def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: S
     if not task:
         raise HTTPException(404, "task not found")
 
+    # Use the same hashing rules as the POST snapshot so the change manifest is accurate.
+    if repo_context["repository_path"]:
+        tree_hash, snapshot_items = snapshot_directory(Path(repo_path_str), task.project_id)
+    else:
+        tree_hash, snapshot_items = repo_context["tree_hash"], []
     pre = ProjectSnapshot(
         task_id=task_id,
         snapshot_kind="PRE",
-        snapshot_hash=repo_context["tree_hash"],
-        manifest_json={"items": repo_context["snapshot_items"]},
+        snapshot_hash=tree_hash,
+        manifest_json={"items": snapshot_items},
         git_head=repo_context["commit"],
         git_dirty=repo_context["git_dirty"],
     )
@@ -2840,6 +2836,8 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     spec = dict(latest.formal_spec_json or {})
     if not spec.get("generated_documents"):
         raise HTTPException(409, "handoff blocked: generated PRD/Architecture/SDD documents are required")
+    if spec.get("documents_accepted"):
+        raise HTTPException(409, "handoff already completed for this requirements review version")
 
     spec["documents_accepted"] = True
     latest.formal_spec_json = spec
@@ -2851,9 +2849,14 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     ).first()
     if not pre_snap:
         raise HTTPException(409, "handoff blocked: pre-execution snapshot is missing")
+    # Source snapshots and reviews have their own per-task version sequences.
+    source_version_no = (db.scalar(select(func.max(RequirementSourceSnapshot.version_no)).where(
+        RequirementSourceSnapshot.task_id == task_id)) or 0) + 1
+    review_version_no = (db.scalar(select(func.max(RequirementsReview.version_no)).where(
+        RequirementsReview.task_id == task_id)) or 0) + 1
     src_snap = RequirementSourceSnapshot(
         task_id=task_id,
-        version_no=latest.version_no,
+        version_no=source_version_no,
         raw_input=task.raw_request,
         raw_input_sha256=sha256_bytes(task.raw_request.encode("utf-8")),
         repository_json={"git_head": pre_snap.git_head, "git_dirty": pre_snap.git_dirty},
@@ -2865,7 +2868,7 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     review_row = RequirementsReview(
         task_id=task_id,
         source_snapshot_id=src_snap.source_snapshot_id,
-        version_no=latest.version_no,
+        version_no=review_version_no,
         review_json=spec,
         document_markdown=latest.description,
         document_sha256=latest.requirement_hash,
@@ -2880,56 +2883,43 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
             task_id=task_id,
             review_id=review_row.review_id,
             package_json=spec["generated_documents"],
-            package_sha256=latest.requirement_hash,
+            package_sha256=canonical_json_hash({
+                "task_id": task_id,
+                "requirement_version_id": latest.requirement_version_id,
+                "documents": spec["generated_documents"],
+            }),
             status="READY",
         )
     )
     db.flush()
 
-    post_res = create_post_snapshot(task_id, db)
-    execution = db.scalars(
-        select(WorkflowExecution).where(WorkflowExecution.task_id == task_id).order_by(WorkflowExecution.started_at.desc())
-    ).first()
+    execution = db.scalars(select(WorkflowExecution).where(
+        WorkflowExecution.task_id == task_id,
+        WorkflowExecution.requirement_version_id == latest.requirement_version_id,
+        WorkflowExecution.pre_snapshot_id == pre_snap.project_snapshot_id,
+    )).first()
     if execution is None:
-        execution = WorkflowExecution(
+        db.add(WorkflowExecution(
             task_id=task_id,
             requirement_version_id=latest.requirement_version_id,
-            pre_snapshot_id=post_res["before_snapshot_id"],
-            state="COMPLETED",
-        )
-        db.add(execution)
+            pre_snapshot_id=pre_snap.project_snapshot_id,
+            state="CONTEXT_VALIDATION",
+            started_at=pre_snap.captured_at,
+        ))
         db.flush()
 
-    criterion = db.scalars(
-        select(AcceptanceCriterion).where(
-            AcceptanceCriterion.requirement_version_id == latest.requirement_version_id
-        )
-    ).first()
-    eval_run = EvaluationRun(execution_id=execution.execution_id, status="RUNNING")
-    db.add(eval_run)
-    db.flush()
-    if criterion:
-        db.add(
-            CriterionEvaluation(
-                evaluation_run_id=eval_run.evaluation_run_id,
-                criterion_id=criterion.criterion_id,
-                result_status="PASS",
-                evidence_json={"source": "post_snapshot", "manifest_id": post_res["manifest_id"]},
-            )
-        )
-        db.flush()
-    decision = hard_gate(db, eval_run.evaluation_run_id)
-    eval_run.status = decision
-    execution.state = "COMPLETED"
+    post_res = create_post_snapshot(task_id, db)
+    evaluation = post_res["automatic_evaluation"]
     task.state = "COMPLETED"
-    task.final_outcome = decision
+    task.final_outcome = evaluation["status"]
     db.commit()
     return {
         "task_id": task_id,
         "status": "HANDOFF_COMPLETED",
         "manifest_id": post_res["manifest_id"],
-        "evaluation_run_id": eval_run.evaluation_run_id,
-        "evaluation_status": decision,
+        "evaluation_run_id": evaluation.get("evaluation_run_id"),
+        "evaluation_status": evaluation["status"],
+        "criteria": evaluation["criteria"],
     }
 
 

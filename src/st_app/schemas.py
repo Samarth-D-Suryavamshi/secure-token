@@ -53,6 +53,24 @@ class TaskOut(ORMModel):
     created_at: datetime
 
 
+def _check_criticality(criteria: list[dict[str, str]]) -> list[dict[str, str]]:
+    allowed = {"MANDATORY", "CRITICAL", "HIGH", "NORMAL", "OPTIONAL"}
+    if any(item.get("criticality", "MANDATORY") not in allowed for item in criteria):
+        raise ValueError(f"criticality must be one of {', '.join(sorted(allowed))}")
+    return criteria
+
+
+def _check_evaluation_checks(formal_spec: dict[str, Any]) -> dict[str, Any]:
+    from .evaluation import parse_checks
+    from .tools import tool_input_hash
+
+    for checks in parse_checks(formal_spec).values():
+        for check in checks:
+            if check.type == "command":
+                tool_input_hash(check.tool_name, check.arguments)
+    return formal_spec
+
+
 class RequirementDraft(ORMModel):
     title: str = Field(min_length=1)
     description: str = Field(min_length=1)
@@ -60,6 +78,9 @@ class RequirementDraft(ORMModel):
     formal_spec_json: dict[str, Any] = Field(default_factory=dict)
     assumptions_json: list[str] = Field(default_factory=list)
     acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
+
+    _criticality = field_validator("acceptance_criteria")(_check_criticality)
+    _checks = field_validator("formal_spec_json")(_check_evaluation_checks)
 
 
 class RequirementsReviewRevisionCreate(ORMModel):
@@ -307,6 +328,9 @@ class SuccessorVersionCreate(ORMModel):
     acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
     actor_user_id: str
     reason: str = Field(min_length=1)
+
+    _checks = field_validator("formal_spec_json")(_check_evaluation_checks)
+    _criticality = field_validator("acceptance_criteria")(_check_criticality)
 
 
 class RejectionCreate(ORMModel):

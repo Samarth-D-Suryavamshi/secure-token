@@ -46,6 +46,15 @@ from src.st_app.database import initialize_database
 initialize_database()
 
 
+@pytest.fixture(autouse=True)
+def _offline_task_evaluator(monkeypatch):
+    """Post-snapshot evaluation must never depend on a locally running model."""
+    async def offline(*_args, **_kwargs):
+        raise RuntimeError("task evaluator disabled in tests")
+
+    monkeypatch.setattr("src.st_app.main.evaluate_task_with_ollama", offline)
+
+
 @pytest.fixture
 def postgres_engine():
     schema, admin_engine, engine = _create_isolated_engine()
