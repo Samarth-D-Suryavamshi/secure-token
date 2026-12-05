@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import io
 import os
@@ -505,11 +506,12 @@ def _repository_analysis_context(project: Project, source: RequirementSourceSnap
         if budget <= 0 or len(context) >= 40:
             skip(relative, "repository context limit reached")
             continue
+        extracted_length = len(content)
         content = content[:min(6000, budget)]
         if content.strip():
             context.append({"path": relative, "sha256": item["sha256"], "content": content})
             budget -= len(content)
-        if len(content_bytes) > len(content):
+        if extracted_length > len(content):
             skip(relative, "file text truncated to the repository context budget")
     if not context:
         if not snapshot_complete:
@@ -756,6 +758,11 @@ def accept_requirements_review(review_id: str, payload: RequirementsAcceptanceRe
     for index, description in enumerate(criteria, 1):
         db.add(AcceptanceCriterion(requirement_version_id=version.requirement_version_id,
             criterion_code=f"AC-{index:02d}", description=str(description), criticality="MANDATORY"))
+    # A newly accepted review invalidates handoffs packaged from earlier requirements.
+    for stale in db.scalars(select(HarnessHandoff).where(
+        HarnessHandoff.task_id == task.task_id, HarnessHandoff.status == "READY"
+    )).all():
+        stale.status = "SUPERSEDED"
     review.state = "ACCEPTED"
     review.accepted_by_user_id = payload.accepted_by
     review.accepted_at = datetime.now(UTC)
@@ -849,8 +856,7 @@ def get_harness_handoff(task_id: str, actor_user_id: str, db: Session = Depends(
         raise HTTPException(403, "actor does not own this task")
     handoff = db.scalars(select(HarnessHandoff).where(HarnessHandoff.task_id == task_id)
                          .order_by(HarnessHandoff.created_at.desc())).first()
-    review_exists = db.scalar(select(RequirementsReview.review_id).where(RequirementsReview.task_id == task_id))
-    if review_exists and not handoff:
+    if not handoff:
         return None
     return {"handoff_id": handoff.handoff_id, "status": handoff.status,
             "package_sha256": handoff.package_sha256, "created_at": handoff.created_at}
@@ -864,8 +870,9 @@ def create_harness_handoff(task_id: str, actor_user_id: str, db: Session = Depen
         raise HTTPException(404, "task not found")
     if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
         raise HTTPException(403, "actor does not own this task")
-    existing = db.scalars(select(HarnessHandoff).where(HarnessHandoff.task_id == task_id)
-                          .order_by(HarnessHandoff.created_at.desc())).first()
+    existing = db.scalars(select(HarnessHandoff).where(
+        HarnessHandoff.task_id == task_id, HarnessHandoff.status == "READY"
+    ).order_by(HarnessHandoff.created_at.desc())).first()
     if existing:
         return {"handoff_id": existing.handoff_id, "status": existing.status,
                 "model": INSURANCE_LLM_MODEL, "package_sha256": existing.package_sha256,
@@ -1376,7 +1383,7 @@ def _automatic_task_evaluation(db: Session, task_id: str, manifest_entries: list
                          ToolOperationAudit.task_id == task_id
                      ).order_by(ToolOperationAudit.created_at.asc())).all()]
     try:
-        result = ("asyncio").run(evaluate_task_with_ollama({
+        result = asyncio.run(evaluate_task_with_ollama({
             "description": version.description,
             "criteria": [{"criterion_code": c.criterion_code, "description": c.description,
                           "criticality": c.criticality} for c in criteria],
@@ -1841,16 +1848,16 @@ def submit_claim_appeal(claim_id: str, payload: ClaimAppealCreate, db: Session =
     assert claim is not None
     if claim.user_id != payload.user_id:
         raise HTTPException(403, "claimant does not own this claim")
-    if claim.status != "REJECTED" or claim.decision_at is None:
-        raise HTTPException(409, "only a decided rejected claim can be appealed")
-    if any(len(ref) > 128 for ref in payload.evidence_refs):
-        raise HTTPException(422, "appeal evidence references must be 128 characters or fewer")
     existing = db.scalar(select(ClaimAppeal).where(ClaimAppeal.idempotency_key == payload.idempotency_key))
     if existing:
         if (existing.claim_id != claim_id or existing.user_id != payload.user_id
                 or existing.statement != payload.statement or existing.evidence_refs_json != payload.evidence_refs):
             raise HTTPException(409, "appeal idempotency key is already in use")
         return existing
+    if claim.status != "REJECTED" or claim.decision_at is None:
+        raise HTTPException(409, "only a decided rejected claim can be appealed")
+    if any(len(ref) > 128 for ref in payload.evidence_refs):
+        raise HTTPException(422, "appeal evidence references must be 128 characters or fewer")
     policy = db.scalars(select(PolicyVersion).where(PolicyVersion.policy_name == claim.policy_id)
                         .order_by(PolicyVersion.version_no.desc())).first()
     window_hours = int((policy.config_json if policy else {}).get(
@@ -1882,6 +1889,9 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
     claim = db.get(Claim, claim_id)
     if not claim:
         raise HTTPException(404, "claim not found")
+    # Re-running the advisory would overwrite a reviewer or settlement decision.
+    if claim.status in {"APPROVED_PENDING_SETTLEMENT", "REJECTED", "APPEAL_PENDING", "SETTLED"}:
+        raise HTTPException(409, "a decided or settled claim cannot be re-evaluated")
     task = db.get(Task, claim.task_id)
     evidence_req = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
     evidence_version = None
@@ -2369,8 +2379,9 @@ def decide_investigation(investigation_id: str, payload: InvestigationDecision,
     claim = db.get(Claim, investigation.claim_id)
     if claim is None:
         raise HTTPException(404, "claim not found")
-    if payload.decision == "KEEP_OPEN":
-        db.add(ClaimInteraction(claim_id=claim.claim_id, actor="REVIEWER", action="INVESTIGATION_CONTINUED",
+    if payload.decision in {"KEEP_OPEN", "REQUEST_EVIDENCE", "ESCALATE"}:
+        action = "INVESTIGATION_CONTINUED" if payload.decision == "KEEP_OPEN" else f"INVESTIGATION_{payload.decision}"
+        db.add(ClaimInteraction(claim_id=claim.claim_id, actor="REVIEWER", action=action,
                                 payload_json={"investigation_id": investigation_id, "reason": payload.reason}))
         db.commit()
         return {"investigation_id": investigation_id, "status": "OPEN", "reason": payload.reason}
@@ -2496,6 +2507,9 @@ def simulate_settlement(claim_id: str, amount: Decimal | None = None, db: Sessio
             raise HTTPException(422, "settlement amount must be a finite decimal")
         if amount <= 0:
             raise HTTPException(422, "settlement amount must be positive")
+    # Serialize settlements on the pool row so concurrent requests cannot lose balance
+    # updates or pay two claims for one task.
+    pool = db.scalar(select(InsurancePool).with_for_update().execution_options(populate_existing=True))
     idempotency_key = f"settle-{claim_id}"
     existing_pool = db.scalar(
         select(PoolLedgerEntry).where(PoolLedgerEntry.idempotency_key == idempotency_key)
@@ -2527,8 +2541,8 @@ def simulate_settlement(claim_id: str, amount: Decimal | None = None, db: Sessio
     )
     if settled_sibling:
         raise HTTPException(409, "another claim for this task is already settled")
-    pool = db.scalar(select(InsurancePool))
-    wallet = db.scalar(select(Wallet).where(Wallet.user_id == claim.user_id))
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == claim.user_id)
+                       .with_for_update().execution_options(populate_existing=True))
     if not pool or not wallet:
         raise HTTPException(409, "simulation pool or wallet unavailable")
     if pool.balance < payout:
@@ -2627,11 +2641,16 @@ def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: S
     if not task:
         raise HTTPException(404, "task not found")
 
+    # Use the same hashing rules as the POST snapshot so the change manifest is accurate.
+    if repo_context["repository_path"]:
+        tree_hash, snapshot_items = snapshot_directory(Path(repo_path_str), task.project_id)
+    else:
+        tree_hash, snapshot_items = repo_context["tree_hash"], []
     pre = ProjectSnapshot(
         task_id=task_id,
         snapshot_kind="PRE",
-        snapshot_hash=repo_context["tree_hash"],
-        manifest_json={"items": repo_context["snapshot_items"]},
+        snapshot_hash=tree_hash,
+        manifest_json={"items": snapshot_items},
         git_head=repo_context["commit"],
         git_dirty=repo_context["git_dirty"],
     )
@@ -2840,6 +2859,8 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     spec = dict(latest.formal_spec_json or {})
     if not spec.get("generated_documents"):
         raise HTTPException(409, "handoff blocked: generated PRD/Architecture/SDD documents are required")
+    if spec.get("documents_accepted"):
+        raise HTTPException(409, "handoff already completed for this requirements review version")
 
     spec["documents_accepted"] = True
     latest.formal_spec_json = spec
@@ -2851,9 +2872,14 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     ).first()
     if not pre_snap:
         raise HTTPException(409, "handoff blocked: pre-execution snapshot is missing")
+    # Source snapshots and reviews have their own per-task version sequences.
+    source_version_no = (db.scalar(select(func.max(RequirementSourceSnapshot.version_no)).where(
+        RequirementSourceSnapshot.task_id == task_id)) or 0) + 1
+    review_version_no = (db.scalar(select(func.max(RequirementsReview.version_no)).where(
+        RequirementsReview.task_id == task_id)) or 0) + 1
     src_snap = RequirementSourceSnapshot(
         task_id=task_id,
-        version_no=latest.version_no,
+        version_no=source_version_no,
         raw_input=task.raw_request,
         raw_input_sha256=sha256_bytes(task.raw_request.encode("utf-8")),
         repository_json={"git_head": pre_snap.git_head, "git_dirty": pre_snap.git_dirty},
@@ -2865,7 +2891,7 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     review_row = RequirementsReview(
         task_id=task_id,
         source_snapshot_id=src_snap.source_snapshot_id,
-        version_no=latest.version_no,
+        version_no=review_version_no,
         review_json=spec,
         document_markdown=latest.description,
         document_sha256=latest.requirement_hash,
@@ -2880,7 +2906,11 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
             task_id=task_id,
             review_id=review_row.review_id,
             package_json=spec["generated_documents"],
-            package_sha256=latest.requirement_hash,
+            package_sha256=canonical_json_hash({
+                "task_id": task_id,
+                "requirement_version_id": latest.requirement_version_id,
+                "documents": spec["generated_documents"],
+            }),
             status="READY",
         )
     )
