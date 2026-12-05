@@ -70,6 +70,76 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class RequirementSourceSnapshot(Base):
+    __tablename__ = "requirement_source_snapshot"
+    source_snapshot_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    parent_snapshot_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("requirement_source_snapshot.source_snapshot_id"))
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    raw_input: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_input_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    repository_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    source_items_json: Mapped[list] = mapped_column(JSON, default=list)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    canonicalization: Mapped[str] = mapped_column(String(32), default="JSON_SORTED_V1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("task_id", "version_no"),)
+
+
+class RequirementsReview(Base):
+    __tablename__ = "requirements_review"
+    review_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    source_snapshot_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirement_source_snapshot.source_snapshot_id"), nullable=False)
+    parent_review_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("requirements_review.review_id"))
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    document_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    review_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    state: Mapped[str] = mapped_column(String(24), default="DRAFT")
+    model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    accepted_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("task_id", "version_no"),)
+
+
+class ProjectDocument(Base):
+    __tablename__ = "project_document"
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    review_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirements_review.review_id"), nullable=False)
+    document_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, default=1)
+    content_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    state: Mapped[str] = mapped_column(String(24), default="DRAFT")
+    accepted_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class HarnessHandoff(Base):
+    __tablename__ = "harness_handoff"
+    handoff_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    task_id: Mapped[str] = mapped_column(String(36), ForeignKey("task.task_id"), nullable=False)
+    review_id: Mapped[str] = mapped_column(String(36), ForeignKey("requirements_review.review_id"), nullable=False)
+    package_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    package_sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(24), default="READY")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RequirementPostSnapshot(Base):
+    __tablename__ = "requirement_post_snapshot"
+    post_snapshot_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    handoff_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("harness_handoff.handoff_id"), nullable=True)
+    output_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    output_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    evaluation_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Requirement(Base):
     __tablename__ = "requirement"
     requirement_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
@@ -255,7 +325,9 @@ class ChangeManifestEntry(Base):
     operation_type: Mapped[str | None] = mapped_column(String(32))
     tool_name: Mapped[str | None] = mapped_column(String(64))
     result_status: Mapped[str | None] = mapped_column(String(16))
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    recorded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=True
+    )
     __table_args__ = (CheckConstraint("change_type IN ('ADDED','MODIFIED','DELETED','UNCHANGED')"),)
 
 

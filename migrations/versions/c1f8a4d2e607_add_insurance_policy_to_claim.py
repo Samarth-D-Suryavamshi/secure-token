@@ -15,12 +15,20 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("claim", sa.Column("policy_id", sa.String(120), nullable=False, server_default="LEGACY"))
-    op.add_column("claim", sa.Column("coverage_limit", sa.Numeric(18, 6), nullable=False, server_default="0"))
-    op.add_column("claim", sa.Column("deductible", sa.Numeric(18, 6), nullable=False, server_default="0"))
+    bind = op.get_bind()
+    existing = {column["name"] for column in sa.inspect(bind).get_columns("claim")}
+    columns = (
+        sa.Column("policy_id", sa.String(120), nullable=False, server_default="LEGACY"),
+        sa.Column("coverage_limit", sa.Numeric(18, 6), nullable=False, server_default="0"),
+        sa.Column("deductible", sa.Numeric(18, 6), nullable=False, server_default="0"),
+    )
+    for column in columns:
+        if column.name not in existing:
+            op.add_column("claim", column)
 
 
 def downgrade() -> None:
-    op.drop_column("claim", "deductible")
-    op.drop_column("claim", "coverage_limit")
-    op.drop_column("claim", "policy_id")
+    existing = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("claim")}
+    for name in ("deductible", "coverage_limit", "policy_id"):
+        if name in existing:
+            op.drop_column("claim", name)

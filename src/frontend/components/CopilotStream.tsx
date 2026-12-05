@@ -1,9 +1,8 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { api } from "../api";
 import {
   ClarificationQuestion,
   ContextReconstruction,
-  PostSnapshotResult,
   Project,
   ProjectSnapshot,
   RequirementFinding,
@@ -14,11 +13,13 @@ import {
   ToolOperation,
 } from "../types";
 import { SparkleIcon, TerminalIcon } from "./Icons";
+import { MarkdownPreview } from "./MarkdownPreview";
 
 type CopilotStreamProps = {
   activeProject: Project | null;
   activeTask: Task | null;
-  chatResponse: { response: string; model: string } | null;
+  analyzing: boolean;
+  analysisError: string | null;
   versions: RequirementVersion[];
   findings: RequirementFinding[];
   questions: ClarificationQuestion[];
@@ -50,12 +51,11 @@ const TOOL_NAMES = [
 export function CopilotStream({
   activeProject,
   activeTask,
-  chatResponse,
+  analyzing,
+  analysisError,
   versions,
   findings,
   questions,
-  snapshots,
-  reconstruction,
   toolOperations,
   routingDecision,
   showToolRunner,
@@ -66,25 +66,20 @@ export function CopilotStream({
   onRefreshAll,
   onNotify,
 }: CopilotStreamProps) {
-  const [postManifest, setPostManifest] = useState<PostSnapshotResult | null>(null);
+  const [editorMode, setEditorMode] = useState<"preview" | "edit">("preview");
+  const [editedMarkdown, setEditedMarkdown] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
+  const [generatedDocs, setGeneratedDocs] = useState<{ prd: string; architecture: string; sdd: string } | null>(null);
+  const [handoffResult, setHandoffResult] = useState<{ evaluation_status: string } | null>(null);
   const [toolOutput, setToolOutput] = useState<ToolExecutionResult | null>(null);
-  const [evalResult, setEvalResult] = useState<{ evaluation_run_id: string; status: string } | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [rejectReason, setRejectReason] = useState("");
-  const [showAllDetails, setShowAllDetails] = useState(false);
-  const [requirementDocument, setRequirementDocument] = useState("");
-  const [loadingRequirementDocument, setLoadingRequirementDocument] = useState(false);
 
-  useEffect(() => {
-    if (!activeTask || versions.length) return;
-    let cancelled = false;
-    setLoadingRequirementDocument(true);
-    api<Record<string, unknown>>(`/api/tasks/${activeTask.task_id}/requirements/document`, { method: "POST" })
-      .then((document) => { if (!cancelled) setRequirementDocument(JSON.stringify(document, null, 2)); })
-      .catch((err) => { if (!cancelled) onNotify(err instanceof Error ? err.message : "Qwen requirement understanding failed", true); })
-      .finally(() => { if (!cancelled) setLoadingRequirementDocument(false); });
-    return () => { cancelled = true; };
-  }, [activeTask?.task_id, versions.length, onNotify]);
+  const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
+  const viewedVersion =
+    (selectedVersionId ? versions.find((v) => v.requirement_version_id === selectedVersionId) : null) || latestVersion;
+  const draftMarkdown = editedMarkdown ?? (viewedVersion?.description || "");
 
   if (!activeTask) {
     return (
@@ -104,7 +99,7 @@ export function CopilotStream({
                   <span className="badge warn">No authorized project</span>
                 </div>
                 <p className="muted-text">
-                  Register and authorize a project workspace so Secure Token can anchor requirements, context snapshots, and sandboxed coding tools.
+                  Register and authorize a project workspace so Secure Token can analyze your repository and generate a structured requirements review.
                 </p>
                 <div className="btn-row">
                   <button type="button" className="btn-primary" onClick={onOpenSettings}>
@@ -121,8 +116,8 @@ export function CopilotStream({
               className="suggestion-card"
               onClick={() => onPromptSuggestion("Implement input validation and unit tests for the module")}
             >
-              <strong>Create a verified task</strong>
-              <span>Start requirement analysis, clarification, and R2 approval gating.</span>
+              <strong>Analyze &amp; review a task</strong>
+              <span>Inspect the connected repository and generate a Qwen requirements review.</span>
             </button>
             <button
               type="button"
@@ -130,13 +125,9 @@ export function CopilotStream({
               onClick={() => onPromptSuggestion("Refactor configuration loader with strict schema checks")}
             >
               <strong>Scoped refactor</strong>
-              <span>Capture a pre-execution snapshot and inspect change manifests.</span>
+              <span>Review repository findings, edit Markdown, and approve before document generation.</span>
             </button>
-            <button
-              type="button"
-              className="suggestion-card"
-              onClick={onOpenSettings}
-            >
+            <button type="button" className="suggestion-card" onClick={onOpenSettings}>
               <strong>Manage workspace</strong>
               <span>Register a repository path or switch routing policy in Settings.</span>
             </button>
@@ -146,36 +137,104 @@ export function CopilotStream({
     );
   }
 
-  const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
-  const approvedVersion = versions.find(
-    (v) => v.approval_state === "APPROVED" && v.readiness_state === "R2",
-  );
+  const versionLabel = (v: RequirementVersion) =>
+    String((v.formal_spec_json as Record<string, unknown> | undefined)?.review_version || `1.${v.version_no - 1}`);
 
-  const submitRequirementDraft = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  const isLatestApproved =
+    latestVersion?.approval_state === "APPROVED" && latestVersion?.readiness_state === "R2";
+
+  const retryAnalysis = async () => {
     try {
-      const document = JSON.parse(String(form.get("document") || "{}")) as {
-        title?: string; description?: string; acceptance_criteria?: string[]; assumptions?: string[]; open_questions?: string[]; model?: string;
-      };
-      await api(`/api/tasks/${activeTask.task_id}/requirements`, {
+      await api(`/api/tasks/${activeTask.task_id}/analyze-review`, { method: "POST" });
+      await onRefreshAll();
+      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
+      onNotify("Repository analyzed and Qwen review generated");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Repository analysis failed", true);
+    }
+  };
+
+  const saveAndReevaluate = async () => {
+    if (!draftMarkdown.trim()) return;
+    setSaveState("saving");
+    try {
+      const next = await api<RequirementVersion>(`/api/tasks/${activeTask.task_id}/review/reevaluate`, {
         method: "POST",
         body: JSON.stringify({
-          title: document.title || "Task requirements",
-          description: document.description || activeTask.raw_request,
-          readiness_state: "R1",
-          formal_spec_json: { source_model: document.model || "qwen3:4b", open_questions: document.open_questions || [] },
-          assumptions_json: document.assumptions || [],
-          acceptance_criteria: (document.acceptance_criteria || []).map((description, index) => ({
-            criterion_code: `AC-${String(index + 1).padStart(2, "0")}`, description, criticality: "MANDATORY",
-          })),
+          markdown: draftMarkdown,
+          actor_user_id: activeTask.user_id,
         }),
       });
-      onNotify("Requirement draft analyzed");
+      setSaveState("saved");
+      setSelectedVersionId(next.requirement_version_id);
+      setGeneratedDocs(null);
+      setHandoffResult(null);
+      onNotify(`Saved and reevaluated as v${versionLabel(next)}`);
       await onRefreshAll();
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Requirement analysis failed", true);
+      setSaveState("failed");
+      onNotify(err instanceof Error ? err.message : "Failed to save review", true);
+    }
+  };
+
+  const approveVersion = async (versionId: string) => {
+    try {
+      await api(`/api/requirements/${versionId}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ approved_by: activeTask.user_id }),
+      });
+      onNotify("Requirements review accepted at R2");
+      await onRefreshAll();
+      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Approval blocked", true);
+    }
+  };
+
+  const rejectVersion = async (versionId: string) => {
+    if (!rejectReason.trim()) {
+      onNotify("Provide a rejection reason first", true);
+      return;
+    }
+    try {
+      await api(`/api/requirements/${versionId}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ rejected_by: activeTask.user_id, reason: rejectReason.trim() }),
+      });
+      setRejectReason("");
+      onNotify("Requirements review rejected");
+      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Rejection failed", true);
+    }
+  };
+
+  const generateDocuments = async () => {
+    try {
+      const res = await api<{ documents: { prd: string; architecture: string; sdd: string } }>(
+        `/api/tasks/${activeTask.task_id}/generate-documents`,
+        { method: "POST" },
+      );
+      setGeneratedDocs(res.documents);
+      onNotify("PRD, Architecture, and SDD generated");
+      await onRefreshAll();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Document generation blocked", true);
+    }
+  };
+
+  const acceptAndHandoff = async () => {
+    try {
+      const res = await api<{ evaluation_status: string }>(`/api/tasks/${activeTask.task_id}/handoff`, {
+        method: "POST",
+      });
+      setHandoffResult(res);
+      onNotify(`Handoff completed — Post-snapshot evaluated: ${res.evaluation_status}`);
+      await onRefreshAll();
+      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Handoff blocked", true);
     }
   };
 
@@ -195,68 +254,6 @@ export function CopilotStream({
     }
   };
 
-  const approveVersion = async (versionId: string) => {
-    try {
-      await api(`/api/requirements/${versionId}/approve`, {
-        method: "POST",
-        body: JSON.stringify({ approved_by: activeTask.user_id }),
-      });
-      onNotify("Requirement version approved at R2");
-      await onRefreshAll();
-      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Approval blocked", true);
-    }
-  };
-
-  const rejectVersion = async (versionId: string) => {
-    if (!rejectReason.trim()) {
-      onNotify("Provide a rejection reason first", true);
-      return;
-    }
-    try {
-      await api(`/api/requirements/${versionId}/reject`, {
-        method: "POST",
-        body: JSON.stringify({ rejected_by: activeTask.user_id, reason: rejectReason.trim() }),
-      });
-      setRejectReason("");
-      onNotify("Requirement version rejected");
-      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Rejection failed", true);
-    }
-  };
-
-  const capturePreSnapshot = async () => {
-    try {
-      await api(`/api/tasks/${activeTask.task_id}/snapshot`, { method: "POST" });
-      onNotify("Pre-execution context snapshot captured");
-      await onRefreshAll();
-      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Snapshot blocked", true);
-    }
-  };
-
-  const capturePostSnapshot = async () => {
-    try {
-      const res = await api<PostSnapshotResult>(`/api/tasks/${activeTask.task_id}/snapshots/post`, {
-        method: "POST",
-      });
-      setPostManifest(res);
-      if (res.automatic_evaluation) setEvalResult({
-        evaluation_run_id: res.automatic_evaluation.evaluation_run_id || "",
-        status: res.automatic_evaluation.status,
-      });
-      onNotify(res.automatic_evaluation
-        ? `Post-snapshot captured; Qwen evaluation: ${res.automatic_evaluation.status}${res.automatic_evaluation.error ? ` (${res.automatic_evaluation.error})` : ""}`
-        : "Post-execution snapshot and change manifest captured");
-      await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Post-snapshot failed", true);
-    }
-  };
-
   const runWorkspaceTool = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -273,9 +270,6 @@ export function CopilotStream({
       });
       setToolOutput(res);
       onNotify(`${res.tool_name}: ${res.status}`);
-      if (res.status === "SUCCESS" && ["create_file", "modify_file", "apply_patch", "run_command", "run_tests"].includes(res.tool_name)) {
-        await capturePostSnapshot();
-      }
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Tool execution failed", true);
@@ -292,10 +286,6 @@ export function CopilotStream({
             <div className="turn-meta-row">
               <span className="badge accent">{activeTask.state}</span>
               {activeTask.final_outcome && <span className="badge ok">{activeTask.final_outcome}</span>}
-              <span>Task <code>{activeTask.task_id.slice(0, 8)}</code></span>
-              <span>
-                Retries {activeTask.correction_budget_used}/{activeTask.correction_budget_total}
-              </span>
               {routingDecision && (
                 <span>
                   {routingDecision.provider_id} / {routingDecision.model_id}
@@ -306,9 +296,44 @@ export function CopilotStream({
         </div>
       </div>
 
-      {chatResponse && <div className="copilot-turn"><div className="assistant-row"><div className="assistant-avatar"><SparkleIcon size={16} /></div><div className="assistant-card" role="status"><p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{chatResponse.response}</p><span className="muted-text">{chatResponse.model}</span></div></div></div>}
+      {/* Progress / Error State */}
+      {analyzing && (
+        <div className="copilot-turn">
+          <div className="assistant-row">
+            <div className="assistant-avatar">
+              <SparkleIcon size={16} />
+            </div>
+            <div className="assistant-card">
+              <span className="card-title">Analyzing repository &amp; generating Qwen review...</span>
+              <p className="muted-text">Reading authorized repository files and preparing structured Markdown review v1.0.</p>
+            </div>
+          </div>
+        </div>
+      )}
 
-      {/* Turn 1: Requirements & R2 Approval Gate */}
+      {analysisError && !analyzing && (
+        <div className="copilot-turn">
+          <div className="assistant-row">
+            <div className="assistant-avatar">
+              <SparkleIcon size={16} />
+            </div>
+            <div className="assistant-card">
+              <div className="card-header">
+                <span className="card-title">Repository analysis failed</span>
+                <span className="badge err">Blocked</span>
+              </div>
+              <p className="muted-text">{analysisError}</p>
+              <div className="btn-row">
+                <button type="button" className="btn-primary" onClick={() => void retryAnalysis()}>
+                  Retry analysis
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Turn 1: Editable Markdown Requirements Review */}
       <div className="copilot-turn">
         <div className="assistant-row">
           <div className="assistant-avatar">
@@ -317,57 +342,130 @@ export function CopilotStream({
           <div className="assistant-card">
             <div className="card-header">
               <div className="card-title">
-                <span>Requirements &amp; R2 Approval Gate</span>
-                {latestVersion && (
+                <span>Requirements Review</span>
+                {viewedVersion && (
                   <>
-                    <span className={`badge ${latestVersion.readiness_state === "R2" ? "ok" : "warn"}`}>
-                      {latestVersion.readiness_state}
-                    </span>
+                    <span className="badge accent">v{versionLabel(viewedVersion)}</span>
                     <span
                       className={`badge ${
-                        latestVersion.approval_state === "APPROVED"
+                        viewedVersion.approval_state === "APPROVED"
                           ? "ok"
-                          : latestVersion.approval_state === "REJECTED"
+                          : viewedVersion.approval_state === "REJECTED"
                             ? "err"
                             : "warn"
                       }`}
                     >
-                      {latestVersion.approval_state}
+                      {viewedVersion.approval_state}
                     </span>
                   </>
                 )}
               </div>
+
               {versions.length > 0 && (
-                <button
-                  type="button"
-                  className="collapse-toggle"
-                  onClick={() => setShowAllDetails((prev) => !prev)}
+                <select
+                  className="field"
+                  style={{ width: "auto", padding: "5px 10px" }}
+                  aria-label="Review version history"
+                  value={viewedVersion?.requirement_version_id || ""}
+                  onChange={(e) => {
+                    setSelectedVersionId(e.target.value);
+                    setEditedMarkdown(null);
+                    setSaveState("idle");
+                  }}
                 >
-                  {showAllDetails ? "Hide details" : "Inspect details"}
-                </button>
+                  {versions.map((v) => (
+                    <option key={v.requirement_version_id} value={v.requirement_version_id}>
+                      v{versionLabel(v)} ({v.approval_state})
+                    </option>
+                  ))}
+                </select>
               )}
             </div>
 
-            {!latestVersion ? (
-              <form className="inline-form" onSubmit={submitRequirementDraft}>
-                <p className="muted-text">{loadingRequirementDocument ? "Qwen is preparing the editable requirement document…" : "Qwen prepared this requirement document from your request. Edit the document, then save it for readiness analysis."}</p>
-                <textarea className="field" name="document" aria-label="Editable requirement document" rows={14}
-                  value={requirementDocument} onChange={(event) => setRequirementDocument(event.target.value)}
-                  placeholder="Qwen requirement document" required />
+            {!viewedVersion ? (
+              <div className="inline-form">
+                <p className="muted-text">
+                  No requirements review has been generated for this task yet.
+                </p>
                 <div className="btn-row">
-                  <button type="submit" className="btn-primary" disabled={loadingRequirementDocument || !requirementDocument}>
-                    Save and analyze document
+                  <button type="button" className="btn-primary" onClick={() => void retryAnalysis()}>
+                    Analyze repository &amp; generate review
                   </button>
                 </div>
-              </form>
+              </div>
             ) : (
               <>
-                <div className="sub-item">
-                  <div className="card-header">
-                    <strong>Version v{latestVersion.version_no}</strong>
-                    <code className="muted-text">{latestVersion.requirement_hash.slice(0, 16)}...</code>
+                <div className="md-toolbar">
+                  <div className="md-tabs" role="tablist">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={editorMode === "preview"}
+                      className={`md-tab${editorMode === "preview" ? " active" : ""}`}
+                      onClick={() => setEditorMode("preview")}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={editorMode === "edit"}
+                      className={`md-tab${editorMode === "edit" ? " active" : ""}`}
+                      onClick={() => setEditorMode("edit")}
+                    >
+                      Edit Markdown
+                    </button>
                   </div>
-                  <p style={{ margin: 0 }}>{latestVersion.description}</p>
+                  <span className={saveState === "failed" ? "badge err" : "muted-text"}>
+                    {saveState === "saving" && "Saving..."}
+                    {saveState === "saved" && "Saved"}
+                    {saveState === "failed" && "Save failed"}
+                  </span>
+                </div>
+
+                {editorMode === "edit" ? (
+                  <textarea
+                    className="field md-editor-textarea"
+                    aria-label="Requirements review Markdown editor"
+                    value={draftMarkdown}
+                    onChange={(e) => {
+                      setEditedMarkdown(e.target.value);
+                      setSaveState("idle");
+                    }}
+                  />
+                ) : (
+                  <MarkdownPreview markdown={draftMarkdown} />
+                )}
+
+                <div className="btn-row">
+                  <button type="button" className="btn-secondary" onClick={() => void saveAndReevaluate()}>
+                    Save &amp; Reevaluate
+                  </button>
+                  {viewedVersion.approval_state === "PENDING" && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => void approveVersion(viewedVersion.requirement_version_id)}
+                      >
+                        Accept Review v{versionLabel(viewedVersion)}
+                      </button>
+                      <input
+                        className="field"
+                        style={{ maxWidth: "220px" }}
+                        placeholder="Rejection reason"
+                        value={rejectReason}
+                        onChange={(e) => setRejectReason(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        onClick={() => void rejectVersion(viewedVersion.requirement_version_id)}
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {findings.length > 0 && (
@@ -418,46 +516,13 @@ export function CopilotStream({
                       ))}
                   </div>
                 )}
-
-                {latestVersion.approval_state === "PENDING" && (
-                  <div className="inline-form">
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={latestVersion.readiness_state !== "R2"}
-                        onClick={() => void approveVersion(latestVersion.requirement_version_id)}
-                      >
-                        Approve R2
-                      </button>
-                      <input
-                        className="field"
-                        style={{ maxWidth: "260px" }}
-                        placeholder="Rejection reason"
-                        value={rejectReason}
-                        onChange={(event) => setRejectReason(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn-danger"
-                        onClick={() => void rejectVersion(latestVersion.requirement_version_id)}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {showAllDetails && (
-                  <pre className="code-block">{JSON.stringify(versions, null, 2)}</pre>
-                )}
               </>
             )}
           </div>
         </div>
       </div>
 
-      {/* Turn 2: Context Snapshots & Change Manifest */}
+      {/* Turn 2: Document Generation & Harness Handoff Gates */}
       <div className="copilot-turn">
         <div className="assistant-row">
           <div className="assistant-avatar">
@@ -465,66 +530,46 @@ export function CopilotStream({
           </div>
           <div className="assistant-card">
             <div className="card-header">
-              <div className="card-title">
-                <span>Project Context &amp; Snapshots</span>
-                <span className={`badge ${approvedVersion ? "ok" : "warn"}`}>
-                  {approvedVersion ? "R2 Gate Open" : "Blocked until R2 Approved"}
-                </span>
-              </div>
-              <span className="muted-text">{snapshots.length} captured</span>
+              <span className="card-title">Document Generation &amp; Harness Handoff</span>
+              <span className={`badge ${isLatestApproved ? "ok" : "warn"}`}>
+                {isLatestApproved ? "Review Accepted" : "Accept Review First"}
+              </span>
             </div>
-
+            <p className="muted-text">
+              PRD, Architecture, and SDD documents are generated only after the current requirements review version is accepted. Harness handoff runs only after those documents are accepted.
+            </p>
             <div className="btn-row">
-              <button type="button" className="btn-primary" onClick={() => void capturePreSnapshot()}>
-                Capture Pre-Snapshot
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!isLatestApproved}
+                onClick={() => void generateDocuments()}
+              >
+                Generate PRD / Architecture / SDD
               </button>
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={snapshots.length === 0}
-                onClick={() => void capturePostSnapshot()}
+                disabled={!isLatestApproved || !generatedDocs}
+                onClick={() => void acceptAndHandoff()}
               >
-                Capture Post-Snapshot &amp; Manifest
+                Accept Documents &amp; Send to Harness
               </button>
             </div>
 
-            {snapshots.length > 0 && (
+            {generatedDocs && (
               <div className="sub-list">
-                {snapshots.map((snap) => (
-                  <div key={snap.project_snapshot_id} className="sub-item">
-                    <div className="card-header">
-                      <span className="badge accent">{snap.snapshot_kind}</span>
-                      <code>{snap.snapshot_hash.slice(0, 16)}...</code>
-                    </div>
-                    <span className="muted-text">
-                      Git HEAD: {snap.git_head ? snap.git_head.slice(0, 10) : "unavailable"} · Dirty:{" "}
-                      {snap.git_dirty === null ? "unknown" : snap.git_dirty ? "yes" : "no"}
-                    </span>
-                  </div>
-                ))}
+                <div className="sub-item">
+                  <strong>Generated Documents Ready</strong>
+                  <MarkdownPreview markdown={`${generatedDocs.prd}\n${generatedDocs.architecture}\n${generatedDocs.sdd}`} />
+                </div>
               </div>
             )}
 
-            {postManifest && (
-              <pre className="code-block">
-                {JSON.stringify(
-                  {
-                    manifest_id: postManifest.manifest_id,
-                    manifest_hash: postManifest.manifest_hash,
-                    changed_entries: postManifest.entries.filter((e) => e.change_type !== "UNCHANGED"),
-                  },
-                  null,
-                  2,
-                )}
-              </pre>
-            )}
-
-            {reconstruction && reconstruction.historical_memory.length > 0 && (
+            {handoffResult && (
               <div className="sub-item">
-                <strong>Memory precedence ({reconstruction.precedence_rule})</strong>
-                <span className="muted-text">
-                  {reconstruction.historical_memory.length} conflicting historical memory entries subordinate to approved requirements.
-                </span>
+                <strong>Harness Execution &amp; Post-Snapshot Evaluated</strong>
+                <span className="badge ok">Evaluation: {handoffResult.evaluation_status}</span>
               </div>
             )}
           </div>
@@ -575,50 +620,10 @@ export function CopilotStream({
               {toolOutput && (
                 <pre className="code-block">{JSON.stringify(toolOutput.output, null, 2)}</pre>
               )}
-
-              {toolOperations.length > 0 && (
-                <div className="sub-list">
-                  {toolOperations.slice(-5).map((op) => (
-                    <div key={op.operation_id} className="sub-item">
-                      <div className="card-header">
-                        <strong>{op.tool_name}</strong>
-                        <span className={`badge ${op.status === "SUCCESS" ? "ok" : "err"}`}>
-                          {op.status} · {op.isolation_level || "NONE"}
-                        </span>
-                      </div>
-                      <span className="muted-text">
-                        Operation <code>{op.operation_id.slice(0, 8)}</code> · {op.duration_ms} ms
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         </div>
       )}
-
-      {/* Turn 4: Authoritative Evaluation Gate */}
-      <div className="copilot-turn">
-        <div className="assistant-row">
-          <div className="assistant-avatar">
-            <SparkleIcon size={16} />
-          </div>
-          <div className="assistant-card">
-            <div className="card-header">
-              <div className="card-title">
-                <span>Evaluation Authority Gate</span>
-                {evalResult && (
-                  <span className={`badge ${evalResult.status === "PASS" ? "ok" : "warn"}`}>
-                    {evalResult.status}
-                  </span>
-                )}
-              </div>
-            </div>
-            <p className="muted-text">The post-snapshot is evaluated automatically by qwen3:4b against the approved criteria. Secure Token applies its mandatory criterion gate to Qwen’s evidence-based results.</p>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

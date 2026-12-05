@@ -4,21 +4,34 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./secure_token.db")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token",
+)
+database_url = make_url(DATABASE_URL)
+if database_url.drivername != "postgresql+psycopg":
+    raise RuntimeError("DATABASE_URL must use PostgreSQL with the psycopg driver.")
+
+connection_options = [
+    database_url.query.get("options", ""),
+    f"-c statement_timeout={int(os.getenv('DATABASE_STATEMENT_TIMEOUT_MS', '30000'))}",
+]
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {},
+    pool_pre_ping=True,
+    pool_size=int(os.getenv("DATABASE_POOL_SIZE", "5")),
+    max_overflow=int(os.getenv("DATABASE_MAX_OVERFLOW", "10")),
+    pool_timeout=int(os.getenv("DATABASE_POOL_TIMEOUT", "30")),
+    connect_args={
+        "connect_timeout": int(os.getenv("DATABASE_CONNECT_TIMEOUT", "10")),
+        "options": " ".join(option for option in connection_options if option),
+    },
 )
-
-if DATABASE_URL.startswith("sqlite"):
-    @event.listens_for(engine, "connect")
-    def set_sqlite_pragma(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
 
 
 class Base(DeclarativeBase):
@@ -32,7 +45,7 @@ def initialize_database() -> None:
     """Explicitly apply migrations for development startup."""
     project_root = Path(__file__).resolve().parents[2]
     alembic_cfg = Config(str(project_root / "alembic.ini"))
-    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL)
+    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
     command.upgrade(alembic_cfg, "head")
 
 
@@ -58,5 +71,8 @@ def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
+    except SQLAlchemyError:
+        db.rollback()
+        raise
     finally:
         db.close()

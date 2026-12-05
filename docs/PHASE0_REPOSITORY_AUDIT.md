@@ -28,7 +28,7 @@ Reviewed:
 - `ST_Final_UML_Specification_v2.0.docx`
 - `ST_Validation_Audit_Report_v2.0.md`
 
-The authoritative baseline requires 11 modules, a modular monolith, PostgreSQL canonical persistence with SQLite compatibility, explicit R0/R1/R2 approval, pre/post snapshots, provider-neutral routing, sandboxed tools, hard evaluation gates, FDQEE, bounded correction, observability, and a read-only simulated pool boundary.
+The authoritative baseline requires 11 modules, a modular monolith, PostgreSQL canonical persistence, explicit R0/R1/R2 approval, pre/post snapshots, provider-neutral routing, sandboxed tools, hard evaluation gates, FDQEE, bounded correction, observability, and a read-only simulated pool boundary.
 
 ## Verified baseline
 
@@ -45,7 +45,7 @@ The authoritative baseline requires 11 modules, a modular monolith, PostgreSQL c
 
 ## Database and migration findings
 
-The SQLAlchemy inventory contains 37 ORM classes, including all named Core, telemetry, evaluation, pool, and ledger entities found in the reconciliation inventory. The Alembic revision does not create or alter any tables (`upgrade()` and `downgrade()` are `pass`). In an isolated SQLite database, migration upgrade created only the Alembic version table. Runtime SQLAlchemy `create_all()` currently creates the schema and masks the migration defect.
+The SQLAlchemy inventory contains 37 ORM classes, including all named Core, telemetry, evaluation, pool, and ledger entities found in the reconciliation inventory. At the time of this audit, the baseline Alembic revision did not create or alter tables and an isolated migration created only the Alembic version table. This finding has since been superseded by the current PostgreSQL migration chain and its upgrade/downgrade integration tests.
 
 ## Module-wise gaps
 

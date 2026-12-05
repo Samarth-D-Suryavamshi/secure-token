@@ -58,18 +58,18 @@ def test_sandbox_timeout_is_explicit(monkeypatch, tmp_path):
     assert "timed out" in result["stderr"].lower()
 
 
-def test_tool_execution_read_list_search_diff_and_command(tmp_path, monkeypatch):
+def test_tool_execution_read_list_search_diff_and_command(
+    tmp_path, monkeypatch, postgres_engine
+):
     monkeypatch.setenv("ST_ALLOW_UNSANDBOXED", "true")
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from src.st_app.database import Base
     from src.st_app.models import Project, Task, ToolOperationAudit, UserAccount
     from src.st_app.tools import execute_tool
 
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
+    Base.metadata.create_all(postgres_engine)
+    Session = sessionmaker(bind=postgres_engine)
     db = Session()
 
     user = UserAccount(display_name="Tool Unit User")

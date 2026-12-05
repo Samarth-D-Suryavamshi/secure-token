@@ -1,5 +1,20 @@
 # Development Log
 
+## 2026-12-05
+
+### PostgreSQL and Merge Stabilization
+
+- Applied PostgreSQL-compatible database configuration with pooled connections, pre-ping checks, connect timeout, and statement timeout support.
+- Added bounded SQLAlchemy commit retry handling for transient PostgreSQL serialization, deadlock, connection, and SQLite legacy lock failures.
+- Added migration `aa12c34d5678_allow_post_snapshot_without_handoff` to make `requirement_post_snapshot.handoff_id` nullable while preserving foreign-key integrity.
+- Fixed legacy and requirements-review workflows so post-change snapshots remain valid without a handoff.
+- Fixed settlement amount validation and idempotent settlement behavior.
+- Restored the public Git clone invocation expected by repository review tests.
+- Updated dependencies and verification documentation.
+- Backend verification: 109 passed, 2 symlink tests skipped.
+- Frontend verification: production build passed, ESLint passed, and 8 Vitest tests passed.
+- PostgreSQL Alembic head: `aa12c34d5678`.
+
 ## 2026-12-04
 
 ### Phase 0 — Repository Audit and Baseline
@@ -54,14 +69,14 @@
 - Added command allowlisting, timeout handling, output limits, and isolation labels.
 - Added tool operation and mutation audit persistence.
 - Added tool registry, execution, and audit APIs plus frontend visibility.
-- Added migration `b6d4a8c2e901_phase2_tool_registry` (idempotent upgrade and SQLite batch downgrade preserving `ck_change_manifest_entry_change_type`).
-- Upgraded `secure_token.db` to `b6d4a8c2e901 (head)` and verified `change_manifest_entry` columns and constraints.
+- Added migration `b6d4a8c2e901_phase2_tool_registry` (idempotent upgrade and batch downgrade preserving `ck_change_manifest_entry_change_type`).
+- Upgraded the local database to `b6d4a8c2e901 (head)` and verified `change_manifest_entry` columns and constraints.
 - Resolved all Ruff errors, expanded Module 06 unit/integration tests, and verified 66 passed, 2 skipped, 81.05% coverage.
 - Redesigned frontend into a single-screen Google Gemini-style Copilot interface with top-right Settings and Insurance Claim icon drawers.
 
 - Reconciled v2.0 source documents and recorded discrepancies.
 - Added FastAPI/SQLAlchemy backend and 37 explicitly named database models.
-- Generated and applied the SQLite Alembic migration.
+- Generated and applied the Alembic migration.
 - Added R2 requirement approval and project snapshot gates.
 - Added provider-neutral adapters and Docker/restricted sandbox selection.
 - Added mandatory/critical evaluation gating and simulated pool idempotency.

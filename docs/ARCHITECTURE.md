@@ -3,8 +3,8 @@
 The platform uses a local-first modular monolith.
 
 - FastAPI application API bridge
-- SQLAlchemy persistence and SQLite local adapter
-- PostgreSQL-compatible models and migrations
+- PostgreSQL persistence through SQLAlchemy
+- Alembic-managed PostgreSQL schema migrations
 - Hexagonal provider, routing, and sandbox ports
 - Explicit R0/R1/R2 requirement gate
 - SHA-256 context and requirement hashing

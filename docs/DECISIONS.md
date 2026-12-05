@@ -1,7 +1,6 @@
 # Decisions
 
-- SQLite is the verified local prototype database.
-- PostgreSQL remains the canonical migration target.
+- PostgreSQL is the only supported application and test database.
 - Docker is the preferred sandbox; restricted process is a documented fallback.
 - Experimental routing and compensation parameters are configurable and not validated.
 - The pool is always marked simulated and cannot mutate Core task outcomes.

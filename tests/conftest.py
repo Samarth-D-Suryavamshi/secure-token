@@ -1,11 +1,61 @@
 import os
-import tempfile
-from pathlib import Path
+from uuid import uuid4
 
-# Must run before src.st_app.database is imported, so tests never touch the development database.
-_database = Path(tempfile.mkdtemp(prefix="st-tests-")) / "test.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_database.as_posix()}"
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 
+DEFAULT_TEST_DATABASE_URL = (
+    "postgresql+psycopg://secure_token:secure_token_dev_only@"
+    "127.0.0.1:5432/secure_token"
+)
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+
+
+def _create_isolated_engine():
+    base_url = make_url(TEST_DATABASE_URL)
+    if base_url.get_backend_name() != "postgresql":
+        raise RuntimeError("Tests require PostgreSQL; set TEST_DATABASE_URL.")
+
+    schema = f"st_test_{uuid4().hex}"
+    admin_engine = create_engine(base_url, pool_pre_ping=True)
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+    scoped_url = base_url.update_query_dict(
+        {"options": f"-csearch_path={schema}"}
+    )
+    engine = create_engine(scoped_url, pool_pre_ping=True)
+    return schema, admin_engine, engine
+
+
+def _drop_schema(schema: str, admin_engine) -> None:
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+    admin_engine.dispose()
+
+
+_session_schema, _session_admin_engine, _bootstrap_engine = _create_isolated_engine()
+os.environ["DATABASE_URL"] = _bootstrap_engine.url.render_as_string(
+    hide_password=False
+)
+_bootstrap_engine.dispose()
+
+from src.st_app.database import engine as app_engine
 from src.st_app.database import initialize_database
 
 initialize_database()
+
+
+@pytest.fixture
+def postgres_engine():
+    schema, admin_engine, engine = _create_isolated_engine()
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+        _drop_schema(schema, admin_engine)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    app_engine.dispose()
+    _drop_schema(_session_schema, _session_admin_engine)

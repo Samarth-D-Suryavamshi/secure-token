@@ -1,8 +1,15 @@
 # Database Design
 
-The SQLite prototype and PostgreSQL target share the SQLAlchemy unified entity inventory. The migration creates the explicit domain entities for users/projects/tasks, requirements/context, execution/evaluation/failure/correction, and the simulated insurance pool and ledgers.
+PostgreSQL is the only supported database, using the SQLAlchemy unified entity inventory. Alembic migrations create the explicit domain entities for users/projects/tasks, requirements/context, execution/evaluation/failure/correction, and the simulated insurance pool and ledgers.
 
 Ledger and claim idempotency constraints prevent duplicate settlement entries. Core-to-Pool integration is export-only at the application boundary.
+
+## PostgreSQL operational behavior
+
+- Database connections use `pool_pre_ping`, bounded pool size/overflow, connect timeout, and optional PostgreSQL statement timeout configuration.
+- Commit retries are bounded and only retry transient serialization, deadlock, connection, and legacy SQLite lock failures.
+- Failed database sessions roll back before being closed or reused.
+- Alembic head `aa12c34d5678` preserves the requirements post-snapshot workflow while allowing post-snapshot records without a requirements-review handoff.
 
 ## Phase 1 additions
 

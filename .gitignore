@@ -11,11 +11,9 @@ coverage/
 .env
 .agent/*.log
 *.tmp
-secure_token.db
 *.tsbuildinfo
 .pytest_cache/
 .ruff_cache/
-*.sqlite
-*.sqlite3
 artifacts/
 data/
+.st_repositories/

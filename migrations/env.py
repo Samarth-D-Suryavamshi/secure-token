@@ -7,7 +7,7 @@ from src.st_app.database import Base
 
 config = context.config
 target_metadata = Base.metadata
-DATABASE_URL = os.getenv("DATABASE_URL") or config.get_main_option("sqlalchemy.url") or "sqlite:///./secure_token.db"
+DATABASE_URL = config.get_main_option("sqlalchemy.url") or os.getenv("DATABASE_URL") or "postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token"
 config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 

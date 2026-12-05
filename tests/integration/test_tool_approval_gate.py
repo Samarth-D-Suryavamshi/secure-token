@@ -3,9 +3,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from src.st_app.database import Base, get_db
 from src.st_app.main import app
@@ -13,21 +11,11 @@ from src.st_app.models import Requirement, RequirementVersion, WorkflowExecution
 
 
 @pytest.fixture
-def api():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+def api(postgres_engine):
+    Base.metadata.create_all(postgres_engine)
+    test_sessions = sessionmaker(
+        bind=postgres_engine, autoflush=False, autocommit=False
     )
-
-    @event.listens_for(engine, "connect")
-    def enable_foreign_keys(connection, _record):
-        cursor = connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    Base.metadata.create_all(engine)
-    test_sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
     def override_get_db():
         db = test_sessions()
@@ -45,7 +33,6 @@ def api():
             app.dependency_overrides.pop(get_db, None)
         else:
             app.dependency_overrides[get_db] = previous_override
-        engine.dispose()
 
 
 def create_task(client, workspace, name="Tool gate"):

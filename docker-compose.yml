@@ -1,11 +1,32 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: secure_token
+      POSTGRES_USER: secure_token
+      POSTGRES_PASSWORD: secure_token_dev_only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secure_token -d secure_token"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   api:
     build: .
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: sqlite:////app/data/secure_token.db
+      DATABASE_URL: postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token
       SANDBOX_NETWORK_DISABLED: "true"
     volumes:
       - ./data:/app/data
       - ./artifacts:/app/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

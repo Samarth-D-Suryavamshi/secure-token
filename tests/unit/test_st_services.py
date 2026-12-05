@@ -97,7 +97,7 @@ def test_fixed_route_supports_experimental_cost_policy():
     result = fixed_route("cost_transfer", {"prefer_local": True})
     assert result["experimental"] is True
     assert result["provider_id"] == "ollama"
-    assert result["model_id"] == "local/qwen"
+    assert result["model_id"] == "qwen3:4b"
 
 
 def test_snapshot_directory_hashes_and_redacts(tmp_path):

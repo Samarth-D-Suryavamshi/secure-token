@@ -5,20 +5,14 @@ $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $projectRoot
 
-# Configure the canonical project database.
-$dbPath = Join-Path $projectRoot "secure_token.db"
-
-if (-not (Test-Path $dbPath -PathType Leaf)) {
-    throw "ST database does not exist: $dbPath"
+# The host-side launcher uses the published PostgreSQL port. Docker Compose
+# supplies its internal "postgres" hostname to the API container.
+if (-not $env:DATABASE_URL) {
+    $env:DATABASE_URL = "postgresql+psycopg://secure_token:secure_token_dev_only@127.0.0.1:5432/secure_token"
 }
 
-$dbPath = (Resolve-Path $dbPath).Path
-$normalizedDbPath = $dbPath.Replace('\', '/')
-
-$env:DATABASE_URL = "sqlite:///$normalizedDbPath"
-
 Write-Host "ST project root: $projectRoot"
-Write-Host "ST database: $dbPath"
+Write-Host "ST database: $($env:DATABASE_URL -replace ':[^:@/]+@', ':***@')"
 
 # Apply migrations using the same DATABASE_URL as the application.
 & .\.venv\Scripts\python.exe -m alembic upgrade head
@@ -27,20 +21,14 @@ if ($LASTEXITCODE -ne 0) {
     throw "Alembic migration failed."
 }
 
-# Verify the actual SQLite database file and migration revision.
+# Verify the configured database and migration revision.
 @'
 import os
-from pathlib import Path
 from sqlalchemy import inspect, text
 from src.st_app.database import engine
 
-expected = Path(os.environ["DATABASE_URL"].replace("sqlite:///", "", 1)).resolve()
-
 with engine.connect() as conn:
-    actual = Path(
-        conn.exec_driver_sql("PRAGMA database_list").fetchone()[2]
-    ).resolve()
-
+    database = conn.execute(text("SELECT current_database()")).scalar()
     revision = conn.execute(
         text("SELECT version_num FROM alembic_version")
     ).scalar()
@@ -48,12 +36,12 @@ with engine.connect() as conn:
 tables = set(inspect(engine).get_table_names())
 
 print("Application engine:", engine.url)
-print("Expected database:", expected)
-print("Actual database:", actual)
+print("Connected database:", database)
 print("Migration revision:", revision)
 print("Audit table:", "tool_operation_audit" in tables)
 
-assert actual == expected, "Application connected to an unexpected database."
+assert engine.dialect.name == "postgresql", "Application is not using PostgreSQL."
+assert database == "secure_token", "Application connected to an unexpected database."
 assert revision is not None, "Alembic revision is missing."
 assert "tool_operation_audit" in tables, "Audit table is missing."
 '@ | .\.venv\Scripts\python.exe -

@@ -12,8 +12,15 @@ class ORMModel(BaseModel):
 class ProjectCreate(ORMModel):
     owner_user_id: str
     name: str = Field(min_length=1)
-    repository_path: str = Field(min_length=1)
+    repository_path: str | None = Field(default=None, min_length=1)
+    repository_url: str | None = Field(default=None, min_length=1)
     is_authorized: bool = False
+
+    @model_validator(mode="after")
+    def require_one_repository_source(self):
+        if bool(self.repository_path) == bool(self.repository_url):
+            raise ValueError("provide exactly one local repository path or HTTPS repository URL")
+        return self
 
 
 class ProjectOut(ORMModel):
@@ -53,6 +60,22 @@ class RequirementDraft(ORMModel):
     formal_spec_json: dict[str, Any] = Field(default_factory=dict)
     assumptions_json: list[str] = Field(default_factory=list)
     acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
+
+
+class RequirementsReviewRevisionCreate(ORMModel):
+    actor_user_id: str = Field(min_length=1)
+    review_json: dict[str, Any]
+    document_markdown: str = Field(min_length=1, max_length=100000)
+
+
+class RequirementsAcceptanceRequest(ORMModel):
+    accepted_by: str = Field(min_length=1)
+    document_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ProjectDocumentsAcceptanceRequest(ORMModel):
+    accepted_by: str = Field(min_length=1)
+    document_ids: list[str] = Field(min_length=1)
 
 
 class RequirementVersionOut(ORMModel):
@@ -115,16 +138,16 @@ class ClaimCreate(ORMModel):
     task_id: str
     idempotency_key: str = Field(min_length=1, max_length=128)
     evidence_hash: str = Field(min_length=64, max_length=64)
-    policy_id: str = Field(min_length=1, max_length=64)
-    coverage_limit: Decimal = Field(gt=0, max_digits=18, decimal_places=6)
-    deductible: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=6)
+    policy_id: str = Field(default="STANDARD", min_length=1, max_length=64)
+    coverage_limit: Decimal = Field(default=Decimal(1000000), gt=0, max_digits=18, decimal_places=6)
+    deductible: Decimal = Field(default=Decimal(0), ge=0, max_digits=18, decimal_places=6)
     reason: Literal[
         "OBJECTIVE_FAILURE", "PARTIAL_FAILURE", "SUBJECTIVE_MISMATCH", "NO_FAILURE", "UNCLEAR",
         "REQUIREMENT_MISSED", "INCORRECT_OUTPUT", "INCOMPLETE_OUTPUT", "REGRESSION", "OTHER",
     ] = "OTHER"
     requirement: str | None = Field(default=None, max_length=12000)
     claimant_statement: str = Field(default="", max_length=10000)
-    response_text: str = Field(min_length=1, max_length=50000)
+    response_text: str = Field(default="Legacy claim submission", min_length=1, max_length=50000)
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     input_rate_per_million: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
@@ -216,8 +239,17 @@ class InsuranceDashboardOut(ORMModel):
 
 
 class InvestigationDecision(ORMModel):
-    decision: Literal["APPROVE", "REJECT", "KEEP_OPEN"]
+    decision: Literal["APPROVE", "REJECT", "KEEP_OPEN", "REQUEST_EVIDENCE", "ESCALATE"]
     reason: str = Field(min_length=1, max_length=3000)
+    findings: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason cannot be blank")
+        return value
 
 
 class InsurancePricingCreate(ORMModel):
@@ -311,3 +343,8 @@ class ToolExecutionRequest(ORMModel):
         "run_tests",
     ]
     arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReviewReevaluateRequest(ORMModel):
+    markdown: str = Field(min_length=1)
+    actor_user_id: str

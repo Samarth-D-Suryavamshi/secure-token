@@ -1,21 +1,24 @@
 # Known Limitations
 
+## 2026-12-05 verification limitations
+
+- Repository-wide mypy is not yet clean: existing optional-value and SQLAlchemy typing diagnostics remain outside the changed PostgreSQL merge fixes.
+- Docker daemon restart recovery and physical container rollback procedures remain to be verified on the deployment host.
+- Live external model providers, credentials, and provider-specific usage attribution remain unverified.
+- Windows symlink tests remain skipped when the operating environment does not permit symlink creation.
+
 ## Phase 0.5 remaining limitations
 
 - Authentication is not implemented; ownership checks use existing project/user relationships and `approved_by` identifiers.
 - Pool evidence references are hash checks derived from the current task/approved requirement/pre-snapshot records, not the complete signed bounded export DTO.
-- The pool and Core remain in the same SQLite/PostgreSQL database; a physical read-only export boundary is still not implemented.
+- The pool and Core remain in the same PostgreSQL database; a physical read-only export boundary is still not implemented.
 - Docker isolation remains unverified because the Docker daemon is unavailable.
-- PostgreSQL, live providers, and frontend component tests remain unverified.
+- Live providers and frontend component tests remain unverified.
 
 ## Phase 0 verified limitations
 
-- The repository has no usable commit baseline: `git log -1` failed because the initialized repository has no commit.
-- The only Alembic revision has `upgrade()` and `downgrade()` implementations of `pass`; on an isolated SQLite database it produced only the Alembic version table, not the application schema.
-- Schema creation currently depends on SQLAlchemy `create_all`, so migration and fresh-environment behavior is not reproducible from Alembic alone.
 - The Docker CLI exists, but `docker info` confirmed that the Docker Desktop daemon is unavailable; container isolation is unverified.
-- Frontend lint is blocked by a missing ESLint 9 flat configuration (`eslint.config.js` or `eslint.config.mjs`).
-- Live PostgreSQL, OpenAI, Anthropic, Gemini, Ollama, and vLLM calls are unverified.
+- External OpenAI, Anthropic, Gemini, Ollama, and vLLM calls remain unverified.
 - Authentication and workspace-level authorization are not implemented as a security boundary.
 - The pool and Core records share the application database; no separate read-only evidence export package or physical subsystem boundary exists.
 - The 37 ORM model classes are not reconciled against the baseline phrase “33 unified tables”; the inventory is complete only at the implementation level and needs schema reconciliation.

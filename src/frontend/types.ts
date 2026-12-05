@@ -123,6 +123,30 @@ export type PostSnapshotResult = {
   automatic_evaluation?: { evaluation_run_id?: string; status: string; model?: string; error?: string };
 };
 
+export type RequirementsReview = {
+  review_id: string;
+  task_id: string;
+  version_no: number;
+  review_json: Record<string, unknown>;
+  document_markdown: string;
+  document_sha256: string;
+  review_sha256: string;
+  state: "DRAFT" | "ACCEPTED" | "SUPERSEDED" | string;
+  model_id: string;
+  accepted_at: string | null;
+  created_at?: string;
+};
+
+export type ProjectDocument = {
+  document_id: string;
+  review_id: string;
+  document_type: string;
+  version_no: number;
+  content_markdown: string;
+  content_sha256: string;
+  state: "DRAFT" | "ACCEPTED" | string;
+};
+
 export type ActiveDrawer = "none" | "claim" | "settings";
 
 export type ComposerMode = "task" | "requirement" | "tool";

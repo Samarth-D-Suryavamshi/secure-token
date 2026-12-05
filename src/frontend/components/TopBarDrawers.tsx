@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { ActiveDrawer, Project, RoutingDecision, Task } from "../types";
 import { CloseIcon, InsuranceShieldIcon, SettingsIcon } from "./Icons";
+import { repositorySourcePayload } from "../repositorySource";
 
 type TopBarDrawersProps = {
   drawer: ActiveDrawer;
@@ -46,7 +47,11 @@ export function TopBarDrawers({
   }, []);
 
   useEffect(() => {
-    if (drawer === "claim") void refreshInsuranceRecords();
+    if (drawer !== "claim") return;
+    const timer = window.setTimeout(() => {
+      void refreshInsuranceRecords();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [drawer, poolSummary?.claims_count, poolSummary?.open_investigations, refreshInsuranceRecords]);
 
   if (drawer === "none") return null;
@@ -60,12 +65,13 @@ export function TopBarDrawers({
       const user = await api<{ user_id: string }>(`/api/users?display_name=${encodeURIComponent(displayName)}`, {
         method: "POST",
       });
+      const repositorySource = String(form.get("repository") || "").trim();
       await api("/api/projects", {
         method: "POST",
         body: JSON.stringify({
           owner_user_id: user.user_id,
           name: form.get("name"),
-          repository_path: form.get("path"),
+          ...repositorySourcePayload(repositorySource),
           is_authorized: form.get("authorized") === "on",
         }),
       });
@@ -289,13 +295,14 @@ export function TopBarDrawers({
                 <form className="inline-form" onSubmit={submitProject}>
                   <input className="field" name="displayName" placeholder="Owner display name" defaultValue="Local User" required />
                   <input className="field" name="name" placeholder="Project name" required />
-                  <input className="field" name="path" placeholder="Absolute repository path" required />
+                  <input className="field" name="repository" placeholder="Local repository path or public HTTPS Git URL" autoComplete="off" required />
+                  <p className="muted-text">Public GitHub, GitLab, and Bitbucket links are checked out for analysis. Private repositories must be available as a local checkout.</p>
                   <label className="checkbox-row">
                     <input name="authorized" type="checkbox" defaultChecked />
                     <span>Authorize workspace access</span>
                   </label>
                   <button type="submit" className="btn-primary" disabled={registering}>
-                    {registering ? "Registering..." : "Register project"}
+                    {registering ? "Connecting..." : "Connect repository"}
                   </button>
                 </form>
               </div>

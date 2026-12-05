@@ -1,9 +1,12 @@
 import hashlib
 import json
+import os
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
+from jsonschema import Draft202012Validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,11 +20,20 @@ from .models import (
     RequirementVersion,
     Task,
     WorkflowExecution,
+    RequirementSourceSnapshot,
 )
 
 SECRET_PATTERN = re.compile(
     r"(?i)(?:api[_-]?key|password|secret|private[_-]?key|access[_-]?token)\s*[:=]",
 )
+SNAPSHOT_IGNORED_DIRS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build",
+    "coverage", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", ".turbo",
+    ".tox", "target", "vendor", "out", ".st_repositories",
+}
+MAX_SNAPSHOT_FILES = 10000
+MAX_INLINE_HASH_BYTES = 8 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 1024 * 1024 * 1024
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -48,19 +60,98 @@ def canonical_requirement_hash(
     return sha256_bytes(canonical.encode("utf-8"))
 
 
+def canonical_json_hash(payload: dict) -> str:
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256_bytes(canonical.encode("utf-8"))
+
+
+def create_requirement_source_snapshot(db: Session, task: Task, project: Project) -> RequirementSourceSnapshot:
+    """Persist an internal, immutable snapshot of exact task input and repo revision metadata."""
+    previous = db.scalars(select(RequirementSourceSnapshot).where(
+        RequirementSourceSnapshot.task_id == task.task_id
+    ).order_by(RequirementSourceSnapshot.version_no.desc())).first()
+    snapshot = build_requirement_source_snapshot(
+        task,
+        project,
+        version_no=(previous.version_no + 1) if previous else 1,
+        parent_snapshot_id=previous.source_snapshot_id if previous else None,
+    )
+    db.add(snapshot)
+    db.flush()
+    return snapshot
+
+
+def build_requirement_source_snapshot(
+    task: Task,
+    project: Project,
+    *,
+    version_no: int = 1,
+    parent_snapshot_id: str | None = None,
+) -> RequirementSourceSnapshot:
+    """Hash repository inputs without starting a database write transaction."""
+    root_hash, items = snapshot_directory(Path(project.repository_path), project.project_id)
+    git_state = git_repository_state(Path(project.repository_path))
+    repository = {
+        "project_id": project.project_id,
+        "repository_path": str(Path(project.repository_path).resolve()),
+        "remote_url": git_state.get("remote_url"),
+        "snapshot_complete": not any(item.get("classification") == "SCAN_LIMIT" for item in items),
+        "branch": git_state.get("branch"),
+        "commit": git_state.get("git_head"),
+        "dirty": git_state.get("git_dirty"),
+        "tree_sha256": root_hash,
+    }
+    raw_hash = sha256_bytes(task.raw_request.encode("utf-8"))
+    snapshot_payload = {"task_id": task.task_id, "version_no": version_no,
+                        "parent_snapshot_id": parent_snapshot_id,
+                        "raw_input_sha256": raw_hash, "repository": repository, "source_items": items}
+    created_at = datetime.now(UTC)
+    schema_path = Path(__file__).resolve().parents[2] / "schemas" / "requirement_snapshot_schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate({
+        "task_id": task.task_id, "version_no": version_no, "parent_snapshot_id": parent_snapshot_id,
+        "raw_input": task.raw_request, "raw_input_sha256": raw_hash, "repository": repository,
+        "source_items": items, "snapshot_sha256": canonical_json_hash(snapshot_payload),
+        "canonicalization": "JSON_SORTED_V1", "created_at": created_at.isoformat(),
+    })
+    return RequirementSourceSnapshot(
+        task_id=task.task_id,
+        parent_snapshot_id=parent_snapshot_id,
+        version_no=version_no,
+        raw_input=task.raw_request,
+        raw_input_sha256=raw_hash,
+        repository_json=repository,
+        source_items_json=items,
+        snapshot_sha256=canonical_json_hash(snapshot_payload),
+        created_at=created_at,
+    )
+
+
 def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
     root = root.resolve()
     items: list[dict] = []
+    bytes_hashed = 0
     if not root.exists() or not root.is_dir():
         return sha256_bytes(b"missing"), items
+    seen_files = 0
     for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if any(part in SNAPSHOT_IGNORED_DIRS for part in Path(relative).parts):
+            continue
         if not path.is_file():
             continue
-        relative = path.relative_to(root).as_posix()
-        if any(part.startswith(".") for part in Path(relative).parts):
-            continue
-        if relative.startswith(("node_modules/", "dist/", "build/", ".venv/", "venv/")):
-            continue
+        seen_files += 1
+        if seen_files > MAX_SNAPSHOT_FILES:
+            items.append({
+                "path": "[scan-limit]",
+                "sha256": sha256_bytes(b"repository file scan limit reached"),
+                "redacted": False,
+                "excluded": True,
+                "classification": "SCAN_LIMIT",
+                "reason": f"Snapshot stopped after {MAX_SNAPSHOT_FILES} files",
+                "symlink_escape": False,
+            })
+            break
         if path.is_symlink():
             try:
                 link_value = str(path.readlink())
@@ -79,8 +170,44 @@ def snapshot_directory(root: Path, project_id: str) -> tuple[str, list[dict]]:
             })
             continue
         try:
+            size = path.stat().st_size
+            if bytes_hashed + size > MAX_SNAPSHOT_BYTES:
+                items.append({
+                    "path": "[scan-limit]",
+                    "sha256": sha256_bytes(b"repository snapshot byte limit reached"),
+                    "redacted": False,
+                    "excluded": True,
+                    "classification": "SCAN_LIMIT",
+                    "reason": f"Repository snapshot stopped at the {MAX_SNAPSHOT_BYTES // (1024 * 1024)} MiB content-hash limit",
+                    "symlink_escape": False,
+                })
+                break
+            if size > MAX_INLINE_HASH_BYTES:
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                bytes_hashed += size
+                items.append({
+                    "path": relative,
+                    "sha256": digest,
+                    "redacted": False,
+                    "excluded": True,
+                    "classification": "TOO_LARGE_TO_ANALYZE",
+                    "reason": "File hash captured; file exceeds the 8 MiB analysis inspection limit",
+                    "symlink_escape": False,
+                })
+                continue
             content = path.read_bytes()
+            bytes_hashed += size
         except OSError:
+            items.append({
+                "path": relative,
+                "sha256": None,
+                "redacted": False,
+                "excluded": True,
+                "classification": "UNREADABLE",
+                "reason": "File could not be read while capturing the source snapshot",
+                "symlink_escape": False,
+            })
             continue
         lowered = content.decode("utf-8", errors="ignore").lower()
         redacted = SECRET_PATTERN.search(lowered) is not None
@@ -348,30 +475,46 @@ def assess_readiness(db: Session, requirement_version_id: str) -> str:
 
 def git_repository_state(workspace: Path) -> dict:
     if not workspace.exists():
-        return {"git_head": None, "git_dirty": None, "changed_files": [], "health": "UNAVAILABLE"}
+        return {"git_head": None, "git_dirty": None, "changed_files": [], "remote_url": None, "health": "UNAVAILABLE"}
+    base = ["git", "-C", str(workspace)]
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+
+    def run_git(*args: str):
+        return subprocess.run(
+            [*base, *args], capture_output=True, text=True, timeout=5,
+            check=False, env=git_env,
+        )
+
     try:
-        head = subprocess.run(
-            ["git", "-C", str(workspace), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=True,
-        ).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return {"git_head": None, "git_dirty": None, "changed_files": [], "health": "UNAVAILABLE"}
-    status = subprocess.run(
-        ["git", "-C", str(workspace), "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    ).stdout
+        root_result = run_git("rev-parse", "--show-toplevel")
+        if root_result.returncode != 0:
+            return {"git_head": None, "git_dirty": None, "changed_files": [], "remote_url": None, "health": "UNAVAILABLE"}
+        head_result = run_git("rev-parse", "HEAD")
+        head = head_result.stdout.strip() if head_result.returncode == 0 else None
+        status_result = run_git("status", "--porcelain")
+        branch_result = run_git("branch", "--show-current")
+        remote_result = run_git("remote", "get-url", "origin")
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return {"git_head": None, "git_dirty": None, "changed_files": [], "remote_url": None, "health": "UNAVAILABLE"}
+    status = status_result.stdout if status_result.returncode == 0 else ""
+    branch = (branch_result.stdout.strip() or None) if branch_result.returncode == 0 else None
+    remote_url = (remote_result.stdout.strip() or None) if remote_result.returncode == 0 else None
+    if remote_url:
+        # Never persist embedded credentials from a pre-existing git remote.
+        from urllib.parse import urlsplit, urlunsplit
+        parsed_remote = urlsplit(remote_url)
+        if parsed_remote.scheme and parsed_remote.netloc:
+            host = parsed_remote.hostname or ""
+            port = f":{parsed_remote.port}" if parsed_remote.port else ""
+            remote_url = urlunsplit((parsed_remote.scheme, host + port, parsed_remote.path, "", ""))
     changed_files = [line[3:] for line in status.splitlines() if len(line) > 3]
     return {
         "git_head": head,
+        "branch": branch,
         "git_dirty": bool(status.strip()),
+        "remote_url": remote_url,
         "changed_files": changed_files,
-        "health": "NOT_RUN",
+        "health": "OK" if head else "PARTIAL",
     }
 
 

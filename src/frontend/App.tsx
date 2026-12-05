@@ -45,8 +45,9 @@ export function App() {
   const [routingDecision, setRoutingDecision] = useState<RoutingDecision | null>(null);
 
   const [promptText, setPromptText] = useState("");
-  const [chatResponse, setChatResponse] = useState<{ response: string; model: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [showToolRunner, setShowToolRunner] = useState(false);
   const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
 
@@ -62,11 +63,15 @@ export function App() {
       ]);
       const pool = await api<{ funded: string; paid: string; available: string; payout_count: number; claims_count: number; pending_review_count: number; open_investigations: number; pending_appeals: number; evaluation_count: number; evaluator_tokens: number; simulated: boolean }>("/api/insurance/dashboard").catch(() => null);
       setPoolSummary(pool);
-      setProjects(projectList);
+      const uniqueProjects = projectList.filter(
+        (project, index, self) =>
+          index === self.findIndex((p) => p.project_id === project.project_id),
+      );
+      setProjects(uniqueProjects);
       setTasks(taskList);
       setSelectedProjectId((current) => {
-        if (current && projectList.some((p) => p.project_id === current)) return current;
-        return projectList[0]?.project_id || "";
+        if (current && uniqueProjects.some((p) => p.project_id === current)) return current;
+        return uniqueProjects[0]?.project_id || "";
       });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Unable to load workspace data", true);
@@ -145,7 +150,6 @@ export function App() {
 
   const handleSelectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
-    setChatResponse(null);
     if (!taskId) {
       setVersions([]);
       setFindings([]);
@@ -167,32 +171,45 @@ export function App() {
   const handleSubmitPrompt = async () => {
     const text = promptText.trim();
     if (!text) return;
-    if (!activeProject) {
-      notify("Register and select a project workspace in Settings first", true);
-      setDrawer("settings");
-      return;
-    }
     setSubmitting(true);
+    setAnalyzing(true);
+    setAnalysisError(null);
     try {
+      let targetProject = activeProject;
+      if (!targetProject) {
+        const user = await api<{ user_id: string }>("/api/users?display_name=Local%20User", { method: "POST" });
+        targetProject = await api<Project>("/api/projects", {
+          method: "POST",
+          body: JSON.stringify({
+            owner_user_id: user.user_id,
+            name: "General Workspace",
+            repository_path: ".",
+            is_authorized: true,
+          }),
+        });
+      }
       const created = await api<Task>("/api/tasks", {
         method: "POST",
         body: JSON.stringify({
-          project_id: activeProject.project_id,
-          user_id: activeProject.owner_user_id,
+          project_id: targetProject.project_id,
+          user_id: targetProject.owner_user_id,
           raw_request: text,
         }),
       });
       setPromptText("");
       setSelectedTaskId(created.task_id);
-      setChatResponse(null);
+      await api(`/api/tasks/${created.task_id}/analyze-review?allow_no_repo=true`, { method: "POST" });
       await refreshAll();
-      const answer = await api<{ response: string; model: string }>(`/api/tasks/${created.task_id}/chat-response`, { method: "POST" });
-      setChatResponse(answer);
-      notify(`Reply from ${answer.model}`);
+      await loadTaskData(created.task_id, created.user_id);
+      notify("Repository analyzed and Qwen review v1.0 generated");
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Task creation failed", true);
+      const msg = err instanceof Error ? err.message : "Repository analysis or Qwen review failed";
+      setAnalysisError(msg);
+      notify(msg, true);
+      await refreshAll();
     } finally {
       setSubmitting(false);
+      setAnalyzing(false);
     }
   };
 
@@ -282,7 +299,8 @@ export function App() {
           <CopilotStream
             activeProject={activeProject}
             activeTask={activeTask}
-            chatResponse={chatResponse}
+            analyzing={analyzing}
+            analysisError={analysisError}
             versions={versions}
             findings={findings}
             questions={questions}

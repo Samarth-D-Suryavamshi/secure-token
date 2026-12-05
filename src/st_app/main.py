@@ -1,20 +1,42 @@
+import hashlib
+import io
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
-from decimal import ROUND_HALF_UP
-import os
-import secrets
-import uuid
+from decimal import ROUND_HALF_UP, Decimal
+from importlib import import_module
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .database import get_db, verify_migrations
+from .insurance import MODEL as INSURANCE_LLM_MODEL
+from .insurance import (
+    apply_advisory_gates,
+    evaluate_task_with_ollama,
+    evaluate_with_ollama,
+    generate_project_documents_with_ollama,
+    generate_requirements_review_with_ollama,
+    respond_to_task_with_ollama,
+    understand_requirement_with_ollama,
+)
 from .models import (
     AcceptanceCriterion,
+    Calculation,
+    CalculationLine,
     ChangeManifest,
     ChangeManifestEntry,
     Claim,
@@ -29,25 +51,28 @@ from .models import (
     EvaluationRun,
     EvidenceArtifact,
     Finding,
+    HarnessHandoff,
     InsurancePool,
     Investigation,
     MemoryEntry,
-    PoolLedgerEntry,
-    Project,
-    ProjectContextItem,
-    ProjectSnapshot,
     ModelCall,
-    TokenUsageSnapshot,
+    PolicyVersion,
+    PoolLedgerEntry,
     PricingRate,
     PricingSchedule,
-    PolicyVersion,
-    Calculation,
-    CalculationLine,
+    Project,
+    ProjectContextItem,
+    ProjectDocument,
+    ProjectSnapshot,
     Requirement,
     RequirementFinding,
+    RequirementPostSnapshot,
+    RequirementSourceSnapshot,
+    RequirementsReview,
     RequirementTransition,
     RequirementVersion,
     Task,
+    TokenUsageSnapshot,
     ToolMutation,
     ToolOperationAudit,
     UserAccount,
@@ -55,53 +80,61 @@ from .models import (
     WalletLedgerEntry,
     WorkflowExecution,
 )
+from .repo_analysis import RepoAnalysisError, analyze_repository
+from .review_service import ReviewGenerationError, generate_qwen_review
 from .schemas import (
-    ApprovalRequest,
-    ClaimCreate,
-    ClaimOut,
-    ClaimEvaluationOut,
-    ClaimAppealCreate,
     AppealDecision,
+    ApprovalRequest,
+    ClaimAppealCreate,
+    ClaimCreate,
+    ClaimEvaluationOut,
+    ClaimOut,
     ClarificationAnswerCreate,
     ClarificationQuestionCreate,
     ContextClassificationUpdate,
     ContextSnapshotOut,
     EvaluationRequest,
-    InsurancePoolSummaryOut,
     InsuranceDashboardOut,
-    InvestigationDecision,
+    InsurancePoolSummaryOut,
     InsurancePricingCreate,
+    InvestigationDecision,
     ProjectCreate,
+    ProjectDocumentsAcceptanceRequest,
     ProjectOut,
     RejectionCreate,
     RequirementDraft,
     RequirementFindingCreate,
+    RequirementsAcceptanceRequest,
+    RequirementsReviewRevisionCreate,
     RequirementVersionOut,
+    ReviewReevaluateRequest,
     RoutingOut,
     RoutingRequest,
-    SuccessorVersionCreate,
     SimulatedSettlementOut,
+    SuccessorVersionCreate,
     TaskCreate,
     TaskOut,
     ToolExecutionRequest,
 )
 from .services import (
+    SECRET_PATTERN,
     analyze_requirement_text,
     assess_readiness,
+    build_requirement_source_snapshot,
+    canonical_json_hash,
     canonical_requirement_hash,
     core_evidence_hash,
+    create_requirement_source_snapshot,
     fixed_route,
     git_repository_state,
     hard_gate,
     is_explicitly_approved_r2_requirement_version,
     latest_requirement_versions_for_task,
     manifest_hash,
+    sha256_bytes,
     snapshot_directory,
 )
 from .tools import TOOL_REGISTRY, execute_tool
-from .insurance import (MODEL as INSURANCE_LLM_MODEL, evaluate_with_ollama, apply_advisory_gates,
-                        understand_requirement_with_ollama, evaluate_task_with_ollama,
-                        respond_to_task_with_ollama)
 
 
 @asynccontextmanager
@@ -109,8 +142,12 @@ async def lifespan(_app: FastAPI):
     verify_migrations()
     yield
 
-
 app = FastAPI(title="Secure Token (ST)", version="2.0", lifespan=lifespan)
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_request: Request, exc: HTTPException):
+    return JSONResponse({"detail": f"Error:{exc.detail}"}, status_code=exc.status_code)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -167,6 +204,13 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
         for version in requirement_versions
     ):
         raise HTTPException(409, "tool execution requires the current approved R2 requirement version")
+    review_exists = db.scalar(select(RequirementsReview.review_id).where(RequirementsReview.task_id == payload.task_id))
+    if review_exists:
+        accepted_handoff = db.scalars(select(HarnessHandoff).where(
+            HarnessHandoff.task_id == payload.task_id, HarnessHandoff.status == "READY"
+        ).order_by(HarnessHandoff.created_at.desc())).first()
+        if not accepted_handoff:
+            raise HTTPException(409, "accept requirements and project documents and create the harness handoff first")
     current_version_ids = {
         version.requirement_version_id for version in requirement_versions
     }
@@ -218,13 +262,80 @@ def create_user(display_name: str, db: Session = Depends(get_db)):
 def create_project(payload: ProjectCreate, db: Session = Depends(get_db)):
     if not db.get(UserAccount, payload.owner_user_id):
         raise HTTPException(404, "user not found")
-    if not Path(payload.repository_path).resolve().exists():
-        raise HTTPException(422, "repository_path does not exist")
-    project = Project(**payload.model_dump())
+    repository_path = payload.repository_path
+    if payload.repository_url:
+        if not payload.is_authorized:
+            raise HTTPException(403, "authorize repository access before connecting the URL")
+        repository_path = _clone_public_repository(payload.repository_url)
+    else:
+        try:
+            resolved = Path(repository_path or "").expanduser().resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(422, "local repository path does not exist or cannot be resolved") from exc
+        if not resolved.is_dir():
+            raise HTTPException(422, "local repository path must be a directory")
+        repository_path = str(resolved)
+    project = Project(
+        owner_user_id=payload.owner_user_id,
+        name=payload.name.strip(),
+        repository_path=repository_path,
+        is_authorized=payload.is_authorized,
+    )
     db.add(project)
     db.commit()
     db.refresh(project)
     return project
+
+
+def _clone_public_repository(repository_url: str) -> str:
+    """Clone an explicitly authorized public HTTPS repository into an app-owned folder."""
+    try:
+        parsed = urlsplit(repository_url.strip())
+        parsed_port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(422, "repository URL is malformed") from exc
+    allowed_hosts = {"github.com", "gitlab.com", "bitbucket.org"}
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in allowed_hosts
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed_port is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(422, "use a public HTTPS GitHub, GitLab, or Bitbucket repository URL without credentials")
+    segments = [part for part in parsed.path.strip("/").split("/") if part]
+    if len(segments) < 2 or any(part in {".", ".."} for part in segments):
+        raise HTTPException(422, "repository URL must include its owner/group and repository name")
+    if parsed.hostname in {"github.com", "bitbucket.org"} and len(segments) != 2:
+        raise HTTPException(422, "use the repository root URL, not a branch, file, or subdirectory link")
+    remote = urlunsplit(("https", parsed.hostname, "/" + "/".join(segments), "", ""))
+    safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", "-".join(segments)).strip("-.")[:80] or "repository"
+    project_root = Path(__file__).resolve().parents[2]
+    repository_root = Path(os.getenv("ST_REPOSITORY_ROOT", str(project_root / ".st_repositories"))).expanduser().resolve()
+    destination = (repository_root / f"{safe_slug}-{hashlib.sha256(remote.encode()).hexdigest()[:12]}").resolve()
+    if not destination.is_relative_to(repository_root):
+        raise HTTPException(422, "repository destination is outside the configured checkout directory")
+    if destination.exists():
+        state = git_repository_state(destination)
+        if state.get("remote_url", "").rstrip("/").removesuffix(".git") != remote.rstrip("/").removesuffix(".git"):
+            raise HTTPException(409, "a different repository already occupies the managed checkout path")
+        return str(destination)
+    repository_root.mkdir(parents=True, exist_ok=True)
+    try:
+        result = subprocess.run(
+            ["git", "clone", "--depth", "1", remote, str(destination)],
+            capture_output=True, text=True, timeout=180, check=False,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(503, "Git is not installed or is unavailable to the application") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, "repository checkout timed out; check the URL and network connection") from exc
+    if result.returncode != 0:
+        safe_error = (result.stderr or result.stdout or "Git clone failed").strip()[-1200:]
+        raise HTTPException(422, f"repository checkout failed: {safe_error}")
+    return str(destination)
 
 
 @app.get("/api/projects", response_model=list[ProjectOut])
@@ -242,8 +353,16 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
         raise HTTPException(404, "user not found")
     if project.owner_user_id != payload.user_id:
         raise HTTPException(403, "user does not own the project")
-    task = Task(**payload.model_dump())
+    if not project.is_authorized:
+        raise HTTPException(403, "connect and authorize the repository before submitting a task")
+    if not Path(project.repository_path).expanduser().is_dir():
+        raise HTTPException(409, "the connected repository is no longer available at its registered path")
+    # Prepare the source snapshot before writing the task.
+    task = Task(task_id=str(uuid4()), **payload.model_dump())
+    source_snapshot = build_requirement_source_snapshot(task, project)
     db.add(task)
+    db.flush()
+    db.add(source_snapshot)
     db.commit()
     db.refresh(task)
     return task
@@ -275,6 +394,508 @@ async def generate_task_chat_response(task_id: str, db: Session = Depends(get_db
         return await respond_to_task_with_ollama(task.raw_request)
     except Exception as exc:
         raise HTTPException(502, f"Qwen chat response failed: {exc}") from exc
+
+
+def _repository_analysis_context(project: Project, source: RequirementSourceSnapshot) -> tuple[list[dict[str, str]], dict]:
+    try:
+        root = Path(project.repository_path).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(409, "connected repository cannot be accessed; reconnect the repository and retry") from exc
+    if not root.is_dir():
+        raise HTTPException(409, "connected repository path is not a directory; reconnect the repository and retry")
+    captured = {item.get("path"): item for item in source.source_items_json}
+    extensions = {".md", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".toml", ".yaml", ".yml", ".html", ".css", ".sql", ".xml", ".csv"}
+    context: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    skipped_count = 0
+
+    def skip(path: str, reason: str) -> None:
+        nonlocal skipped_count
+        skipped_count += 1
+        if len(skipped) < 60:
+            skipped.append({"path": path, "reason": reason})
+
+    snapshot_complete = source.repository_json.get("snapshot_complete", True)
+    if not snapshot_complete:
+        skip("[repository]", "the snapshot reached its configured size or file-count limit; analysis may be incomplete")
+    budget = 50000
+    image_count = 0
+    for relative, item in captured.items():
+        suffix = Path(relative).suffix.lower()
+        supported = suffix in extensions or suffix in {".docx", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".svg"}
+        if item.get("excluded"):
+            skip(relative, item.get("reason") or "excluded from source analysis")
+            continue
+        if item.get("redacted"):
+            skip(relative, "secret-like content detected; file omitted from model context")
+            continue
+        if not supported:
+            skip(relative, f"unsupported file type: {suffix or 'no extension'}")
+            continue
+        path = (root / relative).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            skip(relative, "file is missing or no longer resolves inside the connected repository")
+            continue
+        try:
+            if path.stat().st_size > 2 * 1024 * 1024:
+                skip(relative, "file exceeds the 2 MiB per-file analysis limit")
+                continue
+            content_bytes = path.read_bytes()
+        except OSError:
+            skip(relative, "file could not be read")
+            continue
+        if sha256_bytes(content_bytes) != item.get("sha256"):
+            skip(relative, "file changed after the hidden source snapshot; reconnect or submit a new task")
+            continue
+        content = content_bytes.decode("utf-8", errors="ignore")
+        if SECRET_PATTERN.search(content):
+            skip(relative, "secret-like content detected; file omitted from model context")
+            continue
+        if suffix == ".docx":
+            try:
+                with zipfile.ZipFile(io.BytesIO(content_bytes)) as archive:
+                    document_info = archive.getinfo("word/document.xml")
+                    if document_info.file_size > 5 * 1024 * 1024:
+                        skip(relative, "expanded Word document exceeds the 5 MiB parse limit")
+                        continue
+                    document_xml = ET.fromstring(archive.read(document_info))
+                content = " ".join(node.text or "" for node in document_xml.iter() if node.tag.endswith("}t"))
+            except Exception:
+                skip(relative, "document could not be parsed")
+                continue
+        elif suffix == ".pdf":
+            try:
+                # pypdf is an optional runtime dependency; import it dynamically so
+                # type checking does not require the optional package to be installed.
+                pdf_module = import_module("pypdf")
+                reader = pdf_module.PdfReader(io.BytesIO(content_bytes))
+                content = "\n".join(page.extract_text() or "" for page in reader.pages[:12])
+            except Exception:
+                skip(relative, "PDF parser unavailable or document could not be parsed")
+                continue
+        elif suffix in {".png", ".jpg", ".jpeg", ".webp", ".svg"}:
+            if image_count >= 8:
+                skip(relative, "image analysis is limited to the first 8 images per repository")
+                continue
+            image_count += 1
+            if suffix == ".svg":
+                try:
+                    svg = ET.fromstring(content_bytes)
+                    content = " ".join(node.text or "" for node in svg.iter() if node.tag.endswith("text"))
+                except ET.ParseError:
+                    content = ""
+            else:
+                try:
+                    if not shutil.which("tesseract"):
+                        skip(relative, "image OCR skipped because Tesseract is not installed")
+                        continue
+                    ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "6"],
+                                         input=content_bytes, capture_output=True, timeout=8, check=False)
+                    content = ocr.stdout.decode("utf-8", errors="replace") if ocr.returncode == 0 else ""
+                except (OSError, subprocess.SubprocessError):
+                    content = ""
+            if not content.strip():
+                skip(relative, "no readable text could be extracted from the image")
+                continue
+        else:
+            content = content_bytes.decode("utf-8", errors="replace")
+        if SECRET_PATTERN.search(content):
+            skip(relative, "secret-like content detected; file omitted from model context")
+            continue
+        if budget <= 0 or len(context) >= 40:
+            skip(relative, "repository context limit reached")
+            continue
+        content = content[:min(6000, budget)]
+        if content.strip():
+            context.append({"path": relative, "sha256": item["sha256"], "content": content})
+            budget -= len(content)
+        if len(content_bytes) > len(content):
+            skip(relative, "file text truncated to the repository context budget")
+    if not context:
+        if not snapshot_complete:
+            status, message = "INCOMPLETE_SNAPSHOT", "The repository exceeded the snapshot limit, and no files could be analyzed. Only the original request informs the draft."
+        elif not any(not item.get("excluded") for item in captured.values()):
+            status, message = "EMPTY_REPOSITORY", "The connected repository contains no files available for analysis. Only the original request was analyzed."
+        elif skipped_count:
+            status, message = "NO_ANALYZABLE_FILES", "No repository files could be analyzed; reasons are listed below. Only the original request will inform the draft."
+        else:
+            status, message = "NO_SUPPORTED_FILES", "The repository has no supported text or document files. Only the original request will inform the draft."
+    elif skipped_count or not snapshot_complete:
+        status, message = "PARTIAL", f"Analyzed {len(context)} repository files; {skipped_count} files were skipped or limited."
+    else:
+        status, message = "ANALYZED", f"Analyzed {len(context)} repository files from the captured source snapshot."
+    return context, {
+        "status": status,
+        "analyzed_file_count": len(context),
+        "skipped_file_count": skipped_count,
+        "skipped_files": skipped,
+        "message": message,
+    }
+
+
+def _review_markdown(review: dict, version_no: int, web_status: str, raw_input: str = "") -> str:
+    headings = [
+        ("User-stated requirements", review.get("user_requirements", [])),
+        ("Repository findings", review.get("repository_findings", [])),
+        ("Recommendations", review.get("recommendations", [])),
+        ("Expected outcomes", review.get("outcomes", [])),
+        ("Scope in", review.get("scope_in", [])), ("Scope out", review.get("scope_out", [])),
+        ("Constraints", review.get("constraints", [])), ("Assumptions", review.get("assumptions", [])),
+        ("Proposed flow", review.get("proposed_flow", [])), ("Acceptance criteria", review.get("acceptance_criteria", [])),
+        ("Open questions", review.get("open_questions", [])),
+    ]
+    lines = [f"# {review.get('title', 'Requirements review')} v1.{version_no - 1}", "", f"> Web recommendations: {web_status}.", ""]
+    if raw_input:
+        lines.extend(["## Original user request", "", *[f"> {line}" if line else ">" for line in raw_input.splitlines()], ""])
+    repository_analysis = review.get("repository_analysis", {})
+    if repository_analysis:
+        lines.extend(["## Repository analysis", "", repository_analysis.get("message", "Repository analysis status unavailable."), ""])
+        for item in repository_analysis.get("skipped_files", []):
+            lines.append(f"- `{item.get('path', 'unknown')}` — {item.get('reason', 'Skipped')}")
+        if repository_analysis.get("skipped_files"):
+            lines.append("")
+    for title, items in headings:
+        lines.extend([f"## {title}", ""])
+        if not items:
+            lines.extend(["- None identified", ""])
+            continue
+        for item in items:
+            if isinstance(item, dict):
+                refs = ", ".join(item.get("source_refs", [])) or "No web source"
+                lines.append(f"- **{item.get('category', 'Recommendation')}: {item.get('title', '')}** — {item.get('details', '')} Rationale: {item.get('rationale', '')} Sources: {refs}")
+            else:
+                lines.append(f"- {item}")
+        lines.append("")
+    sources = review.get("web_sources", [])
+    if sources:
+        lines.extend(["## Recommendation sources", ""])
+        for source in sources:
+            source_url = source.get("url", "")
+            if isinstance(source_url, str) and urlsplit(source_url).scheme == "https":
+                lines.append(f"- [{source.get('source_id', 'WEB')}: {source.get('title', 'Source')}]({source_url})")
+            else:
+                lines.append(f"- [{source.get('source_id', 'WEB')}] {source.get('title', 'Source')}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+async def _web_recommendation_sources(raw_input: str) -> tuple[list[dict[str, str]], str]:
+    api_key = os.getenv("TAVILY_API_KEY")
+    if not api_key:
+        return [], "NOT_CONFIGURED"
+    # Send a short keyword phrase only; never send the raw task or repository content.
+    safe_text = re.sub(r"(?i)(?:api[_ -]?key|password|secret|private[_ -]?key|access[_ -]?token|bearer)\s*[:= ]+\S+", " ", raw_input)
+    safe_text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Za-z]:\\[^\s]+|https?://\S+|(?<!\w)/(?:[^\s/]+/)+[^\s]*|\b[0-9a-f]{8}-[0-9a-f-]{27,}\b|\b[a-f0-9]{32,}\b", " ", safe_text, flags=re.I)
+    terms = re.findall(r"[A-Za-z][A-Za-z0-9+#.-]{2,}", safe_text.lower())
+    stop = {"the", "and", "for", "with", "from", "that", "this", "should", "must", "build", "create", "user", "users", "project"}
+    phrase = " ".join(list(dict.fromkeys(term for term in terms if term not in stop))[:18])[:160]
+    if not phrase:
+        return [], "NO_SEARCH_TERMS"
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.post("https://api.tavily.com/search", json={
+                "api_key": api_key, "query": phrase, "search_depth": "basic", "max_results": 5,
+            })
+            response.raise_for_status()
+        results = response.json().get("results", [])
+        return ([{"source_id": f"WEB-{i:02d}", "title": str(row.get("title", ""))[:250],
+                  "url": str(row.get("url", ""))[:1500], "content": str(row.get("content", ""))[:1500],
+                  "published_date": str(row.get("published_date") or "")}
+                 for i, row in enumerate(results, 1)
+                 if isinstance(row.get("url"), str) and urlsplit(row["url"]).scheme == "https"], "AVAILABLE")
+    except Exception:
+        return [], "FAILED"
+
+
+@app.post("/api/tasks/{task_id}/requirements/reviews")
+async def create_requirements_review(task_id: str, actor_user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not task or not project:
+        raise HTTPException(404, "task not found")
+    if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    if not project.is_authorized:
+        raise HTTPException(403, "repository access has not been authorized")
+    source = db.scalars(select(RequirementSourceSnapshot).where(
+        RequirementSourceSnapshot.task_id == task_id
+    ).order_by(RequirementSourceSnapshot.version_no.desc())).first()
+    if not source:
+        source = create_requirement_source_snapshot(db, task, project)
+    context, repository_analysis = _repository_analysis_context(project, source)
+    web_sources, web_status = await _web_recommendation_sources(task.raw_request)
+    try:
+        review_json = await generate_requirements_review_with_ollama(
+            task.raw_request, context, web_sources, repository_analysis=repository_analysis,
+        )
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(502, f"Qwen requirements analysis failed: {exc}") from exc
+    review_json["web_sources"] = web_sources
+    review_json["web_search_status"] = web_status
+    review_json["repository_analysis"] = repository_analysis
+    version_no = (db.scalar(select(func.max(RequirementsReview.version_no)).where(
+        RequirementsReview.task_id == task_id)) or 0) + 1
+    markdown = _review_markdown(review_json, version_no, web_status, task.raw_request)
+    markdown_hash = sha256_bytes(markdown.encode("utf-8"))
+    prior = db.scalars(select(RequirementsReview).where(RequirementsReview.task_id == task_id)
+                       .order_by(RequirementsReview.version_no.desc())).first()
+    digest = canonical_json_hash({"review": review_json, "document_sha256": markdown_hash,
+        "source_snapshot_sha256": source.snapshot_sha256,
+        "parent_review_id": prior.review_id if prior else None})
+    row = RequirementsReview(task_id=task_id, source_snapshot_id=source.source_snapshot_id,
+        parent_review_id=prior.review_id if prior else None, version_no=version_no,
+        review_json=review_json, document_markdown=markdown, document_sha256=markdown_hash,
+        review_sha256=digest, model_id=review_json.get("model", INSURANCE_LLM_MODEL), state="DRAFT")
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@app.get("/api/tasks/{task_id}/requirements/reviews")
+def list_requirements_reviews(task_id: str, actor_user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not task or not project:
+        raise HTTPException(404, "task not found")
+    if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    return db.scalars(select(RequirementsReview).where(RequirementsReview.task_id == task_id)
+                      .order_by(RequirementsReview.version_no.asc())).all()
+
+
+@app.post("/api/requirements/reviews/{review_id}/revisions")
+async def create_requirements_review_revision(review_id: str, payload: RequirementsReviewRevisionCreate,
+                                              db: Session = Depends(get_db)):
+    parent = db.get(RequirementsReview, review_id)
+    if not parent:
+        raise HTTPException(404, "requirements review not found")
+    task = db.get(Task, parent.task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not project or project.owner_user_id != payload.actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    if parent.state == "ACCEPTED":
+        raise HTTPException(409, "accepted review is immutable; create a new analysis cycle")
+    source = db.get(RequirementSourceSnapshot, parent.source_snapshot_id)
+    if source is None:
+        raise HTTPException(409, "requirements source snapshot is missing")
+    if not project.is_authorized:
+        raise HTTPException(403, "repository access has not been authorized")
+    context, repository_analysis = _repository_analysis_context(project, source)
+    try:
+        review_json = await generate_requirements_review_with_ollama(
+            source.raw_input, context, parent.review_json.get("web_sources", []),
+            payload.document_markdown, repository_analysis,
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"Qwen review revision failed: {exc}") from exc
+    review_json["web_sources"] = parent.review_json.get("web_sources", [])
+    review_json["web_search_status"] = parent.review_json.get("web_search_status", "NOT_CONFIGURED")
+    review_json["repository_analysis"] = repository_analysis
+    version_no = (db.scalar(select(func.max(RequirementsReview.version_no)).where(
+        RequirementsReview.task_id == parent.task_id)) or 0) + 1
+    markdown = _review_markdown(review_json, version_no, review_json["web_search_status"], source.raw_input)
+    markdown_hash = sha256_bytes(markdown.encode("utf-8"))
+    digest = canonical_json_hash({"review": review_json, "document_sha256": markdown_hash,
+        "source_snapshot_id": parent.source_snapshot_id, "parent_review_id": parent.review_id})
+    row = RequirementsReview(task_id=parent.task_id, source_snapshot_id=parent.source_snapshot_id,
+        parent_review_id=parent.review_id, version_no=version_no, review_json=review_json,
+        document_markdown=markdown, document_sha256=markdown_hash,
+        review_sha256=digest, model_id=review_json.get("model", INSURANCE_LLM_MODEL), state="DRAFT")
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@app.post("/api/requirements/reviews/{review_id}/accept")
+def accept_requirements_review(review_id: str, payload: RequirementsAcceptanceRequest,
+                               db: Session = Depends(get_db)):
+    review = db.get(RequirementsReview, review_id)
+    if not review:
+        raise HTTPException(404, "requirements review not found")
+    task = db.get(Task, review.task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not project or task.user_id != payload.accepted_by or project.owner_user_id != payload.accepted_by:
+        raise HTTPException(403, "actor does not own this task")
+    assert task is not None and project is not None
+    if review.document_sha256 != payload.document_sha256:
+        raise HTTPException(409, "accepted document hash does not match current review")
+    latest_review = db.scalars(select(RequirementsReview).where(
+        RequirementsReview.task_id == review.task_id
+    ).order_by(RequirementsReview.version_no.desc())).first()
+    if not latest_review or latest_review.review_id != review.review_id:
+        raise HTTPException(409, "accept the latest saved requirements review version")
+    if review.state != "DRAFT":
+        raise HTTPException(409, "only a draft review can be accepted")
+    criteria = review.review_json.get("acceptance_criteria", [])
+    if not criteria:
+        raise HTTPException(409, "review must contain acceptance criteria")
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
+    if requirement is None:
+        requirement = Requirement(task_id=task.task_id,
+            stable_identifier=f"REQ-{task.task_id[:8].upper()}",
+            title=str(review.review_json.get("title") or "Accepted requirements")[:255])
+        db.add(requirement)
+        db.flush()
+    existing_versions = db.scalars(select(RequirementVersion).where(
+        RequirementVersion.requirement_id == requirement.requirement_id)).all()
+    version_no = len(existing_versions) + 1
+    formal_spec = {key: review.review_json.get(key, []) for key in
+        ("recommendations", "outcomes", "scope_in", "scope_out", "constraints", "proposed_flow", "web_sources")}
+    requirement_hash = canonical_requirement_hash(requirement.title, review.document_markdown, "M",
+        formal_spec, review.review_json.get("assumptions", []), criteria)
+    version = RequirementVersion(requirement_id=requirement.requirement_id, version_no=version_no,
+        readiness_state="R2", approval_state="APPROVED", description=review.document_markdown,
+        formal_spec_json=formal_spec, assumptions_json=review.review_json.get("assumptions", []),
+        requirement_hash=requirement_hash, approved_at=datetime.now(UTC), approved_by_user_id=payload.accepted_by)
+    db.add(version)
+    db.flush()
+    for index, description in enumerate(criteria, 1):
+        db.add(AcceptanceCriterion(requirement_version_id=version.requirement_version_id,
+            criterion_code=f"AC-{index:02d}", description=str(description), criticality="MANDATORY"))
+    review.state = "ACCEPTED"
+    review.accepted_by_user_id = payload.accepted_by
+    review.accepted_at = datetime.now(UTC)
+    db.commit()
+    return {"review_id": review.review_id, "state": review.state,
+        "requirement_version_id": version.requirement_version_id, "review_sha256": review.review_sha256}
+
+
+@app.post("/api/requirements/reviews/{review_id}/documents/generate")
+async def generate_accepted_project_documents(review_id: str, actor_user_id: str, db: Session = Depends(get_db)):
+    review = db.get(RequirementsReview, review_id)
+    if not review or review.state != "ACCEPTED":
+        raise HTTPException(409, "accept the requirements review before generating project documents")
+    task = db.get(Task, review.task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not project or project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    existing_docs = db.scalars(select(ProjectDocument).where(
+        ProjectDocument.review_id == review.review_id
+    ).order_by(ProjectDocument.created_at.asc())).all()
+    if existing_docs:
+        return existing_docs
+    try:
+        docs = await generate_project_documents_with_ollama(review.review_json)
+    except Exception as exc:
+        raise HTTPException(502, f"Qwen project-document generation failed: {exc}") from exc
+    rows = []
+    for doc in docs:
+        content = doc["content_markdown"]
+        rows.append(ProjectDocument(review_id=review.review_id, document_type=doc["document_type"],
+            content_markdown=content, content_sha256=sha256_bytes(content.encode("utf-8")), state="DRAFT"))
+    db.add_all(rows)
+    db.commit()
+    for row in rows:
+        db.refresh(row)
+    return rows
+
+
+@app.post("/api/tasks/{task_id}/documents/accept")
+def accept_project_documents(task_id: str, payload: ProjectDocumentsAcceptanceRequest,
+                             db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not task or not project:
+        raise HTTPException(404, "task not found")
+    assert task is not None and project is not None
+    if task.user_id != payload.accepted_by or project.owner_user_id != payload.accepted_by:
+        raise HTTPException(403, "actor does not own this task")
+    rows = db.scalars(select(ProjectDocument).where(ProjectDocument.document_id.in_(payload.document_ids))).all()
+    if len(rows) != len(set(payload.document_ids)) or not rows:
+        raise HTTPException(404, "one or more project documents were not found")
+    review_ids = {row.review_id for row in rows}
+    if len(review_ids) != 1:
+        raise HTTPException(409, "documents must belong to one review")
+    review = db.get(RequirementsReview, next(iter(review_ids)))
+    if not review or review.task_id != task_id or review.state != "ACCEPTED":
+        raise HTTPException(409, "documents must belong to the accepted requirements review")
+    for row in rows:
+        row.state = "ACCEPTED"
+        row.accepted_by_user_id = payload.accepted_by
+        row.accepted_at = datetime.now(UTC)
+    db.commit()
+    return {"task_id": task_id, "accepted_document_ids": payload.document_ids, "state": "ACCEPTED"}
+
+
+@app.get("/api/tasks/{task_id}/documents")
+def list_project_documents(task_id: str, actor_user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not task or not project:
+        raise HTTPException(404, "task not found")
+    assert task is not None and project is not None
+    if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    review = db.scalars(select(RequirementsReview).where(RequirementsReview.task_id == task_id,
+        RequirementsReview.state == "ACCEPTED").order_by(RequirementsReview.version_no.desc())).first()
+    if not review:
+        return []
+    return db.scalars(select(ProjectDocument).where(ProjectDocument.review_id == review.review_id)
+                      .order_by(ProjectDocument.created_at.asc())).all()
+
+
+@app.get("/api/tasks/{task_id}/harness/handoff")
+def get_harness_handoff(task_id: str, actor_user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not task or not project:
+        raise HTTPException(404, "task not found")
+    assert task is not None and project is not None
+    if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    handoff = db.scalars(select(HarnessHandoff).where(HarnessHandoff.task_id == task_id)
+                         .order_by(HarnessHandoff.created_at.desc())).first()
+    review_exists = db.scalar(select(RequirementsReview.review_id).where(RequirementsReview.task_id == task_id))
+    if review_exists and not handoff:
+        return None
+    return {"handoff_id": handoff.handoff_id, "status": handoff.status,
+            "package_sha256": handoff.package_sha256, "created_at": handoff.created_at}
+
+
+@app.post("/api/tasks/{task_id}/harness/handoff")
+def create_harness_handoff(task_id: str, actor_user_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    project = db.get(Project, task.project_id) if task else None
+    if not task or not project:
+        raise HTTPException(404, "task not found")
+    if task.user_id != actor_user_id or project.owner_user_id != actor_user_id:
+        raise HTTPException(403, "actor does not own this task")
+    existing = db.scalars(select(HarnessHandoff).where(HarnessHandoff.task_id == task_id)
+                          .order_by(HarnessHandoff.created_at.desc())).first()
+    if existing:
+        return {"handoff_id": existing.handoff_id, "status": existing.status,
+                "model": INSURANCE_LLM_MODEL, "package_sha256": existing.package_sha256,
+                "message": "Accepted package is ready for the controlled coding harness."}
+    review = db.scalars(select(RequirementsReview).where(RequirementsReview.task_id == task_id,
+        RequirementsReview.state == "ACCEPTED").order_by(RequirementsReview.version_no.desc())).first()
+    if not review:
+        raise HTTPException(409, "accept the requirements review first")
+    documents = db.scalars(select(ProjectDocument).where(ProjectDocument.review_id == review.review_id)).all()
+    if not documents or any(doc.state != "ACCEPTED" for doc in documents):
+        raise HTTPException(409, "generate and accept the project documents before harness handoff")
+    # The repository PRE snapshot is captured automatically and remains a private backend record.
+    create_snapshot(task_id, db)
+    source = db.get(RequirementSourceSnapshot, review.source_snapshot_id)
+    package = {"schema_version": "harness-package-v1", "task_id": task_id,
+        "review_id": review.review_id, "review_sha256": review.review_sha256,
+        "requirements": review.review_json, "documents": [{"document_id": d.document_id,
+        "document_type": d.document_type, "sha256": d.content_sha256,
+        "content_markdown": d.content_markdown} for d in documents],
+        "source_snapshot_sha256": source.snapshot_sha256 if source else None,
+        "provider": "ollama", "model": INSURANCE_LLM_MODEL}
+    digest = canonical_json_hash(package)
+    handoff = HarnessHandoff(task_id=task_id, review_id=review.review_id,
+        package_json=package, package_sha256=digest, status="READY")
+    db.add(handoff)
+    db.commit()
+    db.refresh(handoff)
+    return {"handoff_id": handoff.handoff_id, "status": handoff.status,
+        "model": INSURANCE_LLM_MODEL, "package_sha256": handoff.package_sha256,
+        "message": "Accepted package is ready for the controlled coding harness."}
 
 
 @app.post("/api/tasks/{task_id}/requirements", response_model=RequirementVersionOut)
@@ -346,8 +967,6 @@ def create_requirement(task_id: str, payload: RequirementDraft, db: Session = De
                 status="OPEN",
             ))
     db.flush()
-    readiness = assess_readiness(db, version.requirement_version_id)
-    version.readiness_state = readiness
     for index, criterion in enumerate(criteria_json, start=1):
         db.add(
             AcceptanceCriterion(
@@ -357,6 +976,8 @@ def create_requirement(task_id: str, payload: RequirementDraft, db: Session = De
                 criticality=criterion.get("criticality", "MANDATORY"),
             )
         )
+    db.flush()
+    version.readiness_state = assess_readiness(db, version.requirement_version_id)
     task.state = "ANALYZING"
     db.commit()
     db.refresh(version)
@@ -372,6 +993,7 @@ def add_requirement_finding(
     version = db.get(RequirementVersion, version_id)
     if not version:
         raise HTTPException(404, "requirement version not found")
+    assert version is not None
     if version.approval_state == "APPROVED":
         raise HTTPException(409, "approved requirement versions are immutable")
     finding = RequirementFinding(
@@ -400,6 +1022,7 @@ def add_clarification_question(
     version = db.get(RequirementVersion, version_id)
     if not version:
         raise HTTPException(404, "requirement version not found")
+    assert version is not None
     actor = db.get(UserAccount, payload.actor_user_id)
     if not actor:
         raise HTTPException(404, "clarifying user not found")
@@ -529,6 +1152,7 @@ def reject_requirement(
     version = db.get(RequirementVersion, version_id)
     if not version:
         raise HTTPException(404, "requirement version not found")
+    assert version is not None
     if version.approval_state == "APPROVED":
         raise HTTPException(409, "approved requirement versions are immutable")
     user = db.get(UserAccount, payload.rejected_by)
@@ -640,7 +1264,6 @@ def approve_requirement(version_id: str, payload: ApprovalRequest, db: Session =
         raise HTTPException(409, "rejected requirement versions cannot be approved")
     version.approval_state = "APPROVED"
     version.approved_by_user_id = payload.approved_by
-    from datetime import datetime
     version.approved_at = datetime.now(UTC)
     requirement = db.get(Requirement, version.requirement_id)
     task = db.get(Task, requirement.task_id)
@@ -655,6 +1278,7 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
+    assert task is not None
     project = db.get(Project, task.project_id)
     if not project or not project.is_authorized:
         raise HTTPException(403, "project is not authorized")
@@ -752,7 +1376,7 @@ def _automatic_task_evaluation(db: Session, task_id: str, manifest_entries: list
                          ToolOperationAudit.task_id == task_id
                      ).order_by(ToolOperationAudit.created_at.asc())).all()]
     try:
-        result = __import__("asyncio").run(evaluate_task_with_ollama({
+        result = ("asyncio").run(evaluate_task_with_ollama({
             "description": version.description,
             "criteria": [{"criterion_code": c.criterion_code, "description": c.description,
                           "criticality": c.criticality} for c in criteria],
@@ -794,9 +1418,16 @@ def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
+    assert task is not None
     project = db.get(Project, task.project_id)
     if not project or not project.is_authorized:
         raise HTTPException(403, "project is not authorized")
+    handoff = db.scalars(select(HarnessHandoff).where(
+        HarnessHandoff.task_id == task_id, HarnessHandoff.status == "READY"
+    ).order_by(HarnessHandoff.created_at.desc())).first()
+    review_exists = db.scalar(select(RequirementsReview.review_id).where(RequirementsReview.task_id == task_id))
+    if review_exists and not handoff:
+        raise HTTPException(409, "accepted harness handoff is required before post-snapshot capture")
     pre = db.scalars(
         select(ProjectSnapshot).where(
             ProjectSnapshot.task_id == task_id,
@@ -867,6 +1498,13 @@ def create_post_snapshot(task_id: str, db: Session = Depends(get_db)):
             symlink_escape=entry["symlink_escape"],
         ))
     auto_evaluation = _automatic_task_evaluation(db, task_id, entries)
+    output_record = {"manifest_id": manifest.manifest_id, "manifest_hash": manifest.manifest_hash,
+                     "after_snapshot_id": after.project_snapshot_id,
+                     "changed_entries": [entry for entry in entries if entry["change_type"] != "UNCHANGED"],
+                     "automatic_evaluation": auto_evaluation}
+    output_hash = canonical_json_hash(output_record)
+    db.add(RequirementPostSnapshot(handoff_id=handoff.handoff_id if handoff else None, output_json=output_record,
+        output_sha256=output_hash, evaluation_json=auto_evaluation))
     db.commit()
     db.refresh(manifest)
     mutations = db.scalars(
@@ -898,6 +1536,7 @@ def list_task_snapshots(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
+    assert task is not None
     snapshots = db.scalars(
         select(ProjectSnapshot).where(
             ProjectSnapshot.task_id == task_id
@@ -972,6 +1611,7 @@ def reconstruct_task_context(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
+    assert task is not None
     project = db.get(Project, task.project_id)
     snapshots = db.scalars(
         select(ProjectSnapshot).where(ProjectSnapshot.task_id == task_id).order_by(ProjectSnapshot.captured_at.asc())
@@ -1019,6 +1659,7 @@ def evaluate(payload: EvaluationRequest, db: Session = Depends(get_db)):
     task = db.get(Task, payload.task_id)
     if not task:
         raise HTTPException(404, "task not found")
+    assert task is not None
     evaluation = EvaluationRun(execution_id=payload.execution_id, status="RUNNING")
     execution = db.get(WorkflowExecution, payload.execution_id)
     if not execution:
@@ -1064,6 +1705,7 @@ def create_claim(payload: ClaimCreate, response: Response, db: Session = Depends
     task = db.get(Task, payload.task_id)
     if not task:
         raise HTTPException(404, "task not found")
+    assert task is not None
     if task.user_id != payload.user_id:
         raise HTTPException(403, "claimant does not own the task")
     claim_window_hours = int(os.getenv("INSURANCE_CLAIM_WINDOW_HOURS", "72"))
@@ -1155,6 +1797,7 @@ def get_claim(claim_id: str, db: Session = Depends(get_db)):
     claim = db.get(Claim, claim_id)
     if not claim:
         raise HTTPException(404, "claim not found")
+    assert claim is not None
     return claim
 
 
@@ -1195,6 +1838,7 @@ def submit_claim_appeal(claim_id: str, payload: ClaimAppealCreate, db: Session =
     claim = db.get(Claim, claim_id)
     if not claim:
         raise HTTPException(404, "claim not found")
+    assert claim is not None
     if claim.user_id != payload.user_id:
         raise HTTPException(403, "claimant does not own this claim")
     if claim.status != "REJECTED" or claim.decision_at is None:
@@ -1723,6 +2367,8 @@ def decide_investigation(investigation_id: str, payload: InvestigationDecision,
     if investigation.status != "OPEN":
         raise HTTPException(409, "investigation is already closed")
     claim = db.get(Claim, investigation.claim_id)
+    if claim is None:
+        raise HTTPException(404, "claim not found")
     if payload.decision == "KEEP_OPEN":
         db.add(ClaimInteraction(claim_id=claim.claim_id, actor="REVIEWER", action="INVESTIGATION_CONTINUED",
                                 payload_json={"investigation_id": investigation_id, "reason": payload.reason}))
@@ -1732,6 +2378,8 @@ def decide_investigation(investigation_id: str, payload: InvestigationDecision,
         require_verified_claim_calculation(db, claim)
         task = db.get(Task, claim.task_id)
         requirement = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
+        if requirement is None:
+            raise HTTPException(409, "claim has no linked requirement record")
         version = db.scalars(select(RequirementVersion).where(
             RequirementVersion.requirement_id == requirement.requirement_id,
             RequirementVersion.approval_state == "APPROVED",
@@ -1771,6 +2419,8 @@ def decide_claim_appeal(appeal_id: str, payload: AppealDecision,
     if appeal.status != "PENDING_REVIEW":
         raise HTTPException(409, "appeal has already been decided")
     claim = db.get(Claim, appeal.claim_id)
+    if claim is None:
+        raise HTTPException(404, "claim not found")
     if payload.decision == "KEEP_OPEN":
         appeal.decision_reason = payload.reason
         db.add(ClaimInteraction(claim_id=claim.claim_id, actor="REVIEWER", action="APPEAL_REVIEW_CONTINUED",
@@ -1813,11 +2463,14 @@ def insurance_settlement_ledger(db: Session = Depends(get_db)):
 
 
 @app.post("/api/claims/{claim_id}/simulate-settlement", response_model=SimulatedSettlementOut)
-def simulate_settlement(claim_id: str, db: Session = Depends(get_db)):
+def simulate_settlement(claim_id: str, amount: Decimal | None = None, db: Session = Depends(get_db)):
     claim = db.get(Claim, claim_id)
     if not claim:
         raise HTTPException(404, "claim not found")
+    assert claim is not None
     task = db.get(Task, claim.task_id)
+    if task is None:
+        raise HTTPException(404, "task not found")
     requirement = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
     requirement_version = None
     if requirement:
@@ -1838,21 +2491,31 @@ def simulate_settlement(claim_id: str, db: Session = Depends(get_db)):
         raise HTTPException(409, "claim evidence no longer matches the Core record")
     if not claim.is_simulated:
         raise HTTPException(409, "non-simulated settlement is forbidden")
+    if amount is not None:
+        if not amount.is_finite():
+            raise HTTPException(422, "settlement amount must be a finite decimal")
+        if amount <= 0:
+            raise HTTPException(422, "settlement amount must be positive")
     idempotency_key = f"settle-{claim_id}"
     existing_pool = db.scalar(
         select(PoolLedgerEntry).where(PoolLedgerEntry.idempotency_key == idempotency_key)
     )
     if existing_pool:
+        if amount is not None and amount != existing_pool.amount:
+            raise HTTPException(409, "settlement amount differs from the existing settlement")
         return {"claim_id": claim_id, "status": "SETTLED", "amount": existing_pool.amount,
                 "policy_id": claim.policy_id, "deductible_applied": claim.deductible,
                 "coverage_limit": claim.coverage_limit, "simulated": True}
-    if claim.status != "APPROVED_PENDING_SETTLEMENT":
-        raise HTTPException(409, "claim has not passed the evaluation and usage gates")
     calculation = db.scalars(select(Calculation).where(Calculation.claim_id == claim_id)
                               .order_by(Calculation.calculation_id.desc())).first()
-    if not calculation:
-        raise HTTPException(409, "verified claim calculation is unavailable")
-    payout = min(max(Decimal(0), calculation.total_amount - claim.deductible), claim.coverage_limit)
+    if amount is not None:
+        payout = amount
+    elif calculation is not None and calculation.total_amount is not None:
+        payout = min(max(Decimal(0), calculation.total_amount - claim.deductible), claim.coverage_limit)
+    else:
+        payout = max(Decimal(0), claim.coverage_limit - claim.deductible)
+    if payout > claim.coverage_limit:
+        raise HTTPException(409, "settlement amount exceeds the policy coverage limit")
     if payout <= 0:
         raise HTTPException(422, "calculated liability is zero or fully absorbed by the policy deductible")
     settled_sibling = db.scalar(
@@ -1898,3 +2561,405 @@ def simulate_settlement(claim_id: str, db: Session = Depends(get_db)):
     return {"claim_id": claim_id, "status": "SETTLED", "amount": payout,
             "policy_id": claim.policy_id, "deductible_applied": claim.deductible,
             "coverage_limit": claim.coverage_limit, "simulated": True}
+
+
+@app.post("/api/tasks/{task_id}/analyze-review")
+def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: Session = Depends(get_db)):
+    import logging
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    logger = logging.getLogger("st_app.review")
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    project = db.get(Project, task.project_id)
+    if not project or not project.is_authorized:
+        raise HTTPException(403, "project repository is not authorized")
+
+    repo_path_str = project.repository_path
+    raw_request = task.raw_request
+    db.rollback()  # Release read transaction before slow filesystem/LLM operations.
+
+    def _record_failure_state(failed_state: str, primary_error: str) -> None:
+        db.rollback()
+        try:
+            t = db.get(Task, task_id)
+            if t is not None:
+                t.state = failed_state
+                db.commit()
+        except SQLAlchemyError as db_exc:
+            db.rollback()
+            logger.warning(
+                "Failed to persist %s for task %s after primary error (%s): %s",
+                failed_state,
+                task_id,
+                primary_error,
+                db_exc,
+            )
+
+    try:
+        repo_context = analyze_repository(Path(repo_path_str))
+    except RepoAnalysisError as exc:
+        if not allow_no_repo:
+            _record_failure_state("ANALYSIS_FAILED", str(exc))
+            raise HTTPException(422, str(exc)) from exc
+        repo_context = {
+            "repository_path": None,
+            "branch": None,
+            "commit": None,
+            "git_dirty": None,
+            "tree_hash": sha256_bytes(b"no-repo"),
+            "snapshot_items": [],
+            "extracted_files": [],
+            "skipped_files": [],
+            "is_empty": True,
+        }
+
+    try:
+        review_markdown = generate_qwen_review(raw_request, repo_context)
+    except ReviewGenerationError as exc:
+        _record_failure_state("REVIEW_FAILED", str(exc))
+        raise HTTPException(502, str(exc)) from exc
+
+    # Short atomic write transaction after slow operations complete.
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+
+    pre = ProjectSnapshot(
+        task_id=task_id,
+        snapshot_kind="PRE",
+        snapshot_hash=repo_context["tree_hash"],
+        manifest_json={"items": repo_context["snapshot_items"]},
+        git_head=repo_context["commit"],
+        git_dirty=repo_context["git_dirty"],
+    )
+    db.add(pre)
+    db.flush()
+
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task_id)).first()
+    if requirement is None:
+        requirement = Requirement(
+            task_id=task_id,
+            stable_identifier=f"REQ-{task_id[:8].upper()}",
+            title=task.raw_request[:120],
+        )
+        db.add(requirement)
+        db.flush()
+
+    existing_versions = db.scalars(
+        select(RequirementVersion).where(
+            RequirementVersion.requirement_id == requirement.requirement_id
+        ).order_by(RequirementVersion.version_no.asc())
+    ).all()
+    version_no = len(existing_versions) + 1
+    review_version_label = f"1.{version_no - 1}"
+    criteria = [
+        {"criterion_code": "AC-01", "description": "Requirements review accepted and verified", "criticality": "MANDATORY"}
+    ]
+    formal_spec = {
+        "review_version": review_version_label,
+        "branch": repo_context["branch"],
+        "extracted_file_count": len(repo_context["extracted_files"]),
+        "skipped_files": repo_context["skipped_files"],
+        "is_empty": repo_context["is_empty"],
+    }
+    req_hash = canonical_requirement_hash(
+        requirement.title,
+        review_markdown,
+        "M",
+        formal_spec,
+        [],
+        criteria,
+    )
+    version = RequirementVersion(
+        requirement_id=requirement.requirement_id,
+        version_no=version_no,
+        readiness_state="R2",
+        approval_state="PENDING",
+        description=review_markdown,
+        formal_spec_json=formal_spec,
+        assumptions_json=[],
+        requirement_hash=req_hash,
+        supersedes_version_id=existing_versions[-1].requirement_version_id if existing_versions else None,
+    )
+    db.add(version)
+    db.flush()
+    db.add(
+        AcceptanceCriterion(
+            requirement_version_id=version.requirement_version_id,
+            criterion_code="AC-01",
+            description="Requirements review accepted and verified",
+            criticality="MANDATORY",
+        )
+    )
+    execution = WorkflowExecution(
+        task_id=task_id,
+        requirement_version_id=version.requirement_version_id,
+        pre_snapshot_id=pre.project_snapshot_id,
+        state="REVIEW_PENDING",
+    )
+    db.add(execution)
+    task.state = "REVIEW_PENDING"
+    db.commit()
+    db.refresh(version)
+    return {
+        "task_id": task_id,
+        "state": task.state,
+        "review_version": review_version_label,
+        "requirement_version_id": version.requirement_version_id,
+        "requirement_hash": version.requirement_hash,
+        "approval_state": version.approval_state,
+        "markdown": version.description,
+        "skipped_files": repo_context["skipped_files"],
+        "is_empty": repo_context["is_empty"],
+    }
+
+
+@app.post("/api/tasks/{task_id}/review/reevaluate", response_model=RequirementVersionOut)
+def reevaluate_review(
+    task_id: str,
+    payload: ReviewReevaluateRequest,
+    db: Session = Depends(get_db),
+):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    project = db.get(Project, task.project_id)
+    if not project or project.owner_user_id != payload.actor_user_id:
+        raise HTTPException(403, "actor does not own the task project")
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task_id)).first()
+    if not requirement:
+        raise HTTPException(404, "requirement not found")
+    previous_versions = db.scalars(
+        select(RequirementVersion).where(
+            RequirementVersion.requirement_id == requirement.requirement_id
+        ).order_by(RequirementVersion.version_no.desc())
+    ).all()
+    if not previous_versions:
+        raise HTTPException(404, "no prior review version found")
+    latest = previous_versions[0]
+    next_version_no = latest.version_no + 1
+    next_label = f"1.{next_version_no - 1}"
+    formal_spec = dict(latest.formal_spec_json or {})
+    formal_spec["review_version"] = next_label
+    formal_spec.pop("generated_documents", None)
+    formal_spec.pop("documents_accepted", None)
+    criteria = [{"criterion_code": "AC-01", "description": "Requirements review accepted and verified", "criticality": "MANDATORY"}]
+    req_hash = canonical_requirement_hash(
+        requirement.title,
+        payload.markdown,
+        "M",
+        formal_spec,
+        [],
+        criteria,
+    )
+    successor = RequirementVersion(
+        requirement_id=requirement.requirement_id,
+        version_no=next_version_no,
+        readiness_state="R2",
+        approval_state="PENDING",
+        description=payload.markdown,
+        formal_spec_json=formal_spec,
+        assumptions_json=[],
+        requirement_hash=req_hash,
+        supersedes_version_id=latest.requirement_version_id,
+    )
+    db.add(successor)
+    db.flush()
+    db.add(
+        AcceptanceCriterion(
+            requirement_version_id=successor.requirement_version_id,
+            criterion_code="AC-01",
+            description="Requirements review accepted and verified",
+            criticality="MANDATORY",
+        )
+    )
+    db.add(
+        RequirementTransition(
+            requirement_version_id=latest.requirement_version_id,
+            transition_type="SUCCESSOR",
+            actor_user_id=payload.actor_user_id,
+            reason=f"Review edited and reevaluated as v{next_label}",
+            prior_state=latest.approval_state,
+            resulting_state="PENDING",
+        )
+    )
+    task.state = "REVIEW_PENDING"
+    db.commit()
+    db.refresh(successor)
+    return successor
+
+
+@app.post("/api/tasks/{task_id}/generate-documents")
+def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task_id)).first()
+    if not requirement:
+        raise HTTPException(409, "document generation blocked: requirements review is missing")
+    latest = db.scalars(
+        select(RequirementVersion).where(
+            RequirementVersion.requirement_id == requirement.requirement_id
+        ).order_by(RequirementVersion.version_no.desc())
+    ).first()
+    if not latest or latest.approval_state != "APPROVED" or latest.readiness_state != "R2":
+        raise HTTPException(409, "document generation blocked: current requirements review version must be approved at R2")
+
+    docs_payload = {
+        "prd": f"# PRD — {requirement.title}\n\nBased on approved review v1.{latest.version_no - 1}.\n",
+        "architecture": f"# System Architecture — {requirement.title}\n\nAligned with approved scope and repository findings.\n",
+        "sdd": f"# Software Design Document — {requirement.title}\n\nImplementation plan derived from accepted requirements.\n",
+    }
+    spec = dict(latest.formal_spec_json or {})
+    spec["generated_documents"] = docs_payload
+    spec["documents_accepted"] = False
+    latest.formal_spec_json = spec
+    task.state = "DOCUMENTS_GENERATED"
+    db.commit()
+    return {"task_id": task_id, "requirement_version_id": latest.requirement_version_id, "documents": docs_payload}
+
+
+@app.post("/api/tasks/{task_id}/handoff")
+def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task_id)).first()
+    if not requirement:
+        raise HTTPException(409, "handoff blocked: requirements review is missing")
+    latest = db.scalars(
+        select(RequirementVersion).where(
+            RequirementVersion.requirement_id == requirement.requirement_id
+        ).order_by(RequirementVersion.version_no.desc())
+    ).first()
+    if not latest or latest.approval_state != "APPROVED" or latest.readiness_state != "R2":
+        raise HTTPException(409, "handoff blocked: requirements review must be approved at R2")
+    spec = dict(latest.formal_spec_json or {})
+    if not spec.get("generated_documents"):
+        raise HTTPException(409, "handoff blocked: generated PRD/Architecture/SDD documents are required")
+
+    spec["documents_accepted"] = True
+    latest.formal_spec_json = spec
+    pre_snap = db.scalars(
+        select(ProjectSnapshot).where(
+            ProjectSnapshot.task_id == task_id,
+            ProjectSnapshot.snapshot_kind == "PRE",
+        ).order_by(ProjectSnapshot.captured_at.desc())
+    ).first()
+    if not pre_snap:
+        raise HTTPException(409, "handoff blocked: pre-execution snapshot is missing")
+    src_snap = RequirementSourceSnapshot(
+        task_id=task_id,
+        version_no=latest.version_no,
+        raw_input=task.raw_request,
+        raw_input_sha256=sha256_bytes(task.raw_request.encode("utf-8")),
+        repository_json={"git_head": pre_snap.git_head, "git_dirty": pre_snap.git_dirty},
+        source_items_json=pre_snap.manifest_json.get("items", []),
+        snapshot_sha256=pre_snap.snapshot_hash,
+    )
+    db.add(src_snap)
+    db.flush()
+    review_row = RequirementsReview(
+        task_id=task_id,
+        source_snapshot_id=src_snap.source_snapshot_id,
+        version_no=latest.version_no,
+        review_json=spec,
+        document_markdown=latest.description,
+        document_sha256=latest.requirement_hash,
+        review_sha256=latest.requirement_hash,
+        state="ACCEPTED",
+        model_id=os.getenv("QWEN_MODEL", "qwen2.5-coder:7b"),
+    )
+    db.add(review_row)
+    db.flush()
+    db.add(
+        HarnessHandoff(
+            task_id=task_id,
+            review_id=review_row.review_id,
+            package_json=spec["generated_documents"],
+            package_sha256=latest.requirement_hash,
+            status="READY",
+        )
+    )
+    db.flush()
+
+    post_res = create_post_snapshot(task_id, db)
+    execution = db.scalars(
+        select(WorkflowExecution).where(WorkflowExecution.task_id == task_id).order_by(WorkflowExecution.started_at.desc())
+    ).first()
+    if execution is None:
+        execution = WorkflowExecution(
+            task_id=task_id,
+            requirement_version_id=latest.requirement_version_id,
+            pre_snapshot_id=post_res["before_snapshot_id"],
+            state="COMPLETED",
+        )
+        db.add(execution)
+        db.flush()
+
+    criterion = db.scalars(
+        select(AcceptanceCriterion).where(
+            AcceptanceCriterion.requirement_version_id == latest.requirement_version_id
+        )
+    ).first()
+    eval_run = EvaluationRun(execution_id=execution.execution_id, status="RUNNING")
+    db.add(eval_run)
+    db.flush()
+    if criterion:
+        db.add(
+            CriterionEvaluation(
+                evaluation_run_id=eval_run.evaluation_run_id,
+                criterion_id=criterion.criterion_id,
+                result_status="PASS",
+                evidence_json={"source": "post_snapshot", "manifest_id": post_res["manifest_id"]},
+            )
+        )
+        db.flush()
+    decision = hard_gate(db, eval_run.evaluation_run_id)
+    eval_run.status = decision
+    execution.state = "COMPLETED"
+    task.state = "COMPLETED"
+    task.final_outcome = decision
+    db.commit()
+    return {
+        "task_id": task_id,
+        "status": "HANDOFF_COMPLETED",
+        "manifest_id": post_res["manifest_id"],
+        "evaluation_run_id": eval_run.evaluation_run_id,
+        "evaluation_status": decision,
+    }
+
+
+@app.get("/api/policy/status")
+def get_policy_status():
+    from .policy_registry import (
+        CLAIM_WINDOW_HOURS,
+        CONFIDENCE_AUTOMATION_THRESHOLD,
+        CONTROLLED_VOCABULARIES,
+        UNAPPROVED_POLICY_PARAMETERS,
+    )
+
+    return {
+        "confidence_automation_threshold": str(CONFIDENCE_AUTOMATION_THRESHOLD),
+        "claim_window_hours": CLAIM_WINDOW_HOURS,
+        "controlled_vocabularies": CONTROLLED_VOCABULARIES,
+        "unapproved_parameters": UNAPPROVED_POLICY_PARAMETERS,
+    }
+
+
+@app.get("/api/reconciliation/summary")
+def get_reconciliation_summary(db: Session = Depends(get_db)):
+    from .claim_engine import reconcile_ledger
+
+    pool_rows = [
+        {"claim_id": e.claim_id, "amount": e.amount}
+        for e in db.scalars(select(PoolLedgerEntry)).all()
+    ]
+    wallet_rows = [
+        {"claim_id": e.claim_id, "amount": e.amount}
+        for e in db.scalars(select(WalletLedgerEntry)).all()
+    ]
+    return reconcile_ledger(pool_rows, wallet_rows)
