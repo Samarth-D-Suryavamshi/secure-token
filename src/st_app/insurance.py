@@ -165,11 +165,13 @@ async def respond_to_task_with_ollama(request_text: str) -> dict[str, Any]:
         response.raise_for_status()
     body = response.json()
     answer = body.get("response", "")
-    if not isinstance(answer, str) or not answer.strip():
+    if not isinstance(answer, str):
         raise ValueError("Qwen returned an empty chat response")
     # Qwen3 can prepend private reasoning in non-JSON generation mode.
     import re
     answer = re.sub(r"<think>.*?</think>", "", answer, flags=re.DOTALL).strip()
+    if not answer:
+        raise ValueError("Qwen returned an empty chat response")
     return {"response": answer, "model": body.get("model") or MODEL}
 
 
@@ -243,10 +245,9 @@ async def generate_project_documents_with_ollama(review: dict[str, Any]) -> list
         })
         response.raise_for_status()
     result = json.loads(response.json().get("response", "{}"))
-    documents = result.get("documents") if isinstance(result, dict) else None
-    if not isinstance(documents, list) or not documents:
-        raise ValueError("Qwen returned no project documents")
-    return documents
+    if not Draft202012Validator(schema).is_valid(result):
+        raise ValueError("Qwen returned invalid project documents")
+    return result["documents"]
 
 
 async def evaluate_task_with_ollama(requirement: dict[str, Any], manifest: dict[str, Any], tool_evidence: list[dict[str, Any]]) -> dict[str, Any]:

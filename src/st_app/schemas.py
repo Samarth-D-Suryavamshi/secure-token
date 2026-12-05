@@ -53,6 +53,13 @@ class TaskOut(ORMModel):
     created_at: datetime
 
 
+def _check_criticality(criteria: list[dict[str, str]]) -> list[dict[str, str]]:
+    allowed = {"MANDATORY", "CRITICAL", "HIGH", "NORMAL", "OPTIONAL"}
+    if any(item.get("criticality", "MANDATORY") not in allowed for item in criteria):
+        raise ValueError(f"criticality must be one of {', '.join(sorted(allowed))}")
+    return criteria
+
+
 class RequirementDraft(ORMModel):
     title: str = Field(min_length=1)
     description: str = Field(min_length=1)
@@ -61,6 +68,7 @@ class RequirementDraft(ORMModel):
     assumptions_json: list[str] = Field(default_factory=list)
     acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
 
+    _criticality = field_validator("acceptance_criteria")(_check_criticality)
 
 class RequirementsReviewRevisionCreate(ORMModel):
     actor_user_id: str = Field(min_length=1)
@@ -307,6 +315,8 @@ class SuccessorVersionCreate(ORMModel):
     acceptance_criteria: list[dict[str, str]] = Field(default_factory=list)
     actor_user_id: str
     reason: str = Field(min_length=1)
+
+    _criticality = field_validator("acceptance_criteria")(_check_criticality)
 
 
 class RejectionCreate(ORMModel):
