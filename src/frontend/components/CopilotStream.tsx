@@ -14,6 +14,7 @@ import {
 } from "../types";
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { EvaluationResult, type Evaluation } from "./EvaluationResult";
 
 type CopilotStreamProps = {
   activeProject: Project | null;
@@ -71,7 +72,7 @@ export function CopilotStream({
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [generatedDocs, setGeneratedDocs] = useState<{ prd: string; architecture: string; sdd: string } | null>(null);
-  const [handoffResult, setHandoffResult] = useState<{ evaluation_status: string } | null>(null);
+  const [handoffResult, setHandoffResult] = useState<Evaluation | null>(null);
   const [toolOutput, setToolOutput] = useState<ToolExecutionResult | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [rejectReason, setRejectReason] = useState("");
@@ -226,7 +227,7 @@ export function CopilotStream({
 
   const acceptAndHandoff = async () => {
     try {
-      const res = await api<{ evaluation_status: string }>(`/api/tasks/${activeTask.task_id}/handoff`, {
+      const res = await api<Evaluation>(`/api/tasks/${activeTask.task_id}/handoff`, {
         method: "POST",
       });
       setHandoffResult(res);
@@ -566,12 +567,7 @@ export function CopilotStream({
               </div>
             )}
 
-            {handoffResult && (
-              <div className="sub-item">
-                <strong>Harness Execution &amp; Post-Snapshot Evaluated</strong>
-                <span className="badge ok">Evaluation: {handoffResult.evaluation_status}</span>
-              </div>
-            )}
+            {handoffResult && <EvaluationResult evaluation={handoffResult} />}
           </div>
         </div>
       </div>

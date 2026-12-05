@@ -231,6 +231,14 @@ def record_mutation(
     ))
 
 
+def tool_input_hash(tool_name: str, arguments: dict[str, Any]) -> str:
+    """Identify a tool call by its validated arguments, with defaults applied."""
+    parsed = ARGUMENT_TYPES[tool_name].model_validate(arguments)
+    return sha256_bytes(
+        json.dumps({"tool": tool_name, "arguments": parsed.model_dump()}, sort_keys=True).encode("utf-8")
+    )
+
+
 def execute_tool(
     db: Session,
     task_id: str,
@@ -258,9 +266,7 @@ def execute_tool(
     except (OSError, UnicodeDecodeError, ValueError, RuntimeError) as exc:
         raise ToolError(f"Invalid tool arguments: {exc}") from exc
 
-    input_hash = sha256_bytes(
-        json.dumps({"tool": tool_name, "arguments": parsed.model_dump()}, sort_keys=True).encode("utf-8")
-    )
+    input_hash = tool_input_hash(tool_name, arguments)
     started = time.monotonic()
     status = "SUCCESS"
     isolation = "NOT_EXECUTED"

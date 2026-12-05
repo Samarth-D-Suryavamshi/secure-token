@@ -286,16 +286,22 @@ def hard_gate(db: Session, evaluation_run_id: str) -> str:
     if not rows:
         return "NOT_ASSESSED"
     run = db.get(EvaluationRun, evaluation_run_id)
-    execution = db.get(WorkflowExecution, run.execution_id)
+    execution = db.get(WorkflowExecution, run.execution_id) if run else None
+    if execution is None or execution.requirement_version_id is None:
+        return "NOT_ASSESSED"
     required = db.query(AcceptanceCriterion).filter(
         AcceptanceCriterion.requirement_version_id == execution.requirement_version_id,
         AcceptanceCriterion.criticality.in_(["MANDATORY", "CRITICAL"]),
     ).all()
-    submitted = {row.criterion_id: row.result_status for row in rows}
-    statuses = [submitted.get(criterion.criterion_id, "NOT_ASSESSED") for criterion in required]
-    if "FAIL" in statuses:
+    if not required:
+        return "NOT_ASSESSED"
+    submitted: dict[str, set[str]] = {}
+    for row in rows:
+        submitted.setdefault(row.criterion_id, set()).add(row.result_status)
+    statuses = [submitted.get(criterion.criterion_id, {"NOT_ASSESSED"}) for criterion in required]
+    if any("FAIL" in found for found in statuses):
         return "FAIL"
-    if any(status != "PASS" for status in statuses):
+    if any(found != {"PASS"} for found in statuses):
         return "INCONCLUSIVE"
     return "PASS"
 

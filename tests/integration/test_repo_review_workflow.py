@@ -111,7 +111,7 @@ def test_repo_analysis_qwen_review_versioning_and_gates(monkeypatch, tmp_path):
 
     handoff = client.post(f"/api/tasks/{task_id}/handoff")
     assert handoff.status_code == 200, handoff.text
-    assert handoff.json()["evaluation_status"] in {"PASS", "INCONCLUSIVE"}
+    assert handoff.json()["evaluation_status"] == "INCONCLUSIVE"  # no executable check declared
 
 
 def test_repo_analysis_handles_empty_repo_missing_repo_and_model_failure(monkeypatch, tmp_path):

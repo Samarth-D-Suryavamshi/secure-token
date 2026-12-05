@@ -52,7 +52,7 @@ def evaluate(task, execution, results):
 
 @pytest.mark.parametrize(("submitted", "expected"), [
     ({"O": "PASS"}, "INCONCLUSIVE"),
-    ({"M": "PASS"}, "PASS"),
+    ({"M": "PASS"}, "INCONCLUSIVE"),  # unverified manual claim
     ({"M": "FAIL"}, "FAIL"),
     ({}, "NOT_ASSESSED"),
 ])
