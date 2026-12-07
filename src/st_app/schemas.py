@@ -372,3 +372,20 @@ class ToolExecutionRequest(ORMModel):
 class ReviewReevaluateRequest(ORMModel):
     markdown: str = Field(min_length=1)
     actor_user_id: str
+
+
+class InsuranceSeedRequest(ORMModel):
+    display_name: str = Field(default="Insurance Demo User")
+    project_name: str = Field(default="Insurance Demo Project")
+    raw_request: str = Field(default="Build a secure token insurance claim processing workflow")
+
+
+class InsuranceSeedOut(ORMModel):
+    user_id: str
+    project_id: str
+    task_id: str
+    requirement_id: str
+    requirement_version_id: str
+    snapshot_id: str
+    evidence_hash: str
+    claim_ready: bool

@@ -48,7 +48,7 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
             )
         except subprocess.TimeoutExpired:
             # Killing the docker client does not stop the container.
-            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=30, check=False)
+            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=300, check=False)
             return {
                 "returncode": None,
                 "stdout": "",

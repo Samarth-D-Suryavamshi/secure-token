@@ -63,7 +63,7 @@ def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
 
 def test_first_review_version_can_be_handed_off_once_per_task(tmp_path, monkeypatch):
     monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=30.0: {"response": "## Review"})
+                        lambda self, prompt, model, timeout_seconds=300.0: {"response": "## Review"})
     (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
     (tmp_path / "binary.bin").write_bytes(b"\x00\x01")
     (tmp_path / "secret.py").write_text("api_key = 'value'\n", encoding="utf-8")

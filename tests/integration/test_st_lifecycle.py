@@ -792,6 +792,7 @@ def test_readiness_finding_lifecycle_and_unresolved_critical_block(tmp_path):
     assert answered.status_code == 200
     db = SessionLocal()
     version = db.get(RequirementVersion, version_id)
+    assert version is not None
     assert version.readiness_state == "R2"
     db.close()
 
@@ -831,6 +832,7 @@ def test_unresolved_contradiction_and_incomplete_criteria_block_r2(tmp_path):
     version_id = draft.json()["requirement_version_id"]
     db = SessionLocal()
     version = db.get(RequirementVersion, version_id)
+    assert version is not None
     assert version.readiness_state == "R0"
     db.close()
     approval = client.post(

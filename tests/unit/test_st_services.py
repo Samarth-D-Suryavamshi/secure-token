@@ -30,7 +30,7 @@ def test_requirement_hash_is_canonical():
 def test_anthropic_usage_is_inclusive_without_double_counting():
     result = normalize_usage(
         "anthropic",
-        {"input_tokens": 100, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 20, "output_tokens": 50},
+        {"input_tokens": 100, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 20, "output_tokens": 50},
     )
     assert result["input_tokens"] == 150
     assert result["output_tokens"] == 50
