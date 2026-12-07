@@ -35,6 +35,35 @@ export type RequirementVersion = {
   approved_by_user_id: string | null;
 };
 
+/** Executables accepted by the `run_tests` tool (RunTestsArgs in src/st_app/tools.py). */
+export type RunTestsExecutable = "python" | "python.exe" | "pytest" | "npm";
+/** Executables accepted by the `run_command` tool allowlist. */
+export type RunCommandExecutable = "python" | "python.exe" | "pytest" | "ruff" | "git" | "npm" | "node";
+
+export type CommandCheckArguments = {
+  executable?: string;
+  arguments?: string[];
+  working_directory?: string;
+  timeout_seconds?: number;
+};
+
+export type CommandEvaluationCheck = {
+  type: "command";
+  tool_name: "run_tests" | "run_command";
+  arguments: CommandCheckArguments;
+};
+
+export type FileEvaluationCheck = {
+  type: "file_exists" | "file_changed" | "file_unchanged";
+  path: string;
+};
+
+/** A declared verification for one acceptance criterion (discriminated on `type`). */
+export type EvaluationCheck = CommandEvaluationCheck | FileEvaluationCheck;
+
+/** `formal_spec_json.evaluation_checks`: criterion code (e.g. "AC-01") to its checks. */
+export type EvaluationChecks = Record<string, EvaluationCheck[]>;
+
 export type RequirementFinding = {
   finding_id: string;
   requirement_version_id: string;

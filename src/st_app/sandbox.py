@@ -4,10 +4,29 @@ import uuid
 from pathlib import Path
 
 UNSANDBOXED_OPT_IN = "ST_ALLOW_UNSANDBOXED"
+SANDBOX_IMAGE_ENV = "ST_SANDBOX_IMAGE"
+DEFAULT_SANDBOX_IMAGE = "secure-token-sandbox:latest"
+FALLBACK_SANDBOX_IMAGE = "python:3.11-slim"
 SAFE_ENVIRONMENT_KEYS = (
     "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
     "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
 )
+
+
+def _select_image() -> str:
+    """Use the configured sandbox image; fall back to bare Python if it was never built."""
+    # An empty or blank value (e.g. "ST_SANDBOX_IMAGE=" in .env) means "use the default".
+    image = os.getenv(SANDBOX_IMAGE_ENV, "").strip() or DEFAULT_SANDBOX_IMAGE
+    if image == FALLBACK_SANDBOX_IMAGE:
+        return image
+    try:
+        found = subprocess.run(
+            ["docker", "image", "inspect", image],
+            capture_output=True, timeout=10, check=False,
+        ).returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        found = False
+    return image if found else FALLBACK_SANDBOX_IMAGE
 
 
 def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict:
@@ -27,6 +46,7 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
         docker_available = False
     if docker_available:
         container_name = f"st-sandbox-{uuid.uuid4().hex}"
+        image = _select_image()
         docker_command = [
             "docker", "run", "--rm",
             "--name", container_name,
@@ -35,7 +55,7 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
             "--memory=1g",
             "-v", f"{workspace}:/workspace:ro",
             "-w", "/workspace",
-            "python:3.11-slim",
+            image,
             *command,
         ]
         try:
@@ -54,12 +74,14 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
                 "stdout": "",
                 "stderr": "Sandbox execution timed out",
                 "isolation_level": "CONTAINER_ISOLATED",
+                "image": image,
             }
         return {
             "returncode": completed.returncode,
             "stdout": completed.stdout,
             "stderr": completed.stderr,
             "isolation_level": "CONTAINER_ISOLATED",
+            "image": image,
         }
     if os.getenv(UNSANDBOXED_OPT_IN, "").lower() != "true":
         raise RuntimeError(

@@ -2742,6 +2742,11 @@ def reevaluate_review(
     formal_spec["review_version"] = next_label
     formal_spec.pop("generated_documents", None)
     formal_spec.pop("documents_accepted", None)
+    if payload.evaluation_checks is not None:
+        if payload.evaluation_checks:
+            formal_spec["evaluation_checks"] = payload.evaluation_checks
+        else:
+            formal_spec.pop("evaluation_checks", None)
     criteria = [{"criterion_code": "AC-01", "description": "Requirements review accepted and verified", "criticality": "MANDATORY"}]
     req_hash = canonical_requirement_hash(
         requirement.title,

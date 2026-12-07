@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { api } from "../api";
 import {
   ClarificationQuestion,
@@ -15,6 +15,8 @@ import {
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { EvaluationResult, type Evaluation } from "./EvaluationResult";
+import { EvaluationChecksEditor } from "./EvaluationChecksEditor";
+import { CheckDraft, draftsFromFormalSpec, draftsToPayload, validateDrafts } from "./evaluationChecks";
 
 type CopilotStreamProps = {
   activeProject: Project | null;
@@ -76,11 +78,17 @@ export function CopilotStream({
   const [toolOutput, setToolOutput] = useState<ToolExecutionResult | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [rejectReason, setRejectReason] = useState("");
+  const [editedChecks, setEditedChecks] = useState<CheckDraft[] | null>(null);
 
   const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
   const viewedVersion =
     (selectedVersionId ? versions.find((v) => v.requirement_version_id === selectedVersionId) : null) || latestVersion;
   const draftMarkdown = editedMarkdown ?? (viewedVersion?.description || "");
+  const viewedFormalSpec = viewedVersion?.formal_spec_json;
+  const initialChecks = useMemo(() => draftsFromFormalSpec(viewedFormalSpec), [viewedFormalSpec]);
+  const checkDrafts = editedChecks ?? initialChecks;
+  const checksReadOnly = viewedVersion?.approval_state === "APPROVED";
+  const checksError = checksReadOnly ? null : validateDrafts(checkDrafts);
 
   if (!activeTask) {
     return (
@@ -157,6 +165,10 @@ export function CopilotStream({
 
   const saveAndReevaluate = async () => {
     if (!draftMarkdown.trim()) return;
+    if (checksError) {
+      onNotify(checksError, true);
+      return;
+    }
     setSaveState("saving");
     try {
       const next = await api<RequirementVersion>(`/api/tasks/${activeTask.task_id}/review/reevaluate`, {
@@ -164,10 +176,13 @@ export function CopilotStream({
         body: JSON.stringify({
           markdown: draftMarkdown,
           actor_user_id: activeTask.user_id,
+          // Always the full object (`{}` when all removed) so the user's edits are authoritative.
+          evaluation_checks: draftsToPayload(checkDrafts),
         }),
       });
       setSaveState("saved");
       setSelectedVersionId(next.requirement_version_id);
+      setEditedChecks(null);
       setGeneratedDocs(null);
       setHandoffResult(null);
       onNotify(`Saved and reevaluated as v${versionLabel(next)}`);
@@ -371,6 +386,7 @@ export function CopilotStream({
                   onChange={(e) => {
                     setSelectedVersionId(e.target.value);
                     setEditedMarkdown(null);
+                    setEditedChecks(null);
                     setSaveState("idle");
                   }}
                 >
@@ -438,8 +454,22 @@ export function CopilotStream({
                   <MarkdownPreview markdown={draftMarkdown} />
                 )}
 
+                <EvaluationChecksEditor
+                  drafts={checkDrafts}
+                  readOnly={checksReadOnly}
+                  onChange={(next) => {
+                    setEditedChecks(next);
+                    setSaveState("idle");
+                  }}
+                />
+
                 <div className="btn-row">
-                  <button type="button" className="btn-secondary" onClick={() => void saveAndReevaluate()}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={saveState === "saving" || Boolean(checksError)}
+                    onClick={() => void saveAndReevaluate()}
+                  >
                     Save &amp; Reevaluate
                   </button>
                   {viewedVersion.approval_state === "PENDING" && (

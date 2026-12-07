@@ -1,5 +1,7 @@
 import { RequirementsReview } from "../types";
 import { MarkdownDocument } from "./MarkdownDocument";
+import { EvaluationChecksEditor } from "./EvaluationChecksEditor";
+import { CheckDraft, validateDrafts } from "./evaluationChecks";
 
 export type ReviewSaveState = "saved" | "dirty" | "saving" | "error";
 
@@ -16,6 +18,9 @@ type Props = {
   onSave: () => void;
   onAccept: () => void;
   onRetry: () => void;
+  /** AC-01 evaluation checks. The parent should mark the review dirty when onChangeChecks fires. */
+  checks?: CheckDraft[];
+  onChangeChecks?: (checks: CheckDraft[]) => void;
 };
 
 function versionLabel(review: RequirementsReview): string {
@@ -24,9 +29,10 @@ function versionLabel(review: RequirementsReview): string {
 
 export function RequirementsReviewPanel({
   review, history, markdown, tab, saveState, loading, error,
-  onChange, onChangeTab, onSave, onAccept, onRetry,
+  onChange, onChangeTab, onSave, onAccept, onRetry, checks, onChangeChecks,
 }: Props) {
   const accepted = review?.state === "ACCEPTED";
+  const checksError = checks && !accepted ? validateDrafts(checks) : null;
   const stateLabel = saveState === "saving" ? "Saving and reevaluating…"
     : saveState === "dirty" ? "Unsaved edits"
       : saveState === "error" ? "Save failed"
@@ -62,10 +68,13 @@ export function RequirementsReviewPanel({
             ? <textarea className="review-markdown-editor" aria-label="Editable Markdown requirements review" value={markdown} onChange={(event) => onChange(event.target.value)} spellCheck />
             : <div className="review-markdown-preview" aria-label="Requirements review preview"><MarkdownDocument markdown={markdown || review.document_markdown} /></div>}
         </div>
+        {checks && <div className="review-document-checks">
+          <EvaluationChecksEditor drafts={checks} readOnly={accepted || !onChangeChecks} onChange={(next) => onChangeChecks?.(next)} />
+        </div>}
         <div className="review-document-footer">
           <span className="muted-text">{tab === "edit" && !accepted ? "Markdown supported · edits are reevaluated into a new version" : "Formatted Markdown preview"}</span>
           {!accepted && <div className="btn-row">
-            <button type="button" className="btn-secondary" disabled={saveState !== "dirty" && saveState !== "error"} onClick={onSave}>{saveState === "saving" ? "Reevaluating…" : saveState === "error" ? "Retry save and reevaluate" : "Save edits and reevaluate"}</button>
+            <button type="button" className="btn-secondary" disabled={(saveState !== "dirty" && saveState !== "error") || Boolean(checksError)} onClick={onSave}>{saveState === "saving" ? "Reevaluating…" : saveState === "error" ? "Retry save and reevaluate" : "Save edits and reevaluate"}</button>
             <button type="button" className="btn-primary" disabled={saveState !== "saved"} onClick={onAccept}>Accept requirements</button>
           </div>}
         </div>

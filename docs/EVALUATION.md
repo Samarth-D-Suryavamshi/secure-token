@@ -18,6 +18,14 @@ Checks live in the requirement's `formal_spec_json`, keyed by criterion code, so
 
 Every check on a criterion must pass for the criterion to pass.
 
+Reviews saved through `POST /api/tasks/{id}/review/reevaluate` can set checks with an optional `evaluation_checks` field (same shape as above; only `AC-01` is allowed because that is the successor's single criterion). Omitted or `null` keeps the previous version's checks, `{}` removes them, anything else replaces them. Malformed checks or other criterion codes return 422. The saved checks are returned in `formal_spec_json.evaluation_checks` and are part of the requirement hash.
+
+In the UI, the requirements review page has an "Evaluation checks · AC-01" editor below the Markdown. Each check is one of Run tests, Run command, File exists, File changed or File unchanged. Run tests and Run command take an executable (optional for Run tests), arguments, an optional working directory and an optional timeout (1 to 900 seconds). The editor starts from the viewed version's checks. "Save edits and reevaluate" always sends the full `evaluation_checks` object, and sends `{}` when every check has been removed. Invalid checks block the save. Once the version is approved, its checks are shown read-only.
+
+## Sandbox image
+
+Commands run in Docker with `--network=none` and the workspace mounted read-only, using the image named by `ST_SANDBOX_IMAGE` (default `secure-token-sandbox:latest`). Build it with `docker build -t secure-token-sandbox:latest -f sandbox/Dockerfile .`; it adds the project's requirements (including pytest) to `python:3.11-slim`. If the image is not present, or `docker image inspect` fails, the sandbox falls back to `python:3.11-slim`. `run_sandbox` reports the image it used as `image` (not yet copied into tool output or audit rows).
+
 ## Order of work
 
 Approve the requirement, take the pre-snapshot (`POST /api/tasks/{id}/snapshot`), change files through the tools, run the declared commands, then take the post-snapshot (`POST /api/tasks/{id}/snapshots/post`).
@@ -52,9 +60,9 @@ Each run adds new `evaluation_run` and `criterion_evaluation` rows and an `EVALU
 
 ## Known limitations
 
-- The UI cannot declare checks yet, so UI-created tasks evaluate as `INCONCLUSIVE`.
-- Reviews accepted through `/api/requirements/reviews` do not carry checks yet.
-- The Docker sandbox uses `python:3.11-slim`, which lacks pytest and project dependencies, and mounts the workspace read-only. Test commands need a suitable image first.
+- A criterion with no declared checks can never `PASS`, so a review saved without checks evaluates as `INCONCLUSIVE` or `NOT_ASSESSED`.
+- Reviews accepted through `POST /api/requirements/reviews/{id}/accept` do not carry checks; the version it creates has none, so checks must be added with a later reevaluation.
+- If the sandbox image has not been built, the fallback `python:3.11-slim` lacks pytest and project dependencies, so test commands come out `INCONCLUSIVE`. The workspace is always mounted read-only.
 - Changes made outside the tools make command results inconclusive.
 - Secret redaction is pattern based. The API still has no authentication.
 - The model sees the change manifest and tool output, not file contents.
