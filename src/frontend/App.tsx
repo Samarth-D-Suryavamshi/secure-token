@@ -48,6 +48,7 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [taskChatResponse, setTaskChatResponse] = useState<{ response: string; model: string } | null>(null);
   const [showToolRunner, setShowToolRunner] = useState(false);
   const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
 
@@ -71,7 +72,10 @@ export function App() {
       setTasks(taskList);
       setSelectedProjectId((current) => {
         if (current && uniqueProjects.some((p) => p.project_id === current)) return current;
-        return uniqueProjects[0]?.project_id || "";
+        const ordered = [...uniqueProjects].sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        );
+        return ordered[0]?.project_id || "";
       });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Unable to load workspace data", true);
@@ -150,6 +154,7 @@ export function App() {
 
   const handleSelectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
+    setTaskChatResponse(null);
     if (!taskId) {
       setVersions([]);
       setFindings([]);
@@ -201,6 +206,14 @@ export function App() {
       await api(`/api/tasks/${created.task_id}/analyze-review?allow_no_repo=true`, { method: "POST" });
       await refreshAll();
       await loadTaskData(created.task_id, created.user_id);
+      try {
+        const chat = await api<{ response: string; model: string }>(`/api/tasks/${created.task_id}/chat-response`, {
+          method: "POST",
+        });
+        setTaskChatResponse(chat);
+      } catch {
+        setTaskChatResponse(null);
+      }
       notify("Repository analyzed and Qwen review v1.0 generated");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Repository analysis or Qwen review failed";
@@ -308,6 +321,7 @@ export function App() {
             reconstruction={reconstruction}
             toolOperations={toolOperations}
             routingDecision={routingDecision}
+            taskChatResponse={taskChatResponse}
             showToolRunner={showToolRunner}
             onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
             onPromptSuggestion={(text) => setPromptText(text)}

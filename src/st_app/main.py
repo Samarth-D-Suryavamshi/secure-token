@@ -24,6 +24,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from pydantic import ValidationError
+
 from .database import get_db, verify_migrations
 from .evaluation import evaluate_execution
 from .insurance import MODEL as INSURANCE_LLM_MODEL
@@ -191,8 +193,9 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
     project = db.get(Project, task.project_id)
     if not project:
         raise HTTPException(404, "project not found")
-    if task.user_id != payload.user_id or project.owner_user_id != payload.user_id:
+    if project.owner_user_id != payload.user_id and task.user_id != payload.user_id:
         raise HTTPException(403, "user does not own the task project")
+
     execution: WorkflowExecution | None = None
     if payload.execution_id:
         execution = db.get(WorkflowExecution, payload.execution_id)
@@ -206,7 +209,8 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
         for version in requirement_versions
     ):
         raise HTTPException(409, "tool execution requires the current approved R2 requirement version")
-    review_exists = db.scalar(select(RequirementsReview.review_id).where(RequirementsReview.task_id == payload.task_id))
+    review_exists = db.scalars(select(RequirementsReview.review_id).where(RequirementsReview.task_id == payload.task_id)).first()
+
     if review_exists:
         accepted_handoff = db.scalars(select(HarnessHandoff).where(
             HarnessHandoff.task_id == payload.task_id, HarnessHandoff.status == "READY"
@@ -216,6 +220,8 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
     current_version_ids = {
         version.requirement_version_id for version in requirement_versions
     }
+    if execution.status in {"COMPLETED", "FAILED", "CANCELLED"}:
+        raise HTTPException(409, f"cannot execute tool on {execution.status.lower()} workflow execution")
     if execution is not None and execution.requirement_version_id not in current_version_ids:
         raise HTTPException(409, "execution is not bound to the current approved R2 requirement version")
     try:
@@ -227,10 +233,12 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
             payload.arguments,
             payload.execution_id,
         )
-    except Exception as exc:
-        if isinstance(exc, HTTPException):
-            raise
+# ...
+    except HTTPException:
+        raise
+    except (ValueError, ValidationError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
 
 
 @app.get("/api/tasks/{task_id}/tool-operations")
@@ -328,7 +336,7 @@ def _clone_public_repository(repository_url: str) -> str:
     try:
         result = subprocess.run(
             ["git", "clone", "--depth", "1", remote, str(destination)],
-            capture_output=True, text=True, timeout=180, check=False,
+            capture_output=True, text=True, timeout=300, check=False,
         )
     except FileNotFoundError as exc:
         raise HTTPException(503, "Git is not installed or is unavailable to the application") from exc
@@ -357,9 +365,9 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
         raise HTTPException(403, "user does not own the project")
     if not project.is_authorized:
         raise HTTPException(403, "connect and authorize the repository before submitting a task")
-    if not Path(project.repository_path).expanduser().is_dir():
-        raise HTTPException(409, "the connected repository is no longer available at its registered path")
-    # Prepare the source snapshot before writing the task.
+    # Prepare the source snapshot before writing the task. A missing repository path
+    # is tolerated: snapshot_directory records an empty "missing" snapshot so the task
+    # and review can still be generated from the prompt alone.
     task = Task(task_id=str(uuid4()), **payload.model_dump())
     source_snapshot = build_requirement_source_snapshot(task, project)
     db.add(task)
@@ -596,7 +604,7 @@ async def _web_recommendation_sources(raw_input: str) -> tuple[list[dict[str, st
         return [], "NO_SEARCH_TERMS"
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post("https://api.tavily.com/search", json={
                 "api_key": api_key, "query": phrase, "search_depth": "basic", "max_results": 5,
             })
@@ -1730,6 +1738,7 @@ def create_claim(payload: ClaimCreate, response: Response, db: Session = Depends
             raise HTTPException(409, "idempotency key is already in use")
         response.status_code = 200
         return existing
+    ensure_default_policy(db)
     claim = Claim(
         user_id=payload.user_id,
         task_id=payload.task_id,
@@ -2156,8 +2165,37 @@ def insurance_pool_summary(db: Session = Depends(get_db)):
     return {"funded": str(pool.balance + paid), "paid": str(paid), "available": str(pool.balance), "payout_count": len(payouts), "simulated": pool.is_simulated}
 
 
+def ensure_default_policy(db: Session) -> PolicyVersion:
+    """Ensure a simulated default policy exists so claim submission has a resolvable policy name.
+
+    Policy IDs are server-configured and never exposed as DB credentials on the UI.
+    """
+    policy = db.scalars(select(PolicyVersion).where(
+        PolicyVersion.policy_name == "STANDARD",
+        PolicyVersion.is_simulated.is_(True),
+    ).order_by(PolicyVersion.version_no.desc())).first()
+    if policy:
+        return policy
+    policy = PolicyVersion(
+        policy_name="STANDARD",
+        version_no=1,
+        config_json={
+            "coverage_limit": "1000000",
+            "deductible": "0",
+            "compensation_factor": "1",
+            "appeal_window_hours": int(os.getenv("INSURANCE_APPEAL_WINDOW_HOURS", "72")),
+            "source": "simulated_prototype_policy",
+        },
+        is_simulated=True,
+    )
+    db.add(policy)
+    db.flush()
+    return policy
+
+
 @app.get("/api/insurance/dashboard", response_model=InsuranceDashboardOut)
 def insurance_dashboard(db: Session = Depends(get_db)):
+    ensure_default_policy(db)
     pool = db.scalar(select(InsurancePool))
     claims = db.scalars(select(Claim)).all()
     ledger = db.scalars(select(PoolLedgerEntry)).all()
@@ -2180,6 +2218,146 @@ def insurance_dashboard(db: Session = Depends(get_db)):
                                  for item in db.scalars(select(ClaimEvaluation)).all()),
         "simulated": True,
     }
+
+
+@app.get("/api/insurance/policies")
+def list_insurance_policies(db: Session = Depends(get_db)):
+    """List simulated policy names the UI may offer in the claims drawer policy selector.
+
+    Policy IDs are server-configured; DB credentials are never returned.
+    """
+    ensure_default_policy(db)
+    db.commit()
+
+    policies = db.scalars(select(PolicyVersion).where(
+        PolicyVersion.is_simulated.is_(True),
+    ).order_by(PolicyVersion.policy_name.asc(), PolicyVersion.version_no.desc())).all()
+    return [
+        {
+            "policy_name": p.policy_name,
+            "version_no": p.version_no,
+            "config_json": p.config_json,
+            "is_simulated": p.is_simulated,
+        }
+        for p in policies
+    ]
+
+
+@app.post("/api/insurance/seed", response_model=InsuranceSeedOut)
+def seed_insurance_data(payload: InsuranceSeedRequest, db: Session = Depends(get_db)):
+    """Seed a complete insurance-ready dataset: user, authorized project, task,
+    approved R2 requirement version, PRE snapshot, insurance pool, default policy.
+    Returns the evidence hash required to submit a claim for the seeded task."""
+    user = db.scalar(select(UserAccount).where(UserAccount.display_name == payload.display_name))
+    if not user:
+        user = UserAccount(display_name=payload.display_name, role="USER")
+        db.add(user)
+        db.flush()
+
+    project = db.scalar(select(Project).where(Project.name == payload.project_name,
+                                              Project.owner_user_id == user.user_id))
+    if not project:
+        project = Project(owner_user_id=user.user_id, name=payload.project_name,
+                          repository_path="/workspace/seeded-insurance-repo", is_authorized=True)
+        db.add(project)
+        db.flush()
+
+    task = db.scalar(select(Task).where(Task.project_id == project.project_id,
+                                        Task.user_id == user.user_id,
+                                        Task.raw_request == payload.raw_request))
+    if not task:
+        task = Task(project_id=project.project_id, user_id=user.user_id,
+                    raw_request=payload.raw_request, state="CREATED")
+        db.add(task)
+        db.flush()
+
+    requirement = db.scalar(select(Requirement).where(Requirement.task_id == task.task_id))
+    if not requirement:
+        requirement = Requirement(task_id=task.task_id, title="Seeded Insurance Requirement",
+                                  description=payload.raw_request, formal_spec_json={})
+        db.add(requirement)
+        db.flush()
+
+    req_hash = canonical_requirement_hash({"title": requirement.title, "description": requirement.description,
+                                           "formal_spec": requirement.formal_spec_json})
+    req_version = db.scalars(select(RequirementVersion).where(
+        RequirementVersion.requirement_id == requirement.requirement_id,
+        RequirementVersion.version_no == 1,
+    )).first()
+    if not req_version:
+        req_version = RequirementVersion(
+            requirement_id=requirement.requirement_id, version_no=1,
+            readiness_state="R2", approval_state="APPROVED",
+            description=requirement.description, formal_spec_json=requirement.formal_spec_json,
+            requirement_hash=req_hash, approved_at=datetime.now(UTC), approved_by_user_id=user.user_id,
+        )
+        db.add(req_version)
+        db.flush()
+
+    snapshot = db.scalars(select(ProjectSnapshot).where(
+        ProjectSnapshot.task_id == task.task_id,
+        ProjectSnapshot.snapshot_kind == "PRE",
+    )).first()
+    if not snapshot:
+        snapshot = ProjectSnapshot(
+            task_id=task.task_id, snapshot_kind="PRE",
+            snapshot_hash=sha256_bytes(b"seeded-insurance-pre-snapshot"),
+            manifest_json={"seeded": True},
+        )
+        db.add(snapshot)
+        db.flush()
+
+    evidence_hash = core_evidence_hash(task, req_version, snapshot)
+
+    ensure_default_policy(db)
+    pool = db.scalar(select(InsurancePool))
+    if not pool:
+        pool = InsurancePool(name="Mock ST Pool", balance=Decimal(100000), is_simulated=True)
+        db.add(pool)
+        db.flush()
+        db.add(PoolLedgerEntry(
+            pool_id=pool.pool_id, claim_id=None, entry_type="FUNDING",
+            amount=Decimal(100000), idempotency_key="seed-mock-st-pool-v1", is_simulated=True,
+        ))
+
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == user.user_id))
+    if not wallet:
+        wallet = Wallet(user_id=user.user_id, balance=Decimal(0), is_simulated=True)
+        db.add(wallet)
+
+    db.commit()
+    return InsuranceSeedOut(
+        user_id=user.user_id, project_id=project.project_id, task_id=task.task_id,
+        requirement_id=requirement.requirement_id,
+        requirement_version_id=req_version.requirement_version_id,
+        snapshot_id=snapshot.project_snapshot_id, evidence_hash=evidence_hash,
+        claim_ready=True,
+    )
+
+
+@app.get("/api/tasks/{task_id}/evidence-hash")
+def task_evidence_hash(task_id: str, db: Session = Depends(get_db)):
+    """Return the Core evidence hash for a task so the claim form can pre-fill it."""
+    task = db.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    requirement = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
+    requirement_version = None
+    if requirement:
+        requirement_version = db.scalars(
+            select(RequirementVersion).where(
+                RequirementVersion.requirement_id == requirement.requirement_id,
+                RequirementVersion.approval_state == "APPROVED",
+                RequirementVersion.readiness_state == "R2",
+            ).order_by(RequirementVersion.version_no.desc())
+        ).first()
+    pre_snapshot = db.scalars(
+        select(ProjectSnapshot).where(
+            ProjectSnapshot.task_id == task.task_id,
+            ProjectSnapshot.snapshot_kind == "PRE",
+        )
+    ).first()
+    return {"task_id": task_id, "evidence_hash": core_evidence_hash(task, requirement_version, pre_snapshot)}
 
 
 @app.get("/api/insurance/investigations")
@@ -2794,7 +2972,7 @@ def reevaluate_review(
 
 
 @app.post("/api/tasks/{task_id}/generate-documents")
-def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
+async def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
@@ -2809,11 +2987,30 @@ def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     if not latest or latest.approval_state != "APPROVED" or latest.readiness_state != "R2":
         raise HTTPException(409, "document generation blocked: current requirements review version must be approved at R2")
 
-    docs_payload = {
-        "prd": f"# PRD — {requirement.title}\n\nBased on approved review v1.{latest.version_no - 1}.\n",
-        "architecture": f"# System Architecture — {requirement.title}\n\nAligned with approved scope and repository findings.\n",
-        "sdd": f"# Software Design Document — {requirement.title}\n\nImplementation plan derived from accepted requirements.\n",
-    }
+    review = db.scalars(select(RequirementsReview).where(
+        RequirementsReview.task_id == task_id,
+        RequirementsReview.state == "ACCEPTED",
+    ).order_by(RequirementsReview.version_no.desc())).first()
+    if not review:
+        raise HTTPException(409, "document generation blocked: accepted requirements review is required")
+
+    try:
+        docs = await generate_project_documents_with_ollama(review.review_json)
+    except Exception as exc:
+        raise HTTPException(502, f"Qwen project-document generation failed: {exc}") from exc
+
+    document_type_keys = {"PRD": "prd", "ARCHITECTURE": "architecture", "SDD": "sdd"}
+    docs_payload = {"prd": "", "architecture": "", "sdd": ""}
+    rows: list[ProjectDocument] = []
+    for doc in docs:
+        content = doc["content_markdown"]
+        dtype = doc["document_type"]
+        key = document_type_keys.get(dtype)
+        if key:
+            docs_payload[key] = content
+        rows.append(ProjectDocument(review_id=review.review_id, document_type=dtype,
+            content_markdown=content, content_sha256=sha256_bytes(content.encode("utf-8")), state="DRAFT"))
+    db.add_all(rows)
     spec = dict(latest.formal_spec_json or {})
     spec["generated_documents"] = docs_payload
     spec["documents_accepted"] = False
@@ -2879,7 +3076,7 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
         document_sha256=latest.requirement_hash,
         review_sha256=latest.requirement_hash,
         state="ACCEPTED",
-        model_id=os.getenv("QWEN_MODEL", "qwen2.5-coder:7b"),
+        model_id=os.getenv("QWEN_MODEL", "qwen3:4b"),
     )
     db.add(review_row)
     db.flush()

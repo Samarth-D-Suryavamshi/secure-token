@@ -376,19 +376,21 @@ REVIEW_CRITERION_CODES = ("AC-01",)
 class ReviewReevaluateRequest(ORMModel):
     markdown: str = Field(min_length=1)
     actor_user_id: str
-    # None keeps the previous version's checks; {} removes them; otherwise replaces them.
-    evaluation_checks: dict[str, list[dict[str, Any]]] | None = None
 
-    @field_validator("evaluation_checks")
-    @classmethod
-    def _validate_evaluation_checks(cls, value):
-        if value is None:
-            return value
-        unknown = sorted(set(value) - set(REVIEW_CRITERION_CODES))
-        if unknown:
-            raise ValueError(
-                f"unknown criterion code(s) {', '.join(unknown)}; "
-                f"a reevaluated review only has {', '.join(REVIEW_CRITERION_CODES)}"
-            )
-        _check_evaluation_checks({"evaluation_checks": value})
-        return value
+
+class InsuranceSeedRequest(ORMModel):
+    display_name: str = Field(default="Insurance Demo User")
+    project_name: str = Field(default="Insurance Demo Project")
+    raw_request: str = Field(default="Build a secure token insurance claim processing workflow")
+
+
+class InsuranceSeedOut(ORMModel):
+    user_id: str
+    project_id: str
+    task_id: str
+    requirement_id: str
+    requirement_version_id: str
+    snapshot_id: str
+    evidence_hash: str
+    claim_ready: bool
+

@@ -319,7 +319,7 @@ def test_malformed_checks_are_rejected_before_approval(tmp_path, checks):
 
 def test_legacy_handoff_reports_evidence_instead_of_assuming_success(tmp_path, monkeypatch):
     monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=30.0: {"response": "## Review"})
+                        lambda self, prompt, model, timeout_seconds=300.0: {"response": "## Review"})
     user = client.post("/api/users", params={"display_name": "Eval"}).json()["user_id"]
     project = client.post("/api/projects", json={
         "owner_user_id": user, "name": "p", "repository_path": str(tmp_path), "is_authorized": True,
@@ -332,4 +332,6 @@ def test_legacy_handoff_reports_evidence_instead_of_assuming_success(tmp_path, m
     assert handoff["evaluation_status"] == "INCONCLUSIVE"
     assert handoff["criteria"][0]["missing_evidence"]
     with SessionLocal() as db:
-        assert db.get(Task, task).final_outcome == "INCONCLUSIVE"
+        persisted_task = db.get(Task, task)
+        assert persisted_task is not None
+        assert persisted_task.final_outcome == "INCONCLUSIVE"

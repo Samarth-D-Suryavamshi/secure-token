@@ -178,4 +178,146 @@ export type ProjectDocument = {
 
 export type ActiveDrawer = "none" | "claim" | "settings";
 
+export type Policy = {
+  policy_name: string;
+  version_no: number;
+  config_json: Record<string, unknown>;
+  is_simulated: boolean;
+};
+
+export type ClaimRecord = {
+  claim_id: string;
+  user_id: string;
+  task_id: string;
+  policy_id: string;
+  reason: string;
+  status: string;
+  coverage_limit: string;
+  deductible: string;
+  evidence_hash: string;
+  decision_reason: string | null;
+  created_at: string;
+  latest_evaluation: {
+    evaluation_status: string;
+    recommendation: string;
+    confidence: string | null;
+    model: string;
+    model_version: string | null;
+    created_at: string;
+    output_json: Record<string, unknown>;
+  } | null;
+};
+
+export type InvestigationRecord = {
+  investigation_id: string;
+  claim_id: string;
+  status: string;
+  created_at: string;
+  findings: Array<Record<string, unknown>>;
+};
+
+export type ClaimDetail = {
+  claim_id: string;
+  user_id: string;
+  task_id: string;
+  idempotency_key: string;
+  evidence_hash: string;
+  policy_id: string;
+  coverage_limit: number;
+  deductible: number;
+  reason: string;
+  claimant_statement: string;
+  response_text: string;
+  decision_reason: string | null;
+  status: string;
+  is_simulated: boolean;
+  created_at: string;
+};
+
+export type ClaimEvaluation = {
+  evaluation_id: string;
+  claim_id: string;
+  evaluation_status: string;
+  provider: string;
+  model: string;
+  model_version: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  latency_ms: number | null;
+  schema_version: string;
+  recommendation: string;
+  confidence: number | null;
+  output_json: Record<string, unknown>;
+  error_message: string | null;
+  created_at: string;
+};
+
+export type ClaimAppeal = {
+  appeal_id: string;
+  claim_id: string;
+  user_id: string;
+  idempotency_key: string;
+  statement: string;
+  evidence_refs: string[];
+  status: string;
+  decision_reason: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+
+export type Settlement = {
+  claim_id: string;
+  status: string;
+  amount: number;
+  policy_id: string;
+  deductible_applied: number;
+  coverage_limit: number;
+  simulated: boolean;
+};
+
+export type PoolSummaryOut = {
+  funded: string;
+  paid: string;
+  available: string;
+  payout_count: number;
+  claims_count: number;
+  pending_review_count: number;
+  open_investigations: number;
+  pending_appeals: number;
+  evaluation_count: number;
+  evaluator_tokens: number;
+  simulated: boolean;
+};
+
+export type WalletOut = {
+  user_id: string;
+  balance: number;
+  simulated: boolean;
+  entries: Array<Record<string, unknown>>;
+};
+
+export type PoolLedgerEntry = {
+  entry_id: string;
+  pool_id: string;
+  claim_id: string | null;
+  entry_type: string;
+  amount: number;
+  idempotency_key: string;
+  occurred_at: string;
+  is_simulated: boolean;
+};
+
+export type InsuranceSeedOut = {
+  user_id: string;
+  project_id: string;
+  task_id: string;
+  requirement_id: string;
+  requirement_version_id: string;
+  snapshot_id: string;
+  evidence_hash: string;
+  claim_ready: boolean;
+};
+
+export type InsuranceTab = "overview" | "claims" | "investigations" | "appeals" | "settlements";
+
 export type ComposerMode = "task" | "requirement" | "tool";

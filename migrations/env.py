@@ -5,6 +5,14 @@ from sqlalchemy import engine_from_config, pool
 from src.st_app import models  # noqa: F401
 from src.st_app.database import Base
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.st_app import models  # noqa: F401
+
+
 config = context.config
 target_metadata = Base.metadata
 DATABASE_URL = config.get_main_option("sqlalchemy.url") or os.getenv("DATABASE_URL") or "postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token"

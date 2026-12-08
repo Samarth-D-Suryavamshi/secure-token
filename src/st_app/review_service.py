@@ -46,10 +46,10 @@ def build_review_prompt(raw_request: str, repo_context: dict) -> str:
 
 def generate_qwen_review(raw_request: str, repo_context: dict) -> str:
     """Invoke the configured local Qwen model via OllamaAdapter and return structured Markdown."""
-    model = os.getenv("QWEN_MODEL", "qwen2.5-coder:7b")
+    model = os.getenv("QWEN_MODEL", "qwen3:4b")
     prompt = build_review_prompt(raw_request, repo_context)
     try:
-        response = OllamaAdapter().infer(prompt=prompt, model=model, timeout_seconds=30.0)
+        response = OllamaAdapter().infer(prompt=prompt, model=model, timeout_seconds=600.0)
     except Exception as exc:
         raise ReviewGenerationError(f"Qwen review generation failed: {exc}") from exc
 

@@ -7,7 +7,7 @@ import httpx
 
 class ProviderAdapter(ABC):
     @abstractmethod
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0) -> dict[str, Any]:
         raise NotImplementedError
 
 
@@ -63,7 +63,7 @@ class GeminiAdapter(ProviderAdapter):
 
 
 class OllamaAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0) -> dict[str, Any]:
         base_url = os.getenv("OLLAMA_BASE_URL", os.getenv("LOCAL_PROVIDER_BASE_URL", "http://127.0.0.1:11434"))
         response = httpx.post(
             f"{base_url.rstrip('/')}/api/generate",
@@ -75,7 +75,7 @@ class OllamaAdapter(ProviderAdapter):
 
 
 class VLLMAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0) -> dict[str, Any]:
         base_url = os.getenv("VLLM_API_BASE_URL", "http://127.0.0.1:8000/v1")
         response = httpx.post(
             f"{base_url.rstrip('/')}/chat/completions",

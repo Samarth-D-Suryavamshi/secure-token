@@ -487,7 +487,7 @@ def git_repository_state(workspace: Path) -> dict:
 
     def run_git(*args: str):
         return subprocess.run(
-            [*base, *args], capture_output=True, text=True, timeout=5,
+            [*base, *args], capture_output=True, text=True, timeout=50,
             check=False, env=git_env,
         )
 

@@ -82,7 +82,7 @@ def evaluation_prompt(claim: dict[str, Any], schema: dict[str, Any]) -> str:
 async def evaluate_with_ollama(context: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     schema = load_schema()
     prompt = evaluation_prompt(context, schema)
-    timeout = float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "180"))
+    timeout = float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "300"))
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
             OLLAMA_URL.rstrip("/") + "/api/generate",
@@ -135,7 +135,7 @@ async def understand_requirement_with_ollama(request_text: str) -> dict[str, Any
         "and make acceptance criteria observable and testable. Return only schema-conforming JSON.\nREQUEST:\n"
         + request_text
     )
-    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "180"))) as client:
+    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "300"))) as client:
         response = await client.post(OLLAMA_URL.rstrip("/") + "/api/generate", json={
             "model": MODEL, "prompt": prompt, "stream": False, "format": output_schema,
             "options": {"temperature": 0},
@@ -157,7 +157,7 @@ async def respond_to_task_with_ollama(request_text: str) -> dict[str, Any]:
         "Ask a concise clarification only when essential. Never claim that repository files were changed or tests were run "
         "unless a connected tool actually did that work.\nUSER REQUEST:\n" + request_text
     )
-    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "180"))) as client:
+    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "300"))) as client:
         response = await client.post(OLLAMA_URL.rstrip("/") + "/api/generate", json={
             "model": MODEL, "prompt": prompt, "stream": False,
             "options": {"temperature": 0.2},
@@ -204,7 +204,7 @@ async def generate_requirements_review_with_ollama(
         prompt += ("\nUSER-EDITED REVIEW DOCUMENT:\n" + edited_document +
                    "\nTreat the edits as the user's latest instructions. Re-evaluate structure, clarity, contradictions, "
                    "scope and acceptance criteria while preserving their intent.")
-    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "180"))) as client:
+    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "300"))) as client:
         response = await client.post(OLLAMA_URL.rstrip("/") + "/api/generate", json={
             "model": MODEL, "prompt": prompt, "stream": False, "format": schema,
             "options": {"temperature": 0},
@@ -217,8 +217,8 @@ async def generate_requirements_review_with_ollama(
     try:
         Draft202012Validator(schema).validate(result)
     except Exception as exc:
-        message = exc.message if hasattr(exc, "message") else type(exc).__name__
-        raise ValueError(f"Qwen requirements review failed schema validation: {message}") from exc
+        message = getattr(exc, "message", type(exc).__name__)
+        raise ValueError(f"Requirements review failed schema validation: {message}") from exc
     allowed_sources = {source["source_id"] for source in web_sources}
     for item in result["recommendations"]:
         if not set(item.get("source_refs", [])).issubset(allowed_sources):
@@ -238,7 +238,7 @@ async def generate_project_documents_with_ollama(review: dict[str, Any]) -> list
     }
     prompt = ("Generate only project documents necessary to implement the accepted requirements. Do not expand or alter accepted scope. "
               "Return concise complete Markdown documents and select appropriate types from the schema.\nACCEPTED REVIEW:\n" + json.dumps(review, ensure_ascii=False))
-    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "180"))) as client:
+    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "300"))) as client:
         response = await client.post(OLLAMA_URL.rstrip("/") + "/api/generate", json={
             "model": MODEL, "prompt": prompt, "stream": False, "format": schema,
             "options": {"temperature": 0},
@@ -271,7 +271,7 @@ async def evaluate_task_with_ollama(requirement: dict[str, Any], manifest: dict[
               "\nAPPROVED REQUIREMENT:\n" + json.dumps(requirement, ensure_ascii=False) +
               "\nPOST-SNAPSHOT CHANGE MANIFEST:\n" + json.dumps(manifest, ensure_ascii=False) +
               "\nRECORDED TOOL EVIDENCE:\n" + json.dumps(tool_evidence, ensure_ascii=False))
-    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "180"))) as client:
+    async with httpx.AsyncClient(timeout=float(os.getenv("INSURANCE_LLM_TIMEOUT_SECONDS", "300"))) as client:
         response = await client.post(OLLAMA_URL.rstrip("/") + "/api/generate", json={
             "model": MODEL, "prompt": prompt, "stream": False, "format": output_schema,
             "options": {"temperature": 0},

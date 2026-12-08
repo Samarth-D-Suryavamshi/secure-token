@@ -30,6 +30,7 @@ type CopilotStreamProps = {
   reconstruction: ContextReconstruction | null;
   toolOperations: ToolOperation[];
   routingDecision: RoutingDecision | null;
+  taskChatResponse: { response: string; model: string } | null;
   showToolRunner: boolean;
   onToggleToolRunner: () => void;
   onPromptSuggestion: (text: string) => void;
@@ -61,6 +62,7 @@ export function CopilotStream({
   questions,
   toolOperations,
   routingDecision,
+  taskChatResponse,
   showToolRunner,
   onToggleToolRunner,
   onPromptSuggestion,
@@ -311,6 +313,24 @@ export function CopilotStream({
           </div>
         </div>
       </div>
+
+      {/* LLM Chat Response Turn */}
+      {taskChatResponse && (
+        <div className="copilot-turn">
+          <div className="assistant-row">
+            <div className="assistant-avatar">
+              <SparkleIcon size={16} />
+            </div>
+            <div className="assistant-card">
+              <div className="card-header">
+                <span className="card-title">Secure Token response</span>
+                <span className="badge accent">{taskChatResponse.model}</span>
+              </div>
+              <p className="muted-text">{taskChatResponse.response}</p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Progress / Error State */}
       {analyzing && (

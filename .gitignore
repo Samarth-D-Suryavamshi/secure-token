@@ -17,3 +17,7 @@ coverage/
 artifacts/
 data/
 .st_repositories/
+.vscode/
+pytest-result.txt
+
+.kilo/
