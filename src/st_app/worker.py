@@ -191,7 +191,26 @@ def execute(db, task: PlanTask, worker_id: str) -> PlanTask:
                 transition(db, task, "FAILED", actor_type="WORKER", actor_id=worker_id, reason=str(error)[:255],
                            failure_code=str(code)[:48])
     db.commit()
+    db.refresh(task)
+    if task.state == "REVIEW_REQUIRED":
+        auto_evaluate(db, task, worker_id)
     return task
+
+
+def auto_evaluate(db, task: PlanTask, worker_id: str) -> None:
+    """Deterministic evaluation right after verification; a FAIL is diagnosed and, when policy allows, a
+    bounded correction is scheduled (no human needed only for non-sensitive, evidence-supported causes)."""
+    from .quality import close_correction, evaluate_plan_task, propose_correction
+    from .quality_models import FailureEvent
+
+    evaluation = evaluate_plan_task(db, task, actor_type="WORKER", actor_id=worker_id)
+    close_correction(db, task, evaluation)
+    if evaluation.overall_status == "FAIL":
+        failure = db.scalar(select(FailureEvent).where(FailureEvent.evaluation_id == evaluation.evaluation_id))
+        if failure is not None:
+            propose_correction(db, failure, proposed_fix="Address failing criteria: "
+                               + ", ".join(failure.evidence.get("failed_criteria", [])))
+    db.commit()
 
 
 def run_once(worker_id: str, project_id: str | None = None) -> dict:

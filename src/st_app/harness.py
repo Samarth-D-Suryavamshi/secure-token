@@ -626,6 +626,9 @@ def create_successor(db: Session, task: PlanTask, *, actor_id: str, actor_role: 
     successor.task_key = f"{task.task_key}~{task.row_version}"[:64]
     successor.idempotency_key = f"{task.idempotency_key}:successor:{task.row_version}"
     successor.supersedes_plan_task_id = task.plan_task_id
+    plan = db.get(ExecutionPlan, task.plan_id)
+    if plan.status == "FAILED":  # the plan closed when its last task failed; an authorized successor resumes it
+        plan.status, plan.completed_at, plan.row_version = "ACTIVE", None, plan.row_version + 1
     db.add(successor)
     db.flush()
     for dep in _dependencies(db, task.plan_task_id):
@@ -639,8 +642,12 @@ def create_successor(db: Session, task: PlanTask, *, actor_id: str, actor_role: 
     db.flush()
     record_event(db, successor, "PLANNED", actor_type="USER", actor_id=actor_id,
                  evidence={"supersedes": task.plan_task_id})
-    transition(db, task, "SUPERSEDED", actor_type="USER", actor_id=actor_id, reason="successor created",
-               evidence={"successor": successor.plan_task_id})
+    if task.state in TERMINAL_STATES:  # FAILED stays FAILED (terminal never reopens); the link is an event
+        record_event(db, task, "SUPERSEDED_BY", actor_type="USER", actor_id=actor_id,
+                     evidence={"successor": successor.plan_task_id})
+    else:
+        transition(db, task, "SUPERSEDED", actor_type="USER", actor_id=actor_id, reason="successor created",
+                   evidence={"successor": successor.plan_task_id})
     deps_done = all(d.state == "SUCCEEDED" for d in _dependencies(db, successor.plan_task_id))
     transition(db, successor, "READY" if deps_done else "WAITING_DEPENDENCY", actor_type="USER", actor_id=actor_id)
     return successor

@@ -754,3 +754,4 @@ from .pool.models import *  # noqa: E402,F401,F403  (register provider tenant ta
 from .telemetry_models import *  # noqa: E402,F401,F403  (model registry, routing policy, route decisions)
 from .context_models import *  # noqa: E402,F401,F403  (blob store, index, memory versions, retrieval)
 from .harness_models import *  # noqa: E402,F401,F403  (execution plans, plan tasks, locks, agent runs, handoffs)
+from .quality_models import *  # noqa: E402,F401,F403  (evaluation matrix, failures, corrections, benchmark)
