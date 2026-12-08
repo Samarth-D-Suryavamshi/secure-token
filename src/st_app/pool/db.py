@@ -24,14 +24,14 @@ PoolSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, 
 @event.listens_for(PoolSessionLocal, "after_begin")
 def _apply_tenant_context(session: Session, _transaction, connection) -> None:
     mode = session.info.get("pool_mode", "tenant")
-    if mode == "system":
-        return  # bootstrap/discovery only: no tenant rows are read for business decisions
     connection.execute(text(f"SET LOCAL ROLE {POOL_ROLE}"))
     org = session.info.get("provider_org_id")
     if org:
         connection.execute(text("SELECT set_config('app.provider_org_id', :org, true)"), {"org": org})
     if mode == "auth_lookup":
         connection.execute(text("SELECT set_config('app.provider_auth_lookup', 'on', true)"))
+    elif mode == "discovery":
+        connection.execute(text("SELECT set_config('app.provider_discovery', 'on', true)"))
 
 
 def tenant_session(provider_org_id: str | None) -> Session:
@@ -66,9 +66,9 @@ def auth_lookup_scope() -> Iterator[Session]:
 
 @contextmanager
 def system_scope() -> Iterator[Session]:
-    """Platform-operator bootstrap (create a provider org) and worker tenant discovery only."""
+    """Tenant discovery only: still the restricted role; may SELECT provider_organization rows."""
     session = PoolSessionLocal()
-    session.info["pool_mode"] = "system"
+    session.info["pool_mode"] = "discovery"
     try:
         yield session
     except Exception:

@@ -185,8 +185,10 @@ def calculate(payload: dict, policy: dict, reserve_currency: str | None,
                     rate = None
             eligible = reason is None
             rate_value = Decimal(str(rate["rate_per_million"])) if rate else None
-            cost = (Decimal(tokens) / MILLION * rate_value) if eligible and rate_value is not None else Decimal(0)
-            if eligible:
+            cost = Decimal(0)
+            if eligible and tokens is not None and rate_value is not None:
+                cost = Decimal(tokens) / MILLION * rate_value
+            if eligible and tokens is not None:
                 eligible_total += tokens
                 raw += cost
             lines.append(CalcLine(call_ref, call["provider"], call["model"], category, tokens or 0, eligible,
@@ -242,9 +244,11 @@ def score(payload: dict, integrity_ok: bool) -> Score:
     central = _central(payload)
     linked = [c for c in central if c.get("causally_linked") and c.get("linked_failure_event_ref")]
     certainty = payload.get("failure", {}).get("attribution_certainty")
+    # C depends on call-level links only (spec: 1.0 all linked, 0.5 some linked, 0 none).
+    # Certainty is routed separately: uncertain -> manual review, mixed/contested -> two-person.
     if not central or not linked or certainty in ("UNKNOWN", None):
         causal = ZERO
-    elif len(linked) == len(central) and certainty == "CERTAIN":
+    elif len(linked) == len(central):
         causal = ONE
     else:
         causal = HALF
@@ -442,6 +446,8 @@ def route_claim(payload: dict, ctx: GateContext, policy: dict | None, score_over
     if certainty in ("MIXED", "CONTESTED") or claim_score.causal == HALF:
         triggers.append("MIXED_ATTRIBUTION")
         two_person = True
+    elif certainty != "CERTAIN":
+        triggers.append("UNCERTAIN_ATTRIBUTION")  # ordinary single-reviewer manual review
     if ctx.suspicion_flag or payload.get("flags", {}).get("duplicate_suspected"):
         triggers.append("SUSPICION_FLAG")
         two_person = True
@@ -508,3 +514,28 @@ def pick_reviewer(candidates: list[dict], max_open: int) -> dict | None:
                 candidate["reviewer_id"])
 
     return sorted(eligible, key=key)[0]
+
+
+# ------------------------------------------------------------------ outbox retry (§E, FINALIZED v1.0)
+RETRY_BASE_SECONDS = 1.0
+RETRY_MULTIPLIER = 2.0
+RETRY_CAP_SECONDS = 900.0
+RETRY_JITTER = 0.20
+RETRY_MAX_ATTEMPTS = 12
+
+
+def is_retryable_status(http_status: int | None) -> bool:
+    """Network errors (None), 408, 429 and 5xx retry; any other 4xx is terminal."""
+    if http_status is None:
+        return True
+    if http_status in (408, 429):
+        return True
+    return http_status >= 500
+
+
+def retry_delay_seconds(attempt: int, jitter_unit: float, retry_after: float | None = None) -> float:
+    """Delay before attempt ``attempt + 1``. ``jitter_unit`` in [0, 1) maps to ±20% (injectable for tests)."""
+    if retry_after is not None and retry_after >= 0:
+        return min(float(retry_after), RETRY_CAP_SECONDS)
+    base = min(RETRY_BASE_SECONDS * RETRY_MULTIPLIER ** max(attempt - 1, 0), RETRY_CAP_SECONDS)
+    return min(base * (1 - RETRY_JITTER + 2 * RETRY_JITTER * jitter_unit), RETRY_CAP_SECONDS)

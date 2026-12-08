@@ -121,6 +121,13 @@ def test_uncertain_attribution_routes_manual_with_two_person_quorum():
     assert routing.state == "MANUAL_REVIEW" and routing.requires_two_person
     unknown = route_claim(variant(eligible_payload(), **{"failure.attribution_certainty": "UNKNOWN"}), ctx(), POLICY)
     assert unknown.state == "MANUAL_REVIEW"
+    probable = route_claim(variant(eligible_payload(), **{"failure.attribution_certainty": "PROBABLE"}), ctx(), POLICY)
+    assert probable.state == "MANUAL_REVIEW" and not probable.requires_two_person
+    assert "UNCERTAIN_ATTRIBUTION" in probable.triggers
+    partly = variant(eligible_payload(), **{"model_calls.0.causally_linked": True})
+    partly["model_calls"].append(dict(partly["model_calls"][0], call_ref="call-2", causally_linked=False))
+    mixed = route_claim(partly, ctx(), POLICY)
+    assert mixed.score.causal == Decimal("0.5") and mixed.requires_two_person
 
 
 def test_no_active_policy_is_evidence_only_without_calculation():

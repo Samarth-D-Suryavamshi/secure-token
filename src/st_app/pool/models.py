@@ -554,7 +554,8 @@ class PoolClaimDecision(Base):
         # The policy engine may decide; an AI assistant never may (child 16 EXT-POOL-012).
         CheckConstraint(_in("decider_type", ("HUMAN", "POLICY_ENGINE")), name="ck_decision_decider_type"),
         # A reviewer votes once per claim decision round (duplicate reviewer rejected).
-        Index("uq_claim_vote_once", "claim_id", "decided_by", "claim_state_version", unique=True),
+        Index("uq_claim_vote_once", "claim_id", "decided_by", "claim_state_version", unique=True,
+              postgresql_where=text("decision_kind = 'VOTE'")),
     )
 
 
@@ -603,7 +604,8 @@ class AppealDecision(Base):
         CheckConstraint(_in("decision_kind", ("VOTE", "FINAL")), name="ck_appeal_decision_kind"),
         CheckConstraint(_in("outcome", ("UPHELD", "CHANGED", "PARTIALLY_CHANGED", "RETURNED_FOR_INFORMATION",
                                         "DISMISSED_DUPLICATE")), name="ck_appeal_decision_outcome"),
-        Index("uq_appeal_vote_once", "appeal_id", "decided_by", "appeal_state_version", unique=True),
+        Index("uq_appeal_vote_once", "appeal_id", "decided_by", "appeal_state_version", unique=True,
+              postgresql_where=text("decision_kind = 'VOTE'")),
     )
 
 
