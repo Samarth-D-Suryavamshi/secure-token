@@ -8,6 +8,7 @@ import {
   RefreshIcon,
   SettingsIcon,
   SparkleIcon,
+  WorkflowIcon,
 } from "./components/Icons";
 import { Sidebar } from "./components/Sidebar";
 import { TopBarDrawers } from "./components/TopBarDrawers";
@@ -306,6 +307,16 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
               aria-label="Refresh workspace"
             >
               <RefreshIcon />
+            </button>
+
+            <button
+              type="button"
+              className={`icon-btn${drawer === "workflow" ? " active" : ""}`}
+              onClick={() => setDrawer((prev) => (prev === "workflow" ? "none" : "workflow"))}
+              title="Task governance"
+              aria-label="Task governance"
+            >
+              <WorkflowIcon />
             </button>
 
             <button

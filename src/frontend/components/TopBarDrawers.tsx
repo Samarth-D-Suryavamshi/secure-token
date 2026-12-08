@@ -2,9 +2,10 @@ import { FormEvent, useState } from "react";
 import { api } from "../api";
 import { ActiveDrawer, Project, RoutingDecision, Task } from "../types";
 import { Session } from "./AuthGate";
-import { CloseIcon, InsuranceShieldIcon, SettingsIcon } from "./Icons";
+import { CloseIcon, InsuranceShieldIcon, SettingsIcon, WorkflowIcon } from "./Icons";
 import { PoolClaimPanel } from "./PoolClaimPanel";
 import { TeamPanel } from "./TeamPanel";
+import { WorkflowPanel } from "./WorkflowPanel";
 import { repositorySourcePayload } from "../repositorySource";
 
 type TopBarDrawersProps = {
@@ -75,6 +76,11 @@ export function TopBarDrawers({
                 <InsuranceShieldIcon />
                 <span>Simulated Insurance Pool</span>
               </>
+            ) : drawer === "workflow" ? (
+              <>
+                <WorkflowIcon />
+                <span>Task governance</span>
+              </>
             ) : (
               <>
                 <SettingsIcon />
@@ -90,6 +96,15 @@ export function TopBarDrawers({
         <div className="drawer-body">
           {drawer === "claim" ? (
             <PoolClaimPanel session={session} activeProject={activeProject} activeTask={activeTask} onNotify={onNotify} />
+          ) : drawer === "workflow" ? (
+            activeTask && activeProject && membership ? (
+              <WorkflowPanel key={activeTask.task_id} taskId={activeTask.task_id} projectId={activeProject.project_id}
+                             role={membership.role} onNotify={onNotify} />
+            ) : (
+              <div className="drawer-section">
+                <p className="muted-text">Select a task to see its artifacts, snapshots, plans, reviews and quality.</p>
+              </div>
+            )
           ) : (
             <>
               <div className="drawer-section">
