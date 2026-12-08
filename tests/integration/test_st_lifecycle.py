@@ -4,7 +4,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: F401
+from tests.support import ActorClient
 from sqlalchemy import select
 
 from src.st_app.database import SessionLocal
@@ -18,7 +19,7 @@ from src.st_app.models import (
 )
 from src.st_app.services import core_evidence_hash, manifest_hash
 
-client = TestClient(app)
+client = ActorClient(app)
 
 
 def approve_r2_for_tools(task_id: str, user_id: str) -> None:
@@ -260,7 +261,7 @@ def test_task_cannot_cross_project_owner(tmp_path):
             "raw_request": "Cross-owner access",
         },
     )
-    assert response.status_code == 403
+    assert response.status_code == 404  # child 02: out-of-scope resources are non-disclosing 404
 
 
 def test_evaluation_rejects_unrelated_execution(tmp_path):
@@ -1178,15 +1179,20 @@ def test_coding_agent_blocks_traversal_disallowed_command_and_foreign_user(tmp_p
             "arguments": {"path": "README.md"},
         },
     )
-    assert foreign.status_code == 403
+    assert foreign.status_code == 404  # child 02: out-of-scope resources are non-disclosing 404
 
 
 def test_coding_agent_unregistered_tool_is_rejected(tmp_path):
+    user_id = client.post("/api/users", params={"display_name": "Unregistered Tool User"}).json()["user_id"]
+    project = client.post("/api/projects", json={"owner_user_id": user_id, "name": "Tools",
+                                                 "repository_path": str(tmp_path), "is_authorized": True})
+    task = client.post("/api/tasks", json={"project_id": project.json()["project_id"], "user_id": user_id,
+                                           "raw_request": "Use an unregistered tool."})
     response = client.post(
         "/api/tools/execute",
         json={
-            "task_id": "00000000-0000-0000-0000-000000000000",
-            "user_id": "00000000-0000-0000-0000-000000000000",
+            "task_id": task.json()["task_id"],
+            "user_id": user_id,
             "tool_name": "delete_host",
             "arguments": {},
         },

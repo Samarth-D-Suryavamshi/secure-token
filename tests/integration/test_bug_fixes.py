@@ -2,7 +2,8 @@ import subprocess
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: F401
+from tests.support import ActorClient
 
 from src.st_app.database import SessionLocal
 from src.st_app.main import app
@@ -10,7 +11,7 @@ from src.st_app.models import AcceptanceCriterion, Task, WorkflowExecution
 from src.st_app.sandbox import run_sandbox
 from src.st_app.services import core_evidence_hash, snapshot_directory
 
-client = TestClient(app)
+client = ActorClient(app)
 
 
 def new_task(workspace):
@@ -144,7 +145,7 @@ def test_other_users_cannot_reject_or_answer(tmp_path):
     answered = client.post(
         f"/api/requirements/questions/{question}/answers", json={"answered_by": stranger, "answer_text": "ok"}
     )
-    assert (rejected.status_code, answered.status_code) == (403, 403)
+    assert (rejected.status_code, answered.status_code) == (404, 404)  # child 02: out-of-scope resources are non-disclosing 404
 
 
 def claim(user, task, key):

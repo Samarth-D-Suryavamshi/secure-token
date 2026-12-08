@@ -1,9 +1,10 @@
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: F401
+from tests.support import ActorClient
 
 from src.st_app.main import app
 from src.st_app.providers import OllamaAdapter
 
-client = TestClient(app)
+client = ActorClient(app)
 
 SAMPLE_REVIEW = """## Original User Request
 Add input validation.

@@ -2,7 +2,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: F401
+from tests.support import ActorClient
 
 from src.st_app import main
 from src.st_app.database import SessionLocal
@@ -19,7 +20,7 @@ from src.st_app.models import (
 from src.st_app.providers import OllamaAdapter
 from src.st_app.services import hard_gate
 
-client = TestClient(main.app)
+client = ActorClient(main.app)
 
 RUN_TESTS = {"type": "command", "tool_name": "run_tests", "arguments": {"arguments": ["-q"]}}
 
@@ -283,8 +284,9 @@ def test_unapproved_requirement_cannot_be_evaluated(tmp_path, field, value):
 
 def test_criteria_and_executions_cannot_cross_tasks(tmp_path):
     first, second = setup_task(tmp_path), setup_task(tmp_path)
-    assert manual(first, {second["criteria"]["M"]: "FAIL"}).status_code == 409
-    assert manual(first | {"execution": second["execution"]}, {}).status_code == 409
+    # Cross-task references are rejected; across projects they are non-disclosing 404 (child 02).
+    assert manual(first, {second["criteria"]["M"]: "FAIL"}).status_code in (404, 409)
+    assert manual(first | {"execution": second["execution"]}, {}).status_code in (404, 409)
 
 
 def test_secrets_are_not_sent_to_the_model(tmp_path, monkeypatch):

@@ -16,6 +16,8 @@ runtime = [
   "pydantic>=2",
   "sqlalchemy",
   "psycopg[binary]",
+  "argon2-cffi>=25.1",
+  "cryptography>=51",
   "alembic",
   "uvicorn",
   "httpx",

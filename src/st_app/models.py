@@ -32,8 +32,14 @@ class UserAccount(Base):
     __tablename__ = "user_account"
     user_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Deprecated: never an authorization source (child 02/13). Kept for history only.
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="USER")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    email: Mapped[str | None] = mapped_column(String(320), unique=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    account_status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Project(Base):
@@ -654,3 +660,6 @@ class WalletLedgerEntry(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+from .identity_models import *  # noqa: E402,F401,F403  (register identity tables)

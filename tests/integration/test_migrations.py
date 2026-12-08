@@ -26,7 +26,8 @@ def test_initial_migration_upgrade_downgrade_cycle(postgres_engine):
     metadata = set(models.Base.metadata.tables)
     assert metadata <= migrated
     assert "alembic_version" in migrated
-    assert len(metadata) == 51
+    # Spec 13 reconciliation: migrated catalog equals ORM metadata exactly (no drift either way).
+    assert migrated - {"alembic_version"} == metadata
     change_entry_columns = {
         column["name"]: column
         for column in inspect(postgres_engine).get_columns("change_manifest_entry")

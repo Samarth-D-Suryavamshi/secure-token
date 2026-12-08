@@ -141,6 +141,9 @@ from .services import (
     snapshot_directory,
 )
 from .tools import TOOL_REGISTRY, execute_tool
+from .authz import Principal, current_principal, enforce_core_access, visible_project_ids
+from .identity import IdentityError, add_owner_membership
+from .identity_routes import router as identity_router
 
 
 @asynccontextmanager
@@ -148,15 +151,29 @@ async def lifespan(_app: FastAPI):
     verify_migrations()
     yield
 
-app = FastAPI(title="Secure Token (ST)", version="2.0", lifespan=lifespan)
+app = FastAPI(
+    title="Secure Token (ST)", version="2.0", lifespan=lifespan,
+    # Every route authenticates and resolves project scope server-side (child 02/14).
+    dependencies=[Depends(enforce_core_access)],
+)
 @app.exception_handler(HTTPException)
 async def http_exception_handler(_request: Request, exc: HTTPException):
     return JSONResponse({"detail": f"Error:{exc.detail}"}, status_code=exc.status_code)
 
 
+@app.exception_handler(IdentityError)
+async def identity_exception_handler(_request: Request, exc: IdentityError):
+    return JSONResponse({"detail": f"Error:{exc.code}", "code": exc.code, "message": exc.message},
+                        status_code=exc.status)
+
+
+app.include_router(identity_router)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -294,6 +311,8 @@ def create_project(payload: ProjectCreate, db: Session = Depends(get_db)):
         is_authorized=payload.is_authorized,
     )
     db.add(project)
+    db.flush()
+    add_owner_membership(db, project, payload.owner_user_id)  # creator is OWNER, same transaction
     db.commit()
     db.refresh(project)
     return project
@@ -351,8 +370,8 @@ def _clone_public_repository(repository_url: str) -> str:
 
 
 @app.get("/api/projects", response_model=list[ProjectOut])
-def list_projects(db: Session = Depends(get_db)):
-    return db.scalars(select(Project)).all()
+def list_projects(principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    return db.scalars(select(Project).where(Project.project_id.in_(visible_project_ids(db, principal)))).all()
 
 
 @app.post("/api/tasks", response_model=TaskOut, status_code=201)
@@ -381,8 +400,9 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
 
 
 @app.get("/api/tasks", response_model=list[TaskOut])
-def list_tasks(db: Session = Depends(get_db)):
-    return db.scalars(select(Task).order_by(Task.created_at.desc())).all()
+def list_tasks(principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    return db.scalars(select(Task).where(Task.project_id.in_(visible_project_ids(db, principal)))
+                      .order_by(Task.created_at.desc())).all()
 
 
 @app.post("/api/tasks/{task_id}/requirements/document")
