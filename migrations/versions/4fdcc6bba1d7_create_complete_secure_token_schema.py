@@ -49,6 +49,14 @@ HISTORICAL_DDL = {
         "output_tokens BIGINT, total_tokens BIGINT, breakdown_json JSON NOT NULL, normalization_version VARCHAR(32) NOT NULL, "
         "PRIMARY KEY (usage_id), FOREIGN KEY(model_call_id) REFERENCES model_call (model_call_id))"
     ),
+    # c9d1e3f5a702 adds the child-05 lifecycle columns in place.
+    "project_snapshot": (
+        "CREATE TABLE project_snapshot (project_snapshot_id VARCHAR(36) NOT NULL, task_id VARCHAR(36) NOT NULL, "
+        "parent_snapshot_id VARCHAR(36), snapshot_kind VARCHAR(8) NOT NULL, snapshot_hash VARCHAR(64) NOT NULL, "
+        "manifest_json JSON NOT NULL, captured_at TIMESTAMP WITH TIME ZONE NOT NULL, git_head VARCHAR(64), "
+        "git_dirty BOOLEAN, PRIMARY KEY (project_snapshot_id), FOREIGN KEY(task_id) REFERENCES task (task_id), "
+        "FOREIGN KEY(parent_snapshot_id) REFERENCES project_snapshot (project_snapshot_id))"
+    ),
     # f2a9c4d6e810 adds scope/owner/kind/subject/version columns in place.
     "memory_entry": (
         "CREATE TABLE memory_entry (memory_id VARCHAR(36) NOT NULL, project_id VARCHAR(36) NOT NULL, "
@@ -67,37 +75,24 @@ def _frozen_metadata_tables():
     return [Base.metadata.tables[name] for name in FROZEN_TABLES if name in Base.metadata.tables]
 
 
-def _phases():
-    """(tables before the historical DDL, tables after it that reference the historical tables)."""
-    tables = _frozen_metadata_tables()
-    blocked = set(HISTORICAL_DDL)
-    changed = True
-    while changed:  # transitively defer tables that reference a historical table
-        changed = False
-        for table in tables:
-            if table.name not in blocked and any(fk.column.table.name in blocked for fk in table.foreign_keys):
-                blocked.add(table.name)
-                changed = True
-    before = [t for t in tables if t.name not in blocked]
-    after = [t for t in tables if t.name in blocked and t.name not in HISTORICAL_DDL]
-    return before, after
+def _ordered():
+    """Frozen tables in foreign-key dependency order; historical ones are created from literal DDL."""
+    from src.st_app.models import Base
+
+    wanted = {t.name for t in _frozen_metadata_tables()} | set(HISTORICAL_DDL)
+    return [t for t in Base.metadata.sorted_tables if t.name in wanted]
 
 
 def upgrade() -> None:
     from src.st_app.models import Base
 
-    before, after = _phases()
-    Base.metadata.create_all(bind=op.get_bind(), tables=before)
-    for statement in HISTORICAL_DDL.values():
-        op.execute(statement)
-    Base.metadata.create_all(bind=op.get_bind(), tables=after)
+    for table in _ordered():
+        if table.name in HISTORICAL_DDL:
+            op.execute(HISTORICAL_DDL[table.name])
+        else:
+            Base.metadata.create_all(bind=op.get_bind(), tables=[table])
 
 
 def downgrade() -> None:
-    from src.st_app.models import Base
-
-    before, after = _phases()
-    Base.metadata.drop_all(bind=op.get_bind(), tables=after)
-    for name in reversed(list(HISTORICAL_DDL)):
-        op.execute(f"DROP TABLE {name}")
-    Base.metadata.drop_all(bind=op.get_bind(), tables=before)
+    for table in reversed(_ordered()):
+        op.execute(f"DROP TABLE IF EXISTS {table.name} CASCADE")

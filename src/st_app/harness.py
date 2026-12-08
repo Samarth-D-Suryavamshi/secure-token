@@ -329,10 +329,9 @@ def approved_baseline(db: Session, task_id: str) -> tuple[RequirementVersion | N
     version = db.execute(select(RequirementVersion).join(Requirement).where(
         Requirement.task_id == task_id, RequirementVersion.approval_state == "APPROVED")
         .order_by(RequirementVersion.approved_at.desc(), RequirementVersion.version_no.desc()).limit(1)).scalar()
-    snapshot = db.scalar(select(ProjectSnapshot).where(ProjectSnapshot.task_id == task_id,
-                                                       ProjectSnapshot.snapshot_kind == "PRE")
-                         .order_by(ProjectSnapshot.captured_at.desc()).limit(1))
-    return version, snapshot
+    from .snapshots import current_pre_snapshot
+
+    return version, current_pre_snapshot(db, task_id)  # APPROVED, requirement-current, integrity-checked
 
 
 def create_plan(db: Session, task_id: str, specs: list[TaskSpec], *, created_by_user_id: str, actor_role: str,
@@ -344,7 +343,7 @@ def create_plan(db: Session, task_id: str, specs: list[TaskSpec], *, created_by_
     if version is None or version.readiness_state != "R2":
         raise HarnessError("REQUIREMENT_NOT_APPROVED", "an approved R2 requirement version is required")
     if snapshot is None:
-        raise HarnessError("SNAPSHOT_MISSING", "an approved PRE snapshot is required")
+        raise HarnessError("SNAPSHOT_NOT_APPROVED", "an approved, current PRE snapshot is required")
     budget = {k: v * max(1, len(specs)) for k, v in DEFAULT_TASK_BUDGET.items()}
     budget = {k: int(v / (1 - RESERVE_RATIO)) if k != "wall_clock_seconds" else v for k, v in budget.items()}
     if plan_budget:

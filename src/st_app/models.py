@@ -318,6 +318,20 @@ class ProjectSnapshot(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     git_head: Mapped[str | None] = mapped_column(String(64))
     git_dirty: Mapped[bool | None] = mapped_column(Boolean)
+    # child 05 lifecycle: only an APPROVED, still-current PRE snapshot authorizes protected execution
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="CAPTURED")
+    status_reason: Mapped[str | None] = mapped_column(String(255))
+    manifest_hash: Mapped[str | None] = mapped_column(String(64))
+    baseline_health: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    approved_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("status IN ('CAPTURED','AWAITING_APPROVAL','APPROVED','STALE','REJECTED','FAILED','CORRUPT',"
+                        "'PARTIAL')", name="ck_project_snapshot_status"),
+        CheckConstraint("status <> 'APPROVED' OR (snapshot_kind = 'PRE' AND approved_by_user_id IS NOT NULL "
+                        "AND approved_at IS NOT NULL AND manifest_hash IS NOT NULL)",
+                        name="ck_project_snapshot_approval"),
+    )
 
 
 class ChangeManifest(Base):

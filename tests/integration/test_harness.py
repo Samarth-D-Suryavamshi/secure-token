@@ -189,7 +189,7 @@ def test_cancel_is_cooperative_at_checkpoint(ctx):
 def test_stale_baseline_blocks_claim(ctx):
     plan_id = make_plan(ctx, [spec("a", owner=ctx["owner"])])
     with SessionLocal() as db:
-        db.execute(text("UPDATE project_snapshot SET snapshot_hash = :h WHERE task_id = :t"),
+        db.execute(text("UPDATE project_snapshot SET status = 'STALE', status_reason = :h WHERE task_id = :t"),
                    {"h": "c" * 64, "t": ctx["task_id"]})
         assert h.claim_next(db, "w1", project_id=ctx["project_id"]) is None
         db.commit()
@@ -360,7 +360,7 @@ def test_agent_grant_role_revocation_handoff_and_reassignment(ctx):
         receiver = start_agent_run(db, rev_task, agent_id=reviewer.agent_id, grant_id=rgrant.grant_id,
                                    assigned_by_type="SYSTEM", assigned_by_id="coordinator")
         db.commit()
-        db.execute(text("UPDATE project_snapshot SET snapshot_hash = :h WHERE task_id = :t"),
+        db.execute(text("UPDATE project_snapshot SET status = 'STALE', status_reason = :h WHERE task_id = :t"),
                    {"h": "d" * 64, "t": ctx["task_id"]})
         assert accept_handoff(db, handoff, receiver)["status"] == "HANDOFF_STALE"
         db.rollback()

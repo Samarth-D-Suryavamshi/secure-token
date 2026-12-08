@@ -41,7 +41,6 @@ from .models import (
     AcceptanceCriterion,
     MemoryEntry,
     Project,
-    ProjectSnapshot,
     Requirement,
     RequirementVersion,
     Task,
@@ -508,11 +507,11 @@ def build_context_packet(db: Session, req: PacketRequest) -> dict:
     requirement = _approved_requirement(db, task.task_id)
     if requirement is None:
         return _record_blocked(db, task, req, acl_version, "REQUIREMENT_NOT_APPROVED", cap)
-    snapshot = db.scalar(select(ProjectSnapshot).where(ProjectSnapshot.task_id == task.task_id,
-                                                       ProjectSnapshot.snapshot_kind == "PRE")
-                         .order_by(ProjectSnapshot.captured_at.desc()).limit(1))
+    from .snapshots import current_pre_snapshot
+
+    snapshot = current_pre_snapshot(db, task.task_id)
     if snapshot is None:
-        return _record_blocked(db, task, req, acl_version, "SNAPSHOT_MISSING", cap, requirement)
+        return _record_blocked(db, task, req, acl_version, "SNAPSHOT_NOT_APPROVED", cap, requirement)
 
     # ---------------------------------------------------------------- eligible-source set (pre-ranking)
     pinned = {i.get("path"): i.get("sha256") for i in (snapshot.manifest_json or {}).get("items", [])

@@ -32,8 +32,10 @@ from .evaluation import evaluate_execution
 from .insurance import MODEL as INSURANCE_LLM_MODEL
 from .insurance import apply_advisory_gates, evaluate_with_ollama
 from .context_routes import router as context_router
+from .snapshots import manifest_hash as snapshot_manifest_hash
 from .harness_routes import router as harness_router
 from .quality_routes import router as quality_router
+from .snapshot_routes import router as snapshot_router
 from .telemetry_routes import router as telemetry_router
 from .core_llm import (
     ModelContext,
@@ -193,6 +195,7 @@ app.include_router(telemetry_router)
 app.include_router(context_router)
 app.include_router(harness_router)
 app.include_router(quality_router)
+app.include_router(snapshot_router)
 
 
 app.add_middleware(
@@ -1411,7 +1414,9 @@ def create_snapshot(task_id: str, db: Session = Depends(get_db)):
         }},
         git_head=git_state["git_head"],
         git_dirty=git_state["git_dirty"],
+        status="AWAITING_APPROVAL",
     )
+    pre.manifest_hash = snapshot_manifest_hash(pre.manifest_json)
     db.add(pre)
     db.flush()
     execution = WorkflowExecution(

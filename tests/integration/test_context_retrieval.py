@@ -106,8 +106,12 @@ def ctx(tmp_path):
         db.flush()
         db.add(AcceptanceCriterion(requirement_version_id=version.requirement_version_id, criterion_code="AC-1",
                                    description="uses hmac.compare_digest", criticality="MANDATORY"))
+        manifest = {"items": snapshot_items(tmp_path),
+                    "requirement_document": {"requirement_version_id": version.requirement_version_id}}
+        from src.st_app.snapshots import manifest_hash
         db.add(ProjectSnapshot(task_id=task.task_id, snapshot_kind="PRE", snapshot_hash="b" * 64,
-                               manifest_json={"items": snapshot_items(tmp_path)}))
+                               manifest_json=manifest, status="APPROVED", manifest_hash=manifest_hash(manifest),
+                               approved_by_user_id=owner_id, approved_at=utcnow()))
         db.commit()
         yield {"root": tmp_path, "owner": owner_id, "project_id": project.project_id, "task_id": task.task_id}
 
