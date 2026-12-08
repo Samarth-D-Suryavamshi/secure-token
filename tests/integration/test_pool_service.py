@@ -358,3 +358,56 @@ def test_policy_author_cannot_approve_and_activation_requires_approval():
     assert _code(exc) == "INVALID_INPUT"
     activate_policy(tenant, SYNTHETIC_RATE_CARD)
     assert sum(1 for p in tenant.run(service.list_policies, "auditor") if p["state"] == "ACTIVE") == 1
+
+
+# ------------------------------------------------------------------ mandatory list: remaining items
+def test_auditor_is_read_only():
+    tenant = make_tenant("Auditor")
+    claim = file_claim(tenant, payload_for(tenant, **{"failure.attribution_certainty": "PROBABLE"}))
+    view = tenant.run(service.get_claim, "auditor", claim["claim_id"])  # can read everything
+    assert "gates" in view
+    attempts = [
+        lambda: tenant.run(service.decide, "auditor", claim["claim_id"], outcome="APPROVE", rationale="x",
+                           evidence_refs=["a"], expected_version=view["state_version"]),
+        lambda: tenant.run(service.assign_reviewer, "auditor", claim["claim_id"], tenant.actor("reviewer1").user_id),
+        lambda: tenant.run(service.settle, "auditor", claim["claim_id"]),
+        lambda: tenant.run(service.replenish_reserve, "auditor", tenant.reserve_id, Decimal(1), "a"),
+        lambda: tenant.run(service.create_policy_draft, "auditor", "x", {}),
+    ]
+    for attempt in attempts:
+        with pytest.raises(PoolError) as exc:
+            attempt()
+        assert _code(exc) == "FORBIDDEN"
+
+
+def test_claimant_cannot_review_their_own_claim():
+    tenant = make_tenant("SelfReview")
+    tenant.actors["claimant"].roles.add("CLAIM_REVIEWER")  # same person holds both roles
+    from src.st_app.pool.auth import grant_role
+    with tenant_scope(tenant.org_id) as db:
+        grant_role(db, tenant.actor("owner"), tenant.actor("claimant").user_id, "CLAIM_REVIEWER")
+    claim = file_claim(tenant, payload_for(tenant, **{"failure.attribution_certainty": "PROBABLE"}))
+    view = tenant.run(service.get_claim, "admin", claim["claim_id"])
+    assert tenant.actor("claimant").user_id not in view["assigned_reviewers"]  # never auto-assigned
+    with pytest.raises(PoolError) as exc:
+        tenant.run(service.assign_reviewer, "admin", claim["claim_id"], tenant.actor("claimant").user_id)
+    assert _code(exc) == "SELF_REVIEW_FORBIDDEN"
+    with pytest.raises(PoolError) as exc:
+        tenant.run(service.decide, "claimant", claim["claim_id"], outcome="APPROVE", rationale="mine",
+                   evidence_refs=["AC-1"], expected_version=view["state_version"])
+    assert _code(exc) == "SELF_REVIEW_FORBIDDEN"
+
+
+def test_reconciliation_detects_ledger_drift_and_negative_reserve_is_impossible():
+    tenant = make_tenant("Drift")
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    with tenant_scope(tenant.org_id) as db:
+        db.execute(text("UPDATE pool_reserve SET balance = balance + 1 WHERE reserve_id = :r"), {"r": tenant.reserve_id})
+        db.commit()
+    report = tenant.run(service.reconcile, "auditor")
+    assert not report["balanced"] and report["drift"][0]["reserve_id"] == tenant.reserve_id
+    with tenant_scope(tenant.org_id) as db:
+        with pytest.raises(IntegrityError, match="ck_pool_reserve_non_negative"):
+            db.execute(text("UPDATE pool_reserve SET balance = -0.000001 WHERE reserve_id = :r"),
+                       {"r": tenant.reserve_id})

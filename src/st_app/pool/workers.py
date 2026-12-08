@@ -78,9 +78,11 @@ def _callback_body(db, event: ProviderOutboxEvent) -> tuple[str | None, dict | N
 
 
 def deliver_outbox(send: Sender = http_sender, *, now: datetime | None = None,
-                   jitter: Callable[[], float] = random.random, batch: int = 50) -> dict:
+                   jitter: Callable[[], float] = random.random, batch: int = 50,
+                   org_ids: list[str] | None = None) -> dict:
+    """Deliver due outbox events; ``org_ids`` optionally restricts the run to some tenants (sharding)."""
     stats = {"delivered": 0, "retry": 0, "failed": 0}
-    for org_id in tenants():
+    for org_id in (org_ids if org_ids is not None else tenants()):
         current = now or utcnow()
         with tenant_scope(org_id) as db:
             events = db.scalars(select(ProviderOutboxEvent).where(

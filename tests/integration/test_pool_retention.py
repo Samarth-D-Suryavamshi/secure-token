@@ -31,6 +31,9 @@ def test_purge_waits_for_90_days_after_closure_and_keeps_tombstone():
     purged = _evidence(tenant, claim["export_id"])
     assert purged.retention_state == "PURGED" and purged.content_json is None
     assert purged.content_hash == evidence.content_hash  # metadata/hash retained for audit
+    again = workers.run_retention(now=utcnow() + timedelta(days=92))
+    assert _evidence(tenant, claim["export_id"]).retention_state == "PURGED"  # idempotent re-run
+    assert again["failed"] == 0
     with pytest.raises(PoolError) as exc:  # decisions needing the payload now fail closed
         tenant.run(service.submit_appeal, "claimant", claim["claim_id"], grounds="late", idempotency_key="r1",
                    now=utcnow() + timedelta(days=91))

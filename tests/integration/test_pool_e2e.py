@@ -180,7 +180,7 @@ def test_full_round_trip_never_changes_core_outcomes(world):
                                    "Idempotency-Key": "settle-1"})
     assert settled.status_code == 200 and settled.json()["status"] == "SETTLED"
     assert settled.json()["credit_quantity"] == 48_000  # local tokens excluded
-    stats = workers.deliver_outbox(world["transport"].provider_sender)
+    stats = workers.deliver_outbox(world["transport"].provider_sender, org_ids=[tenant.org_id])
     assert stats["failed"] == 0 and stats["delivered"] >= 1
     projected = owner.get(f"/api/v1/projects/{pid}/pool-claims").json()
     assert [(p["claim_ref"], p["status"]) for p in projected] == [(claim.json()["claim_id"], "SETTLED")]
@@ -231,8 +231,11 @@ def test_callback_signature_and_dedupe(world):
     first = client.post("/core/v1/pool-callbacks/claim-status", json=captured[-1]).json()
     again = client.post("/core/v1/pool-callbacks/claim-status", json=captured[-1]).json()
     assert first["result"] == "APPLIED" and again["result"] == "DUPLICATE"
+    assert len(captured) >= 2  # AUTO_APPROVED then SETTLEMENT_PENDING
     stale = client.post("/core/v1/pool-callbacks/claim-status", json=captured[0]).json()
-    assert stale["result"] in ("STALE_IGNORED", "APPLIED", "DUPLICATE")
+    assert stale["result"] == "STALE_IGNORED"  # older state_version arriving late never regresses status
+    projected = world["owner"].get(f"/api/v1/projects/{world['project_id']}/pool-claims").json()
+    assert projected[0]["state_version"] == captured[-1]["payload"]["state_version"]
 
 
 def test_provider_api_audience_csrf_idempotency_and_rate_limits(world):
