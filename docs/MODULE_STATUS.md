@@ -22,3 +22,8 @@ Phase 0 audit baseline: 2026-12-04.
 | 10 Observability | PARTIALLY IMPLEMENTED | Execution event/model call/token snapshot/entities exist | No append-only API enforcement, provider call instrumentation, raw usage recording, latency/duration totals, central/local separation, reports, or efficiency metric calculation |
 | 11 Insurance Pool | PARTIALLY IMPLEMENTED / TESTED | Simulated claim, wallet/pool, idempotent claim creation, idempotent simulated settlement | No read-only evidence export DTO, claim ownership/export verification, investigations/findings APIs, immutable historical pricing, calculation lines, reversal, or ACID row locking. Direct settlement endpoint accepts an arbitrary task/claim relation; no evidence hash verification |
 | 11 Insurance Pool — Phase 0.5 foundation | PARTIALLY IMPLEMENTED / TESTED | Claim evidence hash verification, claimant/project ownership checks, settlement re-verifies evidence | Complete evidence export, historical pricing, findings, and ACID reversal remain missing |
+
+| 16 Insurance Pool (provider domain) | VERIFIED | `src/st_app/pool/*`, migration `c7a1e5d2f903`, commits 6be2559, 3a8d8b2, 2d58ed8, 55efb47 | 365-day metadata deletion deferred (DEV-POOL-04); real network delivery unverified |
+| 16 Core Pool bridge | VERIFIED | `core_pool.py`, `core_pool_models.py`; e2e `test_pool_e2e.py` | — |
+| 02 Identity UI | IMPLEMENTED | `AuthGate`, `TeamPanel`, commit 8075d84 | No browser E2E tests |
+| 16 Provider portal UI | IMPLEMENTED | `src/frontend/provider/ProviderPortal.tsx` | No browser E2E tests |

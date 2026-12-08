@@ -57,3 +57,14 @@
 - Command allowlisting is limited to configured Python, pytest, Ruff, Git, npm, and Node executables.
 - Patch application supports exact text-hunk replacement rather than parsing arbitrary external unified-diff formats.
 - Symlink replacement/time-of-check edge cases remain platform-dependent.
+
+## 2026-12-09 — Spec 16 Pool and spec 02 UI
+
+- The Pool is a simulation by design. No real payment, insurance or legal integration exists, nor will one.
+- Hard deletion of 365-day metadata is not performed, because append-only history tables block it (DEV-POOL-04).
+- Outbox and settlement workers run as CLI loops. No supervisor such as systemd or a container restart policy is provided or verified.
+- Rate limiting is per process and in memory. A multi-instance deployment needs a shared limiter.
+- Real network delivery to a remote provider host is not verified; end-to-end tests use an in-process signed transport.
+- The provider portal has no automated browser (E2E UI) tests. Frontend checks are type-check, lint, unit tests and the production build.
+- Provider policy drafting takes raw JSON. Thresholds are validated server-side, but there is no form editor.
+- "Authentication is not implemented" above is superseded: spec 02 sessions, RBAC and invitations are implemented.

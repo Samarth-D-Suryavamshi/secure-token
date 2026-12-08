@@ -34,11 +34,57 @@ Open `http://127.0.0.1:5173`.
 
 Commands run through the tools need Docker. To run them without isolation, set `$env:ST_ALLOW_UNSANDBOXED="true"` before starting the API; they can then reach any file your user can.
 
+## Accounts and sign-in
+
+Accounts are invitation-only (spec 02). Create the first account, then sign in at `http://127.0.0.1:5173`:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.st_app.bootstrap create-user --email you@example.test --name "You"
+```
+
+Further users join through invitations issued in **Settings → Team**.
+
+## Simulated Insurance Pool (spec 16)
+
+The Pool is an **internal simulation**: synthetic data and simulated credits only. It involves no real money, insurance, payments or legal process, and it never changes Core task outcomes.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.st_app.bootstrap seed-pool-demo     # Provider A/B tenants; prints credentials once
+.\.venv\Scripts\python.exe -m src.st_app.pool.workers outbox --loop  # signed callbacks to Core
+.\.venv\Scripts\python.exe -m src.st_app.pool.workers settle --loop  # settles approved claims
+.\.venv\Scripts\python.exe -m src.st_app.pool.workers retention       # evidence retention
+```
+
+The provider portal is at `http://127.0.0.1:5173/provider`. The operating flow is in [`docs/POOL_OPERATIONS.md`](docs/POOL_OPERATIONS.md).
+
+## Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | local dev URL | PostgreSQL connection (only supported DB) |
+| `DATABASE_POOL_SIZE` / `_MAX_OVERFLOW` / `_POOL_TIMEOUT` / `_CONNECT_TIMEOUT` / `_STATEMENT_TIMEOUT_MS` | driver defaults | Connection pooling |
+| `ST_COOKIE_SECURE` | `false` in dev | Set `true` behind HTTPS |
+| `ST_SESSION_IDLE_MINUTES` / `ST_SESSION_ABSOLUTE_HOURS` | spec 02 values | Session lifetime |
+| `ST_REQUIRE_MFA_FOR_PRIVILEGED` | spec default | Enforce TOTP for privileged actions |
+| `ST_BOOTSTRAP_PASSWORD` | prompt | Non-interactive password for `bootstrap create-user` |
+| `ST_KEY_DIR` | `.st_keys` | Ed25519 signing key storage |
+| `ST_DATA_ENCRYPTION_KEY` | generated in key dir | Encrypts stored provider service tokens |
+| `ST_CORE_ISSUER` | `st-core-local` | Issuer in signed evidence exports |
+| `ST_POOL_DB_ROLE` | `st_pool_rls` | Restricted RLS role used for all Pool transactions |
+| `ST_POOL_RATE_CLAIMS` / `_APPEALS` / `_DECISIONS` / `_EXPORTS` | 10 / 5 / 30 / 30 per minute | Pool rate limits |
+| `ST_REPOSITORY_ROOT`, `ST_ALLOW_UNSANDBOXED` | — | Workspace and sandbox controls |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `*_BASE_URL`, `QWEN_MODEL` | — | Model providers (environment only) |
+
+`INSURANCE_*` variables belong to the retired legacy claim engine. Its HTTP mutations now return `410 Gone`.
+
 ## API
 
 - OpenAPI documentation: `http://127.0.0.1:8000/docs`
 - Health: `GET /api/health`
-- Projects, tasks, requirements, snapshots, routing, evaluation, claims
+- Projects, tasks, requirements, snapshots, routing, evaluation
+- Identity: `/api/v1/auth/*`, `/api/v1/me`, `/api/v1/projects/*`
+- Core Pool bridge: `/api/v1/projects/{id}/pool-*`, `/core/v1/pool-callbacks/claim-status`
+- Provider API: `/api/provider/v1/*` (separate audience, own session)
 
 ## Verification
 
@@ -50,7 +96,7 @@ Provider credentials are environment-only. Never place credentials in `.env`, so
 
 ## Database migration
 
-The current Alembic head is `aa12c34d5678`. It allows post-change snapshots to exist when no requirements-review handoff is present, while preserving the handoff foreign key for workflows that use it.
+The current Alembic head is `c7a1e5d2f903` (spec 16 provider domain with forced RLS). It creates the `st_pool_rls` role, so `alembic upgrade head` must run as a role allowed to `CREATE ROLE`.
 
 PostgreSQL connection defaults and pooling are controlled by `DATABASE_URL`, `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, `DATABASE_CONNECT_TIMEOUT`, and `DATABASE_STATEMENT_TIMEOUT_MS`.
 

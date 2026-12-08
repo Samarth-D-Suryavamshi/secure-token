@@ -29,3 +29,13 @@
 - Snapshot and evidence lookup selects the newest approved R2 requirement version.
 - Superseded: files with secret assignment patterns are flagged, and their real bytes are hashed so changes stay detectable.
 - Symlinks are represented as EXCLUDED context entries rather than silently omitted.
+
+## Spec 16 (Insurance Pool) decisions — 2026-12-09
+
+- **D-POOL-01** Pool tenancy uses PostgreSQL RLS with `FORCE` on all 30 provider tables. Every transaction runs `SET LOCAL ROLE st_pool_rls` (NOLOGIN, NOBYPASSRLS, NOINHERIT) and sets `app.provider_org_id` transaction-locally. When no tenant is set, the policy matches no rows: it fails closed.
+- **D-POOL-02** Two narrow non-tenant policy modes exist. `app.provider_auth_lookup` allows SELECT on user, credential and session only, to resolve a login. `app.provider_discovery` allows SELECT on organization only, for workers. Neither grants writes.
+- **D-POOL-03** Claim routing is a pure function (`pool/rules.py`): score, gates, reserve ratio and quorum. No LLM call exists on any approval, settlement or authorization path.
+- **D-POOL-04** Settlement is all-or-nothing under the lock order claim → reserve → ledger. Deterministic idempotency keys make a duplicate settle a no-op.
+- **D-POOL-05** Core and provider trust only signatures: Ed25519 over canonical JSON in both directions. Callbacks are deduplicated by event id, and projections only advance on a higher `state_version`.
+- **D-POOL-06** Claimant binding uses `sha256(claim_token)` inside the signed export. The raw token is returned once and never stored.
+- **D-POOL-07** The legacy in-Core claim engine is retired. Its mutations return 410 and point to `/api/provider/v1`. Its read-only history remains.
