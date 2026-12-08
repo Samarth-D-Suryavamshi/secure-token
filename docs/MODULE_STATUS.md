@@ -27,3 +27,11 @@ Phase 0 audit baseline: 2026-12-04.
 | 16 Core Pool bridge | VERIFIED | `core_pool.py`, `core_pool_models.py`; e2e `test_pool_e2e.py` | — |
 | 02 Identity UI | IMPLEMENTED | `AuthGate`, `TeamPanel`, commit 8075d84 | No browser E2E tests |
 | 16 Provider portal UI | IMPLEMENTED | `src/frontend/provider/ProviderPortal.tsx` | No browser E2E tests |
+| 03 Context/memory/retrieval | VERIFIED | `context_service.py`, `context_routes.py`, migration `f2a9c4d6e810`, commit 40d919b; `test_context_retrieval.py` | Retrieval now requires an approved, current PRE snapshot |
+| 05 PRE/POST snapshot lifecycle | VERIFIED | `snapshots.py`, `snapshot_routes.py`, migration `c9d1e3f5a702`, commit ee82bff; `test_snapshots.py` | Capture idempotency key/outbox open (DEV-SNAP-01) |
+| 06 Review decisions and diffs | VERIFIED | `review.py`, `review_routes.py`, migration `d4e6f8a0b135`, commit 634c983; `test_review.py` | Notifications deferred (DEV-REV-01) |
+| 07 Selective artifacts | VERIFIED | `artifacts.py`, `artifact_routes.py`, migration `e7f9a1b3c246`, commit 5264782; `test_artifacts.py` | Local-model classification not used (DEV-ART-02) |
+| 08 Durable harness | VERIFIED | `harness.py`, `harness_routes.py`, `worker.py`, migration `a3b7d9e1f024`, commits 515abe9, 7d09deb; `test_harness.py` | Live-provider agent runs unverified |
+| 09 Agent runtime | VERIFIED | `agents.py`; `test_harness.py` agent tests | — |
+| 10 Evaluation/diagnosis/correction/benchmark | IMPLEMENTED (benchmark run not executed) | `quality.py`, `quality_routes.py`, migration `b5c8e2f4a613`, commit 6e4b7ef; `test_quality.py` | No real 30-case baseline-vs-optimized run has been executed, so the ≥30% reduction is unproven |
+| 12 Governance UI | IMPLEMENTED | `WorkflowPanel.tsx`, commit e9dee91; `WorkflowPanel.test.tsx` | No browser E2E tests |

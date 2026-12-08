@@ -68,3 +68,12 @@
 - The provider portal has no automated browser (E2E UI) tests. Frontend checks are type-check, lint, unit tests and the production build.
 - Provider policy drafting takes raw JSON. Thresholds are validated server-side, but there is no form editor.
 - "Authentication is not implemented" above is superseded: spec 02 sessions, RBAC and invitations are implemented.
+
+## 2026-12-09 closeout limitations
+
+- **Token-reduction claim unproven.** The frozen benchmark suite, its 3-repetition protocol and its acceptance checks are implemented and unit-tested with synthetic results. No real baseline-vs-optimized run against live providers has been executed.
+- Live providers (OpenAI, Anthropic, Gemini, Ollama, vLLM) remain unverified. The worker's agent loop is tested with a stubbed gateway.
+- Docker isolation remains unverified (restricted-process fallback only).
+- There are no browser E2E tests for the governance drawer, identity UI or provider portal.
+- Ruff reports pre-existing findings in older modules (`bootstrap.py`, parts of `main.py`, `core_pool.py`). Modules added for specs 03, 05–10 and 12 lint clean.
+- See DEV-ART-01/02, DEV-SNAP-01 and DEV-REV-01/02 in DISCREPANCY_REGISTER.md.
