@@ -102,6 +102,8 @@ from .schemas import (
     InsuranceDashboardOut,
     InsurancePoolSummaryOut,
     InsurancePricingCreate,
+    InsuranceSeedOut,
+    InsuranceSeedRequest,
     InvestigationDecision,
     ProjectCreate,
     ProjectDocumentsAcceptanceRequest,
@@ -220,8 +222,8 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
     current_version_ids = {
         version.requirement_version_id for version in requirement_versions
     }
-    if execution.status in {"COMPLETED", "FAILED", "CANCELLED"}:
-        raise HTTPException(409, f"cannot execute tool on {execution.status.lower()} workflow execution")
+    if execution is not None and execution.state in {"COMPLETED", "FAILED", "CANCELLED"}:
+        raise HTTPException(409, f"cannot execute tool on {execution.state.lower()} workflow execution")
     if execution is not None and execution.requirement_version_id not in current_version_ids:
         raise HTTPException(409, "execution is not bound to the current approved R2 requirement version")
     try:
@@ -2966,6 +2968,26 @@ def reevaluate_review(
     return successor
 
 
+def _template_documents_from_requirement(requirement: Requirement, version: RequirementVersion) -> list[dict]:
+    """Deterministic, source-bound documents for the approved R2 requirement contract."""
+    criteria = (version.formal_spec_json or {}).get("acceptance_criteria") or []
+    ac_lines = "\n".join(
+        f"- {item.get('criterion_code', 'AC')}: {item.get('description', '')}"
+        for item in criteria if isinstance(item, dict)
+    ) or "- See the approved requirement contract."
+    source = f"Source: requirement version {version.version_no} (hash `{version.requirement_hash}`)."
+    return [
+        {"document_type": "PRD", "content_markdown": (
+            f"# PRD — {requirement.title}\n\n{source}\n\n## Scope\n\n{version.description}\n\n"
+            f"## Acceptance criteria\n\n{ac_lines}\n")},
+        {"document_type": "ARCHITECTURE", "content_markdown": (
+            f"# System Architecture — {requirement.title}\n\n{source}\n\n"
+            "Aligned with approved scope and repository findings.\n")},
+        {"document_type": "SDD", "content_markdown": (
+            f"# Software Design Document — {requirement.title}\n\n{source}\n\n## Verification\n\n{ac_lines}\n")},
+    ]
+
+
 @app.post("/api/tasks/{task_id}/generate-documents")
 async def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
@@ -2986,13 +3008,15 @@ async def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
         RequirementsReview.task_id == task_id,
         RequirementsReview.state == "ACCEPTED",
     ).order_by(RequirementsReview.version_no.desc())).first()
-    if not review:
-        raise HTTPException(409, "document generation blocked: accepted requirements review is required")
-
-    try:
-        docs = await generate_project_documents_with_ollama(review.review_json)
-    except Exception as exc:
-        raise HTTPException(502, f"Qwen project-document generation failed: {exc}") from exc
+    if review:
+        try:
+            docs = await generate_project_documents_with_ollama(review.review_json)
+        except Exception as exc:
+            raise HTTPException(502, f"Qwen project-document generation failed: {exc}") from exc
+    else:
+        # Repository-analysis flow (no LLM review record): spec 07 requires deterministic
+        # templates bound to the approved R2 contract rather than an LLM call.
+        docs = _template_documents_from_requirement(requirement, latest)
 
     document_type_keys = {"PRD": "prd", "ARCHITECTURE": "architecture", "SDD": "sdd"}
     docs_payload = {"prd": "", "architecture": "", "sdd": ""}
@@ -3003,8 +3027,9 @@ async def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
         key = document_type_keys.get(dtype)
         if key:
             docs_payload[key] = content
-        rows.append(ProjectDocument(review_id=review.review_id, document_type=dtype,
-            content_markdown=content, content_sha256=sha256_bytes(content.encode("utf-8")), state="DRAFT"))
+        if review is not None:
+            rows.append(ProjectDocument(review_id=review.review_id, document_type=dtype,
+                content_markdown=content, content_sha256=sha256_bytes(content.encode("utf-8")), state="DRAFT"))
     db.add_all(rows)
     spec = dict(latest.formal_spec_json or {})
     spec["generated_documents"] = docs_payload

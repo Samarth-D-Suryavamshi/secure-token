@@ -32,9 +32,10 @@ def test_anthropic_usage_is_inclusive_without_double_counting():
         "anthropic",
         {"input_tokens": 100, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 20, "output_tokens": 50},
     )
-    assert result["input_tokens"] == 150
+    # Anthropic reports cache reads/writes outside input_tokens; inclusive input sums them once.
+    assert result["input_tokens"] == 420
     assert result["output_tokens"] == 50
-    assert result["total_tokens"] == 200
+    assert result["total_tokens"] == 470
 
 
 def test_openai_usage_does_not_add_cached_subset():
