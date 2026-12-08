@@ -232,7 +232,7 @@ def test_budget_reserve_and_exhaustion(ctx):
 # ------------------------------------------------------------------ locks, workspace, review, merge
 def test_one_writer_per_path_review_independence_and_serialized_merge(ctx):
     o = ctx["owner"]
-    plan_id = make_plan(ctx, [impl("auth", o, "src/auth.py"), impl("billing", o, "src/billing.py")])
+    plan_id = make_plan(ctx, [impl("auth", o, "src/auth.py", priority=2), impl("billing", o, "src/billing.py", priority=1)])
     root = ctx["root"]
     with SessionLocal() as db:
         a = run_to_running(db, "w1", ctx["project_id"])
@@ -443,7 +443,10 @@ def test_worker_runs_agent_loop_verifies_and_waits_for_independent_review(ctx, m
 
 def test_harness_api_scopes_plans_to_the_task(ctx, tmp_path):
     from src.st_app.main import app
-    from tests.integration.test_identity_rbac import enroll_totp_and_reauth, invite_and_join
+    from tests.integration.test_identity_rbac import (
+        enroll_totp_and_reauth,
+        invite_and_join,
+    )
     from tests.support import SessionClient, login
 
     with SessionLocal() as db:
