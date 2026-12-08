@@ -434,10 +434,15 @@ def claim_next(db: Session, worker_id: str, *, project_id: str | None = None) ->
     query = (select(PlanTask).join(ExecutionPlan, ExecutionPlan.plan_id == PlanTask.plan_id)
              .where(PlanTask.state == "READY", ExecutionPlan.status == "ACTIVE")
              .order_by(PlanTask.priority.desc(), PlanTask.created_at, PlanTask.plan_task_id)
-             .with_for_update(skip_locked=True, of=PlanTask).limit(20))
+             .with_for_update(skip_locked=True, of=PlanTask).limit(1))  # lock one candidate at a time
     if project_id:
         query = query.where(PlanTask.project_id == project_id)
-    for task in db.scalars(query).all():
+    tried: list[str] = []
+    for _ in range(20):
+        task = db.scalar(query.where(PlanTask.plan_task_id.not_in(tried)) if tried else query)
+        if task is None:
+            return None
+        tried.append(task.plan_task_id)
         if any(d.state != "SUCCEEDED" for d in _dependencies(db, task.plan_task_id)):
             transition(db, task, "WAITING_DEPENDENCY", actor_type="SYSTEM", actor_id=worker_id, reason="dependency not done")
             continue
