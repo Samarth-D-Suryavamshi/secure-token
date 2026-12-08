@@ -246,14 +246,22 @@ def execute_tool(
     tool_name: str,
     arguments: dict[str, Any],
     execution_id: str | None = None,
+    *,
+    workspace_root: Path | None = None,
 ) -> dict:
+    """Run one of the nine registered tools.
+
+    ``workspace_root`` is passed only by the harness (child 08/09) after it has re-checked the agent
+    grant, path scope, lock fencing token and budget; the call then runs inside that task's isolated
+    workspace instead of the project repository, and the owner check is replaced by those checks.
+    """
     task = db.get(Task, task_id)
     if not task:
         raise ToolError("Task not found")
     project = db.get(Project, task.project_id)
     if not project:
         raise ToolError("Project not found")
-    if task.user_id != user_id or project.owner_user_id != user_id:
+    if workspace_root is None and (task.user_id != user_id or project.owner_user_id != user_id):
         raise ToolError("User does not own the task project")
     if not project.is_authorized:
         raise ToolError("Project workspace is not authorized")
@@ -275,7 +283,7 @@ def execute_tool(
     stderr: str | None = None
 
     try:
-        root = Path(project.repository_path)
+        root = Path(workspace_root or project.repository_path)
         if not root.exists() or not root.is_dir():
             raise ToolError("Authorized workspace does not exist")
         root = root.resolve(strict=True)

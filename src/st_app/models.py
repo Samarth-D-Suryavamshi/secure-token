@@ -417,7 +417,7 @@ class ModelCall(Base):
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
     task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("task.task_id"))
     execution_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"))
-    agent_run_id: Mapped[str | None] = mapped_column(String(36))
+    agent_run_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("agent_run.agent_run_id", use_alter=True, name="fk_model_call_agent_run"))
     stage: Mapped[str] = mapped_column(String(32), nullable=False, default="LEGACY_UNSPECIFIED")
     call_role: Mapped[str | None] = mapped_column(String(32))
     route_decision_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("route_decision.route_decision_id"))
@@ -753,3 +753,4 @@ from .core_pool_models import *  # noqa: E402,F401,F403  (register Core-side Poo
 from .pool.models import *  # noqa: E402,F401,F403  (register provider tenant tables)
 from .telemetry_models import *  # noqa: E402,F401,F403  (model registry, routing policy, route decisions)
 from .context_models import *  # noqa: E402,F401,F403  (blob store, index, memory versions, retrieval)
+from .harness_models import *  # noqa: E402,F401,F403  (execution plans, plan tasks, locks, agent runs, handoffs)
