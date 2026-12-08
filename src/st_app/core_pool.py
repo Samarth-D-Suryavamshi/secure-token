@@ -513,6 +513,18 @@ def consent(project_id: str, task_id: str, payload: ConsentIn,
     return grant_consent(db, principal, project_id, task_id, payload.integration_id, payload.capacity)
 
 
+@router.get("/api/v1/projects/{project_id}/tasks/{task_id}/pool-consents")
+def consents(project_id: str, task_id: str,
+             principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
+             db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if task is None or task.project_id != project_id:
+        raise _error(404, "NOT_FOUND")
+    rows = db.scalars(select(ExportConsent).where(ExportConsent.task_id == task_id)
+                      .order_by(ExportConsent.granted_at)).all()
+    return [consent_view(row) for row in rows]
+
+
 @router.post("/api/v1/projects/{project_id}/pool-consents/{consent_id}/withdraw")
 def withdraw(project_id: str, consent_id: str,
              principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),

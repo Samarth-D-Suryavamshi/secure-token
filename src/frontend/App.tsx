@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import { AuthGate, Session } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { CopilotStream } from "./components/CopilotStream";
 import {
@@ -24,6 +25,26 @@ import {
 } from "./types";
 
 export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<Session>("/api/v1/me")
+      .then((me) => { if (!cancelled) setSession(me); })
+      .catch(() => { if (!cancelled) setSession(null); })
+      .finally(() => { if (!cancelled) setSessionChecked(true); });
+    const expired = () => setSession(null);
+    window.addEventListener("st:unauthorized", expired);
+    return () => { cancelled = true; window.removeEventListener("st:unauthorized", expired); };
+  }, []);
+
+  if (!sessionChecked) return null;
+  if (!session) return <AuthGate onAuthenticated={setSession} />;
+  return <Workspace session={session} onSessionChange={setSession} />;
+}
+
+function Workspace({ session, onSessionChange }: { session: Session; onSessionChange: (s: Session | null) => void }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawer, setDrawer] = useState<ActiveDrawer>("none");
 
@@ -38,7 +59,6 @@ export function App() {
   const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
   const [reconstruction, setReconstruction] = useState<ContextReconstruction | null>(null);
   const [toolOperations, setToolOperations] = useState<ToolOperation[]>([]);
-  const [poolSummary, setPoolSummary] = useState<{ funded: string; paid: string; available: string; payout_count: number; claims_count: number; pending_review_count: number; open_investigations: number; pending_appeals: number; evaluation_count: number; evaluator_tokens: number; simulated: boolean } | null>(null);
 
   const [routingPolicy, setRoutingPolicy] = useState<"fixed" | "cost_transfer">("fixed");
   const [executionClass, setExecutionClass] = useState<"CENTRAL" | "LOCAL">("CENTRAL");
@@ -62,8 +82,7 @@ export function App() {
         api<Project[]>("/api/projects"),
         api<Task[]>("/api/tasks"),
       ]);
-      const pool = await api<{ funded: string; paid: string; available: string; payout_count: number; claims_count: number; pending_review_count: number; open_investigations: number; pending_appeals: number; evaluation_count: number; evaluator_tokens: number; simulated: boolean }>("/api/insurance/dashboard").catch(() => null);
-      setPoolSummary(pool);
+      onSessionChange(await api<Session>("/api/v1/me"));
       const uniqueProjects = projectList.filter(
         (project, index, self) =>
           index === self.findIndex((p) => p.project_id === project.project_id),
@@ -80,7 +99,7 @@ export function App() {
     } catch (err) {
       notify(err instanceof Error ? err.message : "Unable to load workspace data", true);
     }
-  }, [notify]);
+  }, [notify, onSessionChange]);
 
   const loadTaskData = useCallback(
     async (taskId: string, userId: string) => {
@@ -182,11 +201,10 @@ export function App() {
     try {
       let targetProject = activeProject;
       if (!targetProject) {
-        const user = await api<{ user_id: string }>("/api/users?display_name=Local%20User", { method: "POST" });
         targetProject = await api<Project>("/api/projects", {
           method: "POST",
           body: JSON.stringify({
-            owner_user_id: user.user_id,
+            owner_user_id: session.account.user_id,
             name: "General Workspace",
             repository_path: ".",
             is_authorized: true,
@@ -197,7 +215,7 @@ export function App() {
         method: "POST",
         body: JSON.stringify({
           project_id: targetProject.project_id,
-          user_id: targetProject.owner_user_id,
+          user_id: session.account.user_id,
           raw_request: text,
         }),
       });
@@ -226,6 +244,14 @@ export function App() {
     }
   };
 
+  const signOut = async () => {
+    try {
+      await api("/api/v1/auth/logout", { method: "POST" });
+    } finally {
+      onSessionChange(null);
+    }
+  };
+
   const toggleRoutingPolicy = () => {
     const next = routingPolicy === "fixed" ? "cost_transfer" : "fixed";
     setRoutingPolicy(next);
@@ -251,6 +277,11 @@ export function App() {
             <SparkleIcon size={20} />
             <span className="brand-title">Secure Token</span>
             {activeProject && <span className="brand-pill">{activeProject.name}</span>}
+            {activeProject && (
+              <span className="badge accent">
+                {session.projects.find((p) => p.project_id === activeProject.project_id)?.role ?? "NO ACCESS"}
+              </span>
+            )}
           </div>
 
           <div className="topbar-actions">
@@ -281,7 +312,7 @@ export function App() {
               type="button"
               className={`icon-btn${drawer === "claim" ? " active" : ""}`}
               onClick={() => setDrawer((prev) => (prev === "claim" ? "none" : "claim"))}
-              title="Simulated Insurance Claim"
+              title="Simulated Insurance Pool"
               aria-label="Insurance Claim"
             >
               <InsuranceShieldIcon />
@@ -350,6 +381,8 @@ export function App() {
       <TopBarDrawers
         drawer={drawer}
         onClose={() => setDrawer("none")}
+        session={session}
+        onSignOut={signOut}
         activeProject={activeProject}
         activeTask={activeTask}
         routingPolicy={routingPolicy}
@@ -362,7 +395,6 @@ export function App() {
         onDecideRoute={decideRoute}
         onRefresh={refreshAll}
         onNotify={notify}
-        poolSummary={poolSummary}
       />
     </div>
   );
