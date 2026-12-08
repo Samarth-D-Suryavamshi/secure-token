@@ -663,3 +663,6 @@ class WalletLedgerEntry(Base):
 
 
 from .identity_models import *  # noqa: E402,F401,F403  (register identity tables)
+
+from .core_pool_models import *  # noqa: E402,F401,F403  (register Core-side Pool boundary tables)
+from .pool.models import *  # noqa: E402,F401,F403  (register provider tenant tables)

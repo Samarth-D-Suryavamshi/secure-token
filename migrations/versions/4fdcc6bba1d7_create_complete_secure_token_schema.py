@@ -32,15 +32,10 @@ FROZEN_TABLES = (
     "claim_appeal", "investigation", "finding", "pricing_schedule", "pricing_rate", "calculation",
     "calculation_line", "insurance_pool", "pool_ledger_entry", "wallet", "wallet_ledger_entry",
 )
-# Legacy tables later renamed by the Pool reconciliation revision (ORM name -> base name).
-RENAMED = {"legacy_claim": "claim", "legacy_claim_appeal": "claim_appeal"}
-
-
 def _frozen_metadata_tables():
     from src.st_app.models import Base
 
-    by_base_name = {RENAMED.get(name, name): table for name, table in Base.metadata.tables.items()}
-    return [by_base_name[name] for name in FROZEN_TABLES if name in by_base_name]
+    return [Base.metadata.tables[name] for name in FROZEN_TABLES if name in Base.metadata.tables]
 
 
 def upgrade() -> None:
