@@ -892,6 +892,8 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
                    blocker_next_actor="PROJECT_OWNER")
         return {"status": "CONFLICT", "conflicts": conflicts, "conflict_plan_task_id": conflict_task.plan_task_id}
     source_root = workspace_path(workspace)
+    for change in changes:  # keep a bounded textual/structural diff as review evidence (child 06)
+        change.update(describe_change(project_root / change["path"], source_root / change["path"], change["path"]))
     for change in changes:
         target = project_root / change["path"]
         if change["after"] is None:
@@ -908,6 +910,60 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
     transition(db, task, "SUCCEEDED", actor_type=reviewer_type, actor_id=reviewer_id, reason="reviewed and merged",
                evidence={"verification": verification or {}, "review": review, "merged": changes})
     return {"status": "SUCCEEDED", "merged_files": [c["path"] for c in changes], "sequence_no": sequence}
+
+
+DIFF_LIMIT = 20_000
+
+
+def classify_path(path: str) -> str:
+    lower = path.lower()
+    name = lower.rsplit("/", 1)[-1]
+    if "migration" in lower or lower.endswith(".sql"):
+        return "DB_SCHEMA"
+    if name.startswith("test_") or "/tests/" in f"/{lower}" or name.endswith((".test.ts", ".test.tsx", "_test.py")):
+        return "TEST"
+    if name in ("requirements.txt", "package.json", "package-lock.json", "pyproject.toml", "poetry.lock", "uv.lock"):
+        return "DEPENDENCY"
+    if name.endswith((".md", ".rst", ".txt")) or lower.startswith("docs/"):
+        return "DOCUMENT"
+    if name.endswith((".yml", ".yaml", ".toml", ".ini", ".cfg", ".env.example")) or name.startswith("."):
+        return "CONFIG"
+    if "route" in name or "api" in lower.split("/")[0:-1] or name.endswith((".openapi.json",)):
+        return "API"
+    if name.endswith((".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".css", ".html")):
+        return "SOURCE"
+    return "UNKNOWN"
+
+
+def describe_change(before_path: Path, after_path: Path, rel: str) -> dict:
+    import difflib
+    import json as _json
+
+    def read(path: Path) -> bytes | None:
+        return path.read_bytes() if path.is_file() else None
+
+    before, after = read(before_path), read(after_path)
+    info: dict = {"category": classify_path(rel)}
+    try:
+        before_text = before.decode("utf-8") if before is not None else ""
+        after_text = after.decode("utf-8") if after is not None else ""
+    except UnicodeDecodeError:
+        info["diff"] = "[binary change]"
+        return info
+    diff = "".join(difflib.unified_diff(before_text.splitlines(keepends=True), after_text.splitlines(keepends=True),
+                                        fromfile=f"a/{rel}", tofile=f"b/{rel}"))
+    truncated = len(diff) > DIFF_LIMIT
+    info["diff"] = diff[:DIFF_LIMIT] + ("\n[DIFF_TRUNCATED]" if truncated else "")
+    if rel.endswith(".json"):
+        try:
+            old = _json.loads(before_text) if before_text else {}
+            new = _json.loads(after_text) if after_text else {}
+            if isinstance(old, dict) and isinstance(new, dict):
+                info["structural"] = {"added": sorted(set(new) - set(old)), "removed": sorted(set(old) - set(new)),
+                                      "changed": sorted(k for k in set(old) & set(new) if old[k] != new[k])}
+        except ValueError:
+            info["structural"] = {"error": "invalid JSON"}
+    return info
 
 
 def retry_from_wait(db: Session, task: PlanTask, *, actor_id: str) -> PlanTask:

@@ -21,7 +21,6 @@ from .harness import (
     create_successor,
     reconcile_recovery,
     request_cancel,
-    review_and_merge,
     task_view,
 )
 from .harness_models import (
@@ -74,7 +73,9 @@ class Decision(BaseModel):
 
 class Review(BaseModel):
     approve: bool
-    notes: str = Field(default="", max_length=2000)
+    notes: str = Field(min_length=1, max_length=2000)
+    object_hash: str = Field(min_length=64, max_length=64)  # the exact change-set hash the reviewer saw
+    expected_sequence: int = Field(ge=0)
 
 
 class Successor(BaseModel):
@@ -182,15 +183,19 @@ def recover(task_id: str, plan_task_id: str, body: Decision,
 @router.post("/api/v1/tasks/{task_id}/plan-tasks/{plan_task_id}/review")
 def review(task_id: str, plan_task_id: str, body: Review, principal: Principal = Depends(require_project_role(*WRITERS)),
            db: Session = Depends(get_db)):
+    from .review import decide
+
     row = _plan_task(db, task_id, plan_task_id)
     try:
-        result = review_and_merge(db, row, reviewer_type="USER", reviewer_id=principal.user_id, approve=body.approve,
-                                  notes=body.notes, reviewer_role=principal.project_role)
+        decision = decide(db, task_id=task_id, object_type="PLAN_TASK", object_id=plan_task_id,
+                          object_hash=body.object_hash, decision="ACCEPT" if body.approve else "REJECT",
+                          expected_sequence=body.expected_sequence, actor_user_id=principal.user_id,
+                          actor_role=principal.project_role, reason=body.notes)
     except HarnessError as error:
         db.rollback()
         _fail(error)
     db.commit()
-    return {**result, "task": task_view(db, row)}
+    return {**decision.outcome, "decision_id": decision.decision_id, "task": task_view(db, row)}
 
 
 @router.post("/api/v1/tasks/{task_id}/plan-tasks/{plan_task_id}/successor", status_code=201)
