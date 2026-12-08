@@ -24,23 +24,6 @@ def new_task(workspace, request="Add input validation"):
     return user, task.json()["task_id"]
 
 
-def new_claim(user, task, **fields):
-    with SessionLocal() as db:
-        evidence = core_evidence_hash(db.get(Task, task), None, None)
-    response = client.post("/api/claims", json={
-        "user_id": user, "task_id": task, "idempotency_key": uuid4().hex, "evidence_hash": evidence, **fields,
-    })
-    return response.json()["claim_id"]
-
-
-def set_claim(claim_id, **fields):
-    with SessionLocal() as db:
-        claim = db.get(Claim, claim_id)
-        for name, value in fields.items():
-            setattr(claim, name, value)
-        db.commit()
-
-
 def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
     async def passing(requirement, _manifest, _evidence):
         return {"model": "stub", "results": [
@@ -141,62 +124,6 @@ def test_repository_analysis_does_not_report_false_truncation(tmp_path):
         source = db.query(RequirementSourceSnapshot).filter_by(task_id=task).one()
         _, analysis = main._repository_analysis_context(db.get(main.Project, row.project_id), source)
     assert (analysis["status"], analysis["skipped_files"]) == ("ANALYZED", [])
-
-
-def test_non_terminal_investigation_decisions_do_not_reject_the_claim(tmp_path, monkeypatch):
-    monkeypatch.setenv("INSURANCE_ADMIN_TOKEN", "test-admin")
-    user, task = new_task(tmp_path)
-    claim = new_claim(user, task)
-    set_claim(claim, status="MANUAL_REVIEW")
-    investigation = client.post(f"/api/claims/{claim}/investigations").json()["investigation_id"]
-    for decision in ("REQUEST_EVIDENCE", "ESCALATE"):
-        response = client.post(
-            f"/api/insurance/investigations/{investigation}/decision",
-            headers={"X-Insurance-Admin-Token": "test-admin"},
-            json={"decision": decision, "reason": "need more"},
-        )
-        assert response.json()["status"] == "OPEN"
-    assert client.get(f"/api/claims/{claim}").json()["status"] == "INVESTIGATING"
-
-
-def test_appeal_submission_is_idempotent(tmp_path):
-    user, task = new_task(tmp_path)
-    claim = new_claim(user, task)
-    set_claim(claim, status="REJECTED", decision_at=datetime.now(UTC))
-    body = {"user_id": user, "idempotency_key": uuid4().hex, "statement": "please review"}
-    first = client.post(f"/api/claims/{claim}/appeals", json=body)
-    replay = client.post(f"/api/claims/{claim}/appeals", json=body)
-    assert (first.status_code, replay.status_code) == (201, 201)
-    assert first.json()["appeal_id"] == replay.json()["appeal_id"]
-
-
-def test_settled_claim_cannot_be_re_evaluated(tmp_path):
-    user, task = new_task(tmp_path)
-    first = new_claim(user, task, coverage_limit="10")
-    second = new_claim(user, task, coverage_limit="10")
-    assert client.post(f"/api/claims/{first}/simulate-settlement").status_code == 200
-    assert client.post(f"/api/claims/{first}/evaluate").status_code == 409
-    assert client.post(f"/api/claims/{second}/simulate-settlement").status_code == 409
-
-
-def test_concurrent_settlements_do_not_lose_pool_updates(tmp_path):
-    claims = []
-    for _ in range(6):
-        user, task = new_task(tmp_path)
-        claims.append(new_claim(user, task, coverage_limit="10"))
-    before = Decimal(client.get("/api/insurance/pool").json()["available"])
-    codes = []
-    threads = [
-        threading.Thread(target=lambda c=c: codes.append(
-            client.post(f"/api/claims/{c}/simulate-settlement").status_code))
-        for c in claims
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert codes == [200] * 6
-    assert before - Decimal(client.get("/api/insurance/pool").json()["available"]) == Decimal(60)
 
 
 def test_unknown_criticality_is_a_validation_error(tmp_path):

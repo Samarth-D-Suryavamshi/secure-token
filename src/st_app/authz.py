@@ -71,7 +71,15 @@ TASK_OWNER_OR_ADMIN_ROUTES = {
     ("POST", "/api/v1/tasks/{task_id}/pool-exports"),
 }
 # Removed from the public trust boundary: accounts are created by invitation only.
-RETIRED_ROUTES = {("POST", "/api/users")}
+RETIRED_ROUTES = {("POST", "/api/users"): "ROUTE_RETIRED: accounts are created through project invitations"}
+# Child 16: the external provider is the only claim adjudicator. The legacy Core-side claim engine is
+# read-only history; its mutations are retired (DEV-POOL-02). Use /api/provider/v1 via a Core export.
+LEGACY_POOL_MESSAGE = "ROUTE_RETIRED: claims are filed with the simulated provider (/api/provider/v1)"
+for _route in ("/api/claims", "/api/claims/{claim_id}/appeals", "/api/claims/{claim_id}/evaluate",
+               "/api/insurance/seed", "/api/insurance/pricing", "/api/claims/{claim_id}/investigations",
+               "/api/insurance/investigations/{investigation_id}/decision",
+               "/api/insurance/appeals/{appeal_id}/decision", "/api/claims/{claim_id}/simulate-settlement"):
+    RETIRED_ROUTES[("POST", _route)] = LEGACY_POOL_MESSAGE
 ALLOWED_ORIGINS = {
     origin.strip() for origin in os.getenv(
         "ST_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://testserver"
@@ -150,7 +158,7 @@ async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -
     if path.startswith(SELF_AUTHENTICATING_PREFIXES) or not path.startswith("/api/"):
         return None
     if (method, template) in RETIRED_ROUTES:
-        raise _deny(410, "ROUTE_RETIRED: accounts are created through project invitations")
+        raise _deny(410, RETIRED_ROUTES[(method, template)])
     if path in PUBLIC_PATHS or method == "OPTIONS":
         return None
 

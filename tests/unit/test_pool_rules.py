@@ -223,3 +223,13 @@ def test_least_loaded_reviewer_with_stable_tie_breaks():
     assert pick_reviewer(candidates, 10)["reviewer_id"] == "d"
     assert pick_reviewer(candidates[:3], 10)["reviewer_id"] == "a"
     assert pick_reviewer([candidates[-1]], 10) is None
+
+
+def test_outbox_retry_schedule_matches_spec():
+    from src.st_app.pool.rules import (RETRY_CAP_SECONDS, is_retryable_status, retry_delay_seconds)
+    assert [retry_delay_seconds(n, 0.5) for n in (1, 2, 3, 4)] == [1.0, 2.0, 4.0, 8.0]  # centre of jitter
+    assert retry_delay_seconds(1, 0.0) == pytest.approx(0.8) and retry_delay_seconds(1, 0.999999) == pytest.approx(1.2)
+    assert retry_delay_seconds(20, 0.999) == RETRY_CAP_SECONDS  # 15-minute cap includes jitter
+    assert retry_delay_seconds(3, 0.5, retry_after=42) == 42.0  # Retry-After honoured
+    assert [is_retryable_status(s) for s in (None, 408, 429, 500, 503, 400, 401, 404, 409)] == \
+        [True, True, True, True, True, False, False, False, False]

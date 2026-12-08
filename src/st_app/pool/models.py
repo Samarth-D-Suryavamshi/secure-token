@@ -196,7 +196,9 @@ class ProviderIntegration(Base):
 class ProviderSigningKey(Base):
     """Public keys only. CORE_EXPORT = Core's export-verification key; CALLBACK = provider's own."""
     __tablename__ = "provider_signing_key"
-    key_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # Surrogate key: one Core key id may legitimately be registered by several tenants/integrations.
+    signing_key_row_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    key_id: Mapped[str] = mapped_column(String(64), nullable=False)
     provider_org_id: Mapped[str] = mapped_column(String(36), nullable=False)
     integration_id: Mapped[str] = mapped_column(String(36), nullable=False)
     purpose: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -207,6 +209,7 @@ class ProviderSigningKey(Base):
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
+        UniqueConstraint("provider_org_id", "integration_id", "key_id", name="uq_provider_key_integration_key"),
         _tenant_fk(["integration_id"], "provider_integration", ["integration_id"], "fk_provider_key_integration"),
         CheckConstraint(_in("purpose", ("CORE_EXPORT", "CALLBACK")), name="ck_provider_key_purpose"),
         CheckConstraint(_in("status", ("ACTIVE", "RETIRING", "RETIRED", "REVOKED")), name="ck_provider_key_status"),
@@ -402,7 +405,8 @@ class PoolClaimEvidence(Base):
     export_id: Mapped[str] = mapped_column(String(36), nullable=False)
     claim_id: Mapped[str | None] = mapped_column(String(36))
     evidence_kind: Mapped[str] = mapped_column(String(24), nullable=False)
-    content_json: Mapped[dict | None] = mapped_column(JSON)
+    # none_as_null: a purge must store SQL NULL (tombstone), not the JSON literal null.
+    content_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     submitted_by: Mapped[str] = mapped_column(String(36), nullable=False)
     retention_state: Mapped[str] = mapped_column(String(16), nullable=False, default="RETAINED")

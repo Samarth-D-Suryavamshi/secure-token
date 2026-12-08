@@ -144,6 +144,9 @@ from .tools import TOOL_REGISTRY, execute_tool
 from .authz import Principal, current_principal, enforce_core_access, visible_project_ids
 from .identity import IdentityError, add_owner_membership
 from .identity_routes import router as identity_router
+from .pool.auth import PoolError
+from .pool.routes import router as pool_router
+from .core_pool import router as core_pool_router
 
 
 @asynccontextmanager
@@ -167,7 +170,15 @@ async def identity_exception_handler(_request: Request, exc: IdentityError):
                         status_code=exc.status)
 
 
+@app.exception_handler(PoolError)
+async def pool_exception_handler(_request: Request, exc: PoolError):
+    return JSONResponse({"detail": f"Error:{exc.code}", "code": exc.code, "message": exc.message},
+                        status_code=exc.status, headers=exc.headers)
+
+
 app.include_router(identity_router)
+app.include_router(pool_router)
+app.include_router(core_pool_router)
 
 
 app.add_middleware(

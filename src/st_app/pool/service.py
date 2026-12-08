@@ -407,11 +407,16 @@ def verify_export(db: Session, actor: ProviderActor, envelope: dict, *, now: dat
 
     if manifest.get("version") != MANIFEST_VERSION or manifest.get("alg") != "Ed25519" or not isinstance(payload, dict):
         reject("SCHEMA_INVALID")
-    key = db.get(ProviderSigningKey, str(manifest.get("key_id")))
-    if key is None or key.purpose != "CORE_EXPORT" or key.status not in ("ACTIVE", "RETIRING"):
-        reject("INVALID_SIGNATURE")
-    integration = db.get(ProviderIntegration, key.integration_id)
-    if integration is None or integration.status != "ACTIVE":
+    # The key must belong to an ACTIVE integration of this tenant for this issuer and project.
+    key = integration = None
+    for candidate in db.scalars(select(ProviderSigningKey).where(
+            ProviderSigningKey.key_id == str(manifest.get("key_id")), ProviderSigningKey.purpose == "CORE_EXPORT",
+            ProviderSigningKey.status.in_(("ACTIVE", "RETIRING")))).all():
+        owner = db.get(ProviderIntegration, candidate.integration_id)
+        if owner is not None and owner.status == "ACTIVE" and owner.core_issuer == manifest.get("issuer")                 and payload.get("project_ref") in owner.allowed_project_refs:
+            key, integration = candidate, owner
+            break
+    if key is None or integration is None:
         reject("INVALID_SIGNATURE")
     try:
         message = canonical_json(manifest)
@@ -445,8 +450,6 @@ def verify_export(db: Session, actor: ProviderActor, envelope: dict, *, now: dat
         reject("CONSENT_REQUIRED")
     if rules.schema_errors(payload):
         reject("SCHEMA_INVALID")
-    if payload.get("project_ref") not in integration.allowed_project_refs:
-        reject("TENANT_MISMATCH", 403)
     binding = manifest.get("claimant_binding_hash")
     if not isinstance(binding, str) or len(binding) != 64:
         reject("SCHEMA_INVALID")

@@ -146,29 +146,3 @@ def test_other_users_cannot_reject_or_answer(tmp_path):
         f"/api/requirements/questions/{question}/answers", json={"answered_by": stranger, "answer_text": "ok"}
     )
     assert (rejected.status_code, answered.status_code) == (404, 404)  # child 02: out-of-scope resources are non-disclosing 404
-
-
-def claim(user, task, key):
-    with SessionLocal() as db:
-        evidence = core_evidence_hash(db.get(Task, task), None, None)
-    return client.post("/api/claims", json={
-        "user_id": user, "task_id": task, "idempotency_key": key, "evidence_hash": evidence,
-    })
-
-
-def settle(claim_id, amount):
-    return client.post(f"/api/claims/{claim_id}/simulate-settlement", params={"amount": amount})
-
-
-def test_claim_keys_and_settlements_are_guarded(tmp_path):
-    user, task = new_task(tmp_path)
-    other_user, other_task = new_task(tmp_path)
-    key = uuid4().hex
-    first = claim(user, task, key).json()["claim_id"]
-    assert claim(other_user, other_task, key).status_code == 409
-    second = claim(user, task, uuid4().hex).json()["claim_id"]
-    assert settle(first, "NaN").status_code == 422
-    assert settle(first, "5").status_code == 200
-    assert settle(first, "5").status_code == 200
-    assert settle(first, "6").status_code == 409
-    assert settle(second, "5").status_code == 409
