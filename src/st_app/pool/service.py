@@ -733,7 +733,9 @@ def _auto_assign(db: Session, claim: PoolClaim, appeal: PoolClaimAppeal | None) 
         picks.append(senior)
         exclude.add(senior["reviewer_id"])
     while len(current) + len(picks) < needed:
-        other = rules.pick_reviewer(_reviewer_candidates(db, roles=REVIEWER_ROLES, exclude=exclude), max_open)
+        # Fill non-senior slots with CLAIM_REVIEWERs first, so an independent senior stays available
+        # for conflict escalation; fall back to any reviewer only if none is free.
+        other = rules.pick_reviewer(_reviewer_candidates(db, roles=("CLAIM_REVIEWER",), exclude=exclude), max_open)             or rules.pick_reviewer(_reviewer_candidates(db, roles=REVIEWER_ROLES, exclude=exclude), max_open)
         if other is None:
             return _mark_unassigned(db, claim, appeal)
         picks.append(other)
@@ -881,7 +883,8 @@ def decide(db: Session, actor: ProviderActor, claim_id: str, *, outcome: str, ra
         senior_pick = rules.pick_reviewer(candidates, 10)
         if senior_pick:
             _assign(db, claim, senior_pick, SYSTEM_ACTOR_ID, None)
-        audit(db, actor, "claim.vote", "pool_claim", claim_id, "SENIOR_ESCALATION", state_version=claim.state_version)
+        audit(db, actor, "claim.vote", "pool_claim", claim_id,
+              "SENIOR_ESCALATION" if senior_pick else "SENIOR_ESCALATION_UNASSIGNED", state_version=claim.state_version)
         db.commit()
         return {**claim_view(db, actor, claim), "quorum": "CONFLICT"}
     final_outcome = final.split(":", 1)[0]

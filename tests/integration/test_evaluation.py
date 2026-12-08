@@ -66,7 +66,7 @@ def sandbox_returns(monkeypatch, returncode, stdout="", stderr=""):
 
 
 def model_returns(monkeypatch, results):
-    async def evaluator(*_args):
+    async def evaluator(*_args, **_kwargs):
         return {"model": "stub", "usage": {"prompt_tokens": 7, "completion_tokens": 3}, "results": results}
 
     monkeypatch.setattr(main, "evaluate_task_with_ollama", evaluator)
@@ -159,7 +159,7 @@ def test_unusable_model_output_is_rejected_whole(tmp_path, monkeypatch, results)
     httpx.ReadTimeout("slow"), httpx.ConnectError("down"), ValueError("not json"),
 ])
 def test_model_failure_is_recorded_and_snapshot_kept(tmp_path, monkeypatch, error):
-    async def broken(*_args):
+    async def broken(*_args, **_kwargs):
         raise error
 
     monkeypatch.setattr(main, "evaluate_task_with_ollama", broken)
@@ -292,7 +292,7 @@ def test_criteria_and_executions_cannot_cross_tasks(tmp_path):
 def test_secrets_are_not_sent_to_the_model(tmp_path, monkeypatch):
     seen = []
 
-    async def capture(requirement, manifest, tools):
+    async def capture(requirement, manifest, tools, **_kwargs):
         seen.append(str((requirement, manifest, tools)))
         return {"results": [opinion()]}
 
@@ -321,7 +321,7 @@ def test_malformed_checks_are_rejected_before_approval(tmp_path, checks):
 
 def test_legacy_handoff_reports_evidence_instead_of_assuming_success(tmp_path, monkeypatch):
     monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=300.0: {"response": "## Review"})
+                        lambda self, prompt, model, timeout_seconds=300.0, **_k: {"response": "## Review"})
     user = client.post("/api/users", params={"display_name": "Eval"}).json()["user_id"]
     project = client.post("/api/projects", json={
         "owner_user_id": user, "name": "p", "repository_path": str(tmp_path), "is_authorized": True,

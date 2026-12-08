@@ -7,12 +7,16 @@ import httpx
 
 class ProviderAdapter(ABC):
     @abstractmethod
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
         raise NotImplementedError
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
         base_url = os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
@@ -20,7 +24,8 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         response = httpx.post(
             f"{base_url.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
-            json={"model": model, "messages": [{"role": "user", "content": prompt}]},
+            json={"model": model, "messages": [{"role": "user", "content": prompt}],
+                  **({"max_tokens": max_output_tokens} if max_output_tokens else {})},
             timeout=timeout_seconds,
         )
         response.raise_for_status()
@@ -28,7 +33,9 @@ class OpenAICompatibleAdapter(ProviderAdapter):
 
 
 class AnthropicAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if not api_key:
             raise RuntimeError("ANTHROPIC_API_KEY is not configured")
@@ -36,7 +43,7 @@ class AnthropicAdapter(ProviderAdapter):
         response = httpx.post(
             f"{base_url.rstrip('/')}/v1/messages",
             headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-            json={"model": model, "max_tokens": 1024, "messages": [{"role": "user", "content": prompt}]},
+            json={"model": model, "max_tokens": max_output_tokens or 1024, "messages": [{"role": "user", "content": prompt}]},
             timeout=timeout_seconds,
         )
         response.raise_for_status()
@@ -44,7 +51,9 @@ class AnthropicAdapter(ProviderAdapter):
 
 
 class GeminiAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not configured")
@@ -55,7 +64,8 @@ class GeminiAdapter(ProviderAdapter):
         response = httpx.post(
             f"{base_url.rstrip('/')}/v1beta/models/{model}:generateContent",
             params={"key": api_key},
-            json={"contents": [{"parts": [{"text": prompt}]}]},
+            json={"contents": [{"parts": [{"text": prompt}]}],
+                  **({"generationConfig": {"maxOutputTokens": max_output_tokens}} if max_output_tokens else {})},
             timeout=timeout_seconds,
         )
         response.raise_for_status()
@@ -63,11 +73,16 @@ class GeminiAdapter(ProviderAdapter):
 
 
 class OllamaAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
         base_url = os.getenv("OLLAMA_BASE_URL", os.getenv("LOCAL_PROVIDER_BASE_URL", "http://127.0.0.1:11434"))
         response = httpx.post(
             f"{base_url.rstrip('/')}/api/generate",
-            json={"model": model, "prompt": prompt, "stream": False},
+            json={"model": model, "prompt": prompt, "stream": False,
+                  **({"format": response_schema} if response_schema else {}),
+                  "options": {k: v for k, v in (("num_predict", max_output_tokens), ("temperature", temperature))
+                              if v is not None}},
             timeout=timeout_seconds,
         )
         response.raise_for_status()
@@ -75,12 +90,24 @@ class OllamaAdapter(ProviderAdapter):
 
 
 class VLLMAdapter(ProviderAdapter):
-    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0) -> dict[str, Any]:
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 600.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
         base_url = os.getenv("VLLM_API_BASE_URL", "http://127.0.0.1:8000/v1")
         response = httpx.post(
             f"{base_url.rstrip('/')}/chat/completions",
-            json={"model": model, "messages": [{"role": "user", "content": prompt}]},
+            json={"model": model, "messages": [{"role": "user", "content": prompt}],
+                  **({"max_tokens": max_output_tokens} if max_output_tokens else {})},
             timeout=timeout_seconds,
         )
         response.raise_for_status()
         return response.json()
+
+
+ADAPTERS: dict[str, type[ProviderAdapter]] = {
+    "openai": OpenAICompatibleAdapter,
+    "anthropic": AnthropicAdapter,
+    "gemini": GeminiAdapter,
+    "ollama": OllamaAdapter,
+    "vllm": VLLMAdapter,
+}

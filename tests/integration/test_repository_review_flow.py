@@ -36,7 +36,7 @@ def workflow(monkeypatch, postgres_engine):
     async def fake_web_search(_raw):
         return [], "NOT_CONFIGURED"
 
-    async def fake_qwen(raw, repository_context, web_sources, edited_document=None, repository_analysis=None):
+    async def fake_qwen(raw, repository_context, web_sources, edited_document=None, repository_analysis=None, **_kwargs):
         captured.update({"raw": raw, "context": repository_context, "sources": web_sources,
                          "edited": edited_document, "analysis": repository_analysis})
         return {
@@ -201,7 +201,7 @@ def test_review_hash_and_document_handoff_approval_gates(workflow, tmp_path, mon
     ), db)
     assert accepted["state"] == "ACCEPTED"
 
-    async def fake_documents(_review):
+    async def fake_documents(_review, **_kwargs):
         return [{"document_type": "PRD", "content_markdown": "# Approved scope"}]
 
     monkeypatch.setattr(main, "generate_project_documents_with_ollama", fake_documents)

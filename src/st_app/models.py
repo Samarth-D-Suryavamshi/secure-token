@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -389,31 +390,89 @@ class ExecutionEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+MODEL_CALL_STATUSES = ("IN_PROGRESS", "SUCCEEDED", "FAILED", "TIMEOUT", "CANCELLED", "INVALID_RESPONSE", "UNKNOWN")
+CALL_STAGES = ("INTAKE", "REQUIREMENT_ANALYSIS", "CLARIFICATION", "RECOMMENDATION", "RESEARCH", "ARTIFACT_GENERATION",
+               "CONTEXT", "PLANNING", "IMPLEMENTATION", "TOOL_REASONING", "HANDOFF", "EVALUATION", "DIAGNOSIS",
+               "CORRECTION", "REPORTING", "LEGACY_UNSPECIFIED")
+
+
 class ModelCall(Base):
+    """Exactly one immutable row per provider/local attempt, inserted before the network call (child 13/10).
+
+    Only an IN_PROGRESS row may be finalized once; a database trigger rejects any later update or delete.
+    """
     __tablename__ = "model_call"
     model_call_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
-    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("task.task_id"))
+    execution_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"))
+    agent_run_id: Mapped[str | None] = mapped_column(String(36))
+    stage: Mapped[str] = mapped_column(String(32), nullable=False, default="LEGACY_UNSPECIFIED")
+    call_role: Mapped[str | None] = mapped_column(String(32))
+    route_decision_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("route_decision.route_decision_id"))
     provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
     model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    model_version: Mapped[str | None] = mapped_column(String(128))
     execution_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    prompt_hash: Mapped[str | None] = mapped_column(String(64))
+    prompt_template_version: Mapped[str | None] = mapped_column(String(64))
+    context_packet_id: Mapped[str | None] = mapped_column(String(36))
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    parent_call_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("model_call.model_call_id"))
+    idempotency_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     response_hash: Mapped[str | None] = mapped_column(String(64))
+    provider_request_id: Mapped[str | None] = mapped_column(String(128))
     raw_usage_json: Mapped[dict | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="UNKNOWN")
+    error_class: Mapped[str | None] = mapped_column(String(48))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     latency_ms: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        CheckConstraint("execution_class IN ('CENTRAL','LOCAL')", name="ck_model_call_execution_class"),
+        CheckConstraint("status IN ('IN_PROGRESS','SUCCEEDED','FAILED','TIMEOUT','CANCELLED','INVALID_RESPONSE','UNKNOWN')",
+                        name="ck_model_call_status"),
+        CheckConstraint("attempt_no >= 1", name="ck_model_call_attempt"),
+        CheckConstraint("(attempt_no = 1) OR (parent_call_id IS NOT NULL)", name="ck_model_call_retry_lineage"),
+        Index("ix_model_call_execution_started", "execution_id", "started_at"),
+        Index("ix_model_call_project_started", "project_id", "started_at"),
+        Index("ix_model_call_task_stage", "task_id", "stage"),
+    )
 
 
 class TokenUsageSnapshot(Base):
+    """One normalized usage row per model_call. NULL is unknown, never zero (child 10 accounting contract).
+
+    input/output are inclusive; cached_input is a subset of input and reasoning a subset of output.
+    """
     __tablename__ = "token_usage_snapshot"
     usage_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
-    model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False)
+    model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False, unique=True)
     usage_status: Mapped[str] = mapped_column(String(16), nullable=False)
     usage_provenance: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_schema_version: Mapped[str | None] = mapped_column(String(32))
     input_tokens: Mapped[int | None] = mapped_column(BigInteger)
     output_tokens: Mapped[int | None] = mapped_column(BigInteger)
     total_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    reasoning_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    total_reported_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    billable_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    tokenizer_id: Mapped[str | None] = mapped_column(String(64))
+    reconciliation_status: Mapped[str | None] = mapped_column(String(24))
     breakdown_json: Mapped[dict] = mapped_column(JSON, default=dict)
     normalization_version: Mapped[str] = mapped_column(String(32), default="norm-v1.2")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        CheckConstraint("cached_input_tokens IS NULL OR input_tokens IS NULL OR cached_input_tokens <= input_tokens",
+                        name="ck_usage_cached_subset"),
+        CheckConstraint("reasoning_tokens IS NULL OR output_tokens IS NULL OR reasoning_tokens <= output_tokens",
+                        name="ck_usage_reasoning_subset"),
+        CheckConstraint("usage_status <> 'ZERO' OR (input_tokens = 0 AND output_tokens = 0)", name="ck_usage_zero_is_real"),
+    )
 
 
 class EvaluationRun(Base):
@@ -563,6 +622,13 @@ class Investigation(Base):
     status: Mapped[str] = mapped_column(String(32), default="OPEN")
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Legacy enrichment columns (revision 8c4f6a2d1e90); mapped so the ORM reconciles with the catalog.
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, server_default="INITIAL_REVIEW")
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    summary: Mapped[str | None] = mapped_column(Text)
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_to: Mapped[str | None] = mapped_column(String(36))
 
 
 class Finding(Base):
@@ -574,6 +640,14 @@ class Finding(Base):
     evidence_hashes_json: Mapped[list] = mapped_column(JSON, default=list)
     confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Legacy enrichment columns (revision 8c4f6a2d1e90).
+    scope_type: Mapped[str] = mapped_column(String(24), nullable=False, server_default="INTERACTION")
+    scope_id: Mapped[str | None] = mapped_column(String(36))
+    responsible_party: Mapped[str] = mapped_column(String(24), nullable=False, server_default="UNKNOWN")
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, server_default="MEDIUM")
+    finding_status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="PROPOSED")
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    reviewer_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class PricingSchedule(Base):
@@ -666,3 +740,4 @@ from .identity_models import *  # noqa: E402,F401,F403  (register identity table
 
 from .core_pool_models import *  # noqa: E402,F401,F403  (register Core-side Pool boundary tables)
 from .pool.models import *  # noqa: E402,F401,F403  (register provider tenant tables)
+from .telemetry_models import *  # noqa: E402,F401,F403  (model registry, routing policy, route decisions)

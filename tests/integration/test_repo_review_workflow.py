@@ -63,7 +63,7 @@ def test_repo_analysis_qwen_review_versioning_and_gates(monkeypatch, tmp_path):
 
     captured_prompts: list[str] = []
 
-    def fake_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0):
+    def fake_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0, **_k):
         captured_prompts.append(prompt)
         return {"response": SAMPLE_REVIEW}
 
@@ -117,14 +117,14 @@ def test_repo_analysis_qwen_review_versioning_and_gates(monkeypatch, tmp_path):
 
 def test_repo_analysis_handles_empty_repo_missing_repo_and_model_failure(monkeypatch, tmp_path):
     # Empty repo succeeds with is_empty=True when Qwen responds
-    monkeypatch.setattr(OllamaAdapter, "infer", lambda self, prompt, model, timeout_seconds=30.0: {"response": SAMPLE_REVIEW})
+    monkeypatch.setattr(OllamaAdapter, "infer", lambda self, prompt, model, timeout_seconds=30.0, **_k: {"response": SAMPLE_REVIEW})
     _, _, empty_task = _setup_project_and_task(str(tmp_path), "Empty repo check")
     empty_res = client.post(f"/api/tasks/{empty_task['task_id']}/analyze-review")
     assert empty_res.status_code == 200
     assert empty_res.json()["is_empty"] is True
 
     # Model failure returns 502
-    def failing_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0):
+    def failing_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0, **_k):
         raise RuntimeError("Ollama connection refused")
 
     monkeypatch.setattr(OllamaAdapter, "infer", failing_infer)

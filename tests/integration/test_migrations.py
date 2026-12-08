@@ -138,3 +138,19 @@ def test_phase2_downgrade_and_reupgrade_preserves_change_type_check_constraint(
                 "VALUES ('e2', 'm1', 'b.py', 'INVALID', false)"
             )
         )
+
+
+def test_migrated_columns_and_nullability_match_orm(postgres_engine):
+    """Spec 13 §13.10: the migrated catalog reconciles to the ORM column by column, not only by table name."""
+    command.upgrade(_migration_config(postgres_engine), "head")
+    inspector = inspect(postgres_engine)
+    drift = []
+    for table in models.Base.metadata.sorted_tables:
+        live = {c["name"]: c for c in inspector.get_columns(table.name)}
+        orm = {c.name: c for c in table.columns}
+        for name in sorted(set(orm) ^ set(live)):
+            drift.append(f"{table.name}.{name}: {'missing in DB' if name in orm else 'not in ORM'}")
+        for name in sorted(set(orm) & set(live)):
+            if bool(live[name]["nullable"]) != bool(orm[name].nullable):
+                drift.append(f"{table.name}.{name}: nullable DB={live[name]['nullable']} ORM={orm[name].nullable}")
+    assert drift == []

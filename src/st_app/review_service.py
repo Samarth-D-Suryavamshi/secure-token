@@ -1,6 +1,5 @@
-import os
-
-from .providers import OllamaAdapter
+from .core_llm import GATEWAY, ensure_local_model_registered, local_model_key
+from .gateway import CallRequest, GatewayError
 
 REQUIRED_SECTIONS = [
     "Original User Request",
@@ -44,16 +43,15 @@ def build_review_prompt(raw_request: str, repo_context: dict) -> str:
     )
 
 
-def generate_qwen_review(raw_request: str, repo_context: dict) -> str:
-    """Invoke the configured local Qwen model via OllamaAdapter and return structured Markdown."""
-    model = os.getenv("QWEN_MODEL", "qwen3:4b")
-    prompt = build_review_prompt(raw_request, repo_context)
+def generate_qwen_review(raw_request: str, repo_context: dict, *, project_id: str, task_id: str) -> str:
+    """Generate the structured review with the configured local model, metered through ProviderGateway."""
+    ensure_local_model_registered()
+    request = CallRequest(project_id=project_id, task_id=task_id, stage="REQUIREMENT_ANALYSIS",
+                          task_class="REQUIREMENT_ANALYSIS", call_role="REQUIREMENT_ANALYST",
+                          prompt=build_review_prompt(raw_request, repo_context), max_output_tokens=8192,
+                          timeout_seconds=600.0, prompt_template_version="repository-review/v1",
+                          pinned_model_key=local_model_key(), validator=lambda text: bool(text.strip()))
     try:
-        response = OllamaAdapter().infer(prompt=prompt, model=model, timeout_seconds=600.0)
-    except Exception as exc:
+        return GATEWAY.call(request).text.strip()
+    except GatewayError as exc:
         raise ReviewGenerationError(f"Qwen review generation failed: {exc}") from exc
-
-    text = (response.get("response") or "").strip()
-    if not text:
-        raise ReviewGenerationError("Qwen returned an empty review response")
-    return text

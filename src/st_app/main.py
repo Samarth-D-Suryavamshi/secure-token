@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import io
 import logging
@@ -29,15 +30,21 @@ from pydantic import ValidationError
 from .database import get_db, verify_migrations
 from .evaluation import evaluate_execution
 from .insurance import MODEL as INSURANCE_LLM_MODEL
-from .insurance import (
-    apply_advisory_gates,
-    evaluate_task_with_ollama,
-    evaluate_with_ollama,
+from .insurance import apply_advisory_gates, evaluate_with_ollama
+from .telemetry_routes import router as telemetry_router
+from .core_llm import (
+    ModelContext,
     generate_project_documents_with_ollama,
     generate_requirements_review_with_ollama,
     respond_to_task_with_ollama,
+    task_evaluator,
     understand_requirement_with_ollama,
 )
+
+
+async def evaluate_task_with_ollama(requirement, manifest, tool_evidence, *, ctx: ModelContext):
+    """Advisory, metered task evaluator (replaceable in tests)."""
+    return await task_evaluator(ctx)(requirement, manifest, tool_evidence)
 from .models import (
     AcceptanceCriterion,
     Calculation,
@@ -179,6 +186,7 @@ async def pool_exception_handler(_request: Request, exc: PoolError):
 app.include_router(identity_router)
 app.include_router(pool_router)
 app.include_router(core_pool_router)
+app.include_router(telemetry_router)
 
 
 app.add_middleware(
@@ -422,7 +430,8 @@ async def generate_requirement_document(task_id: str, db: Session = Depends(get_
     if not task:
         raise HTTPException(404, "task not found")
     try:
-        document = await understand_requirement_with_ollama(task.raw_request)
+        document = await understand_requirement_with_ollama(
+            task.raw_request, ctx=ModelContext(project_id=task.project_id, task_id=task.task_id))
     except Exception as exc:
         raise HTTPException(502, f"Qwen requirement understanding failed: {exc}") from exc
     return document
@@ -434,7 +443,8 @@ async def generate_task_chat_response(task_id: str, db: Session = Depends(get_db
     if not task:
         raise HTTPException(404, "task not found")
     try:
-        return await respond_to_task_with_ollama(task.raw_request)
+        return await respond_to_task_with_ollama(
+            task.raw_request, ctx=ModelContext(project_id=task.project_id, task_id=task.task_id))
     except Exception as exc:
         raise HTTPException(502, f"Qwen chat response failed: {exc}") from exc
 
@@ -672,6 +682,7 @@ async def create_requirements_review(task_id: str, actor_user_id: str, db: Sessi
     try:
         review_json = await generate_requirements_review_with_ollama(
             task.raw_request, context, web_sources, repository_analysis=repository_analysis,
+            ctx=ModelContext(project_id=task.project_id, task_id=task.task_id),
         )
     except Exception as exc:
         db.rollback()
@@ -732,6 +743,7 @@ async def create_requirements_review_revision(review_id: str, payload: Requireme
         review_json = await generate_requirements_review_with_ollama(
             source.raw_input, context, parent.review_json.get("web_sources", []),
             payload.document_markdown, repository_analysis,
+            ctx=ModelContext(project_id=task.project_id, task_id=task.task_id),
         )
     except Exception as exc:
         raise HTTPException(502, f"Qwen review revision failed: {exc}") from exc
@@ -828,7 +840,8 @@ async def generate_accepted_project_documents(review_id: str, actor_user_id: str
     if existing_docs:
         return existing_docs
     try:
-        docs = await generate_project_documents_with_ollama(review.review_json)
+        docs = await generate_project_documents_with_ollama(
+            review.review_json, ctx=ModelContext(project_id=task.project_id, task_id=task.task_id))
     except Exception as exc:
         raise HTTPException(502, f"Qwen project-document generation failed: {exc}") from exc
     rows = []
@@ -1422,7 +1435,10 @@ def _automatic_task_evaluation(db: Session, task_id: str, pre_snapshot_id: str) 
     try:
         # A savepoint keeps the snapshot and manifest if evaluation itself fails.
         with db.begin_nested():
-            return evaluate_execution(db, execution, model_evaluator=evaluate_task_with_ollama)
+            ctx = ModelContext(project_id=db.get(Task, task_id).project_id, task_id=task_id,
+                               execution_id=execution.execution_id)
+            return evaluate_execution(db, execution,
+                                      model_evaluator=functools.partial(evaluate_task_with_ollama, ctx=ctx))
     except (SQLAlchemyError, KeyError, TypeError, ValueError) as exc:
         logger.exception("task evaluation failed for task %s", task_id)
         return {"status": "INCONCLUSIVE", "error": f"Evaluation failed: {type(exc).__name__}", "criteria": []}
@@ -1994,7 +2010,8 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
     llm_usage = {}
     error_message = None
     try:
-        result, llm_usage = await evaluate_with_ollama(context)
+        result, llm_usage = await evaluate_with_ollama(
+            context, ctx=ModelContext(project_id=task.project_id, task_id=task.task_id))
         if result.get("claim_id") != claim.claim_id:
             raise ValueError("Qwen evaluation claim ID does not match the submitted claim")
         result["evaluation_id"] = str(uuid.uuid4())
@@ -2781,6 +2798,7 @@ def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: S
 
     repo_path_str = project.repository_path
     raw_request = task.raw_request
+    project_id = project.project_id
     db.rollback()  # Release read transaction before slow filesystem/LLM operations.
 
     def _record_failure_state(failed_state: str, primary_error: str) -> None:
@@ -2819,7 +2837,7 @@ def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: S
         }
 
     try:
-        review_markdown = generate_qwen_review(raw_request, repo_context)
+        review_markdown = generate_qwen_review(raw_request, repo_context, project_id=project_id, task_id=task_id)
     except ReviewGenerationError as exc:
         _record_failure_state("REVIEW_FAILED", str(exc))
         raise HTTPException(502, str(exc)) from exc
@@ -3041,7 +3059,8 @@ async def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     ).order_by(RequirementsReview.version_no.desc())).first()
     if review:
         try:
-            docs = await generate_project_documents_with_ollama(review.review_json)
+            docs = await generate_project_documents_with_ollama(
+                review.review_json, ctx=ModelContext(project_id=task.project_id, task_id=task.task_id))
         except Exception as exc:
             raise HTTPException(502, f"Qwen project-document generation failed: {exc}") from exc
     else:

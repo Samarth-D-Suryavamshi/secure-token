@@ -85,10 +85,12 @@ def _core_task(project_id: str, user_id: str) -> dict:
         db.flush()
         db.add(CriterionEvaluation(evaluation_run_id=run.evaluation_run_id, criterion_id=criterion.criterion_id,
                                    result_status="FAIL", evidence_json={"deterministic": True, "check": "schema"}))
-        central = ModelCall(execution_id=execution.execution_id, provider_id="central-demo", model_id="demo-large",
+        central = ModelCall(project_id=task.project_id, task_id=task.task_id, stage="IMPLEMENTATION",
+                            status="SUCCEEDED", execution_id=execution.execution_id, provider_id="central-demo", model_id="demo-large",
                             execution_class="CENTRAL", request_hash="1" * 64, raw_usage_json={"input": 40000},
                             started_at=now - timedelta(hours=2))
-        local = ModelCall(execution_id=execution.execution_id, provider_id="ollama", model_id="qwen3:4b",
+        local = ModelCall(project_id=task.project_id, task_id=task.task_id, stage="IMPLEMENTATION",
+                          status="SUCCEEDED", execution_id=execution.execution_id, provider_id="ollama", model_id="qwen3:4b",
                           execution_class="LOCAL", request_hash="2" * 64, started_at=now - timedelta(hours=2))
         db.add_all([central, local])
         db.flush()

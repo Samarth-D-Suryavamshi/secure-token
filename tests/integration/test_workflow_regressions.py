@@ -25,7 +25,7 @@ def new_task(workspace, request="Add input validation"):
 
 
 def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
-    async def passing(requirement, _manifest, _evidence):
+    async def passing(requirement, _manifest, _evidence, **_kwargs):
         return {"model": "stub", "results": [
             {"criterion_code": c["criterion_code"], "status": "PASS", "reason": "Looks complete to me.", "evidence_paths": []}
             for c in requirement["criteria"]
@@ -47,7 +47,7 @@ def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
 
 def test_first_review_version_can_be_handed_off_once_per_task(tmp_path, monkeypatch):
     monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=300.0: {"response": "## Review"})
+                        lambda self, prompt, model, timeout_seconds=300.0, **_k: {"response": "## Review"})
     (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
     (tmp_path / "binary.bin").write_bytes(b"\x00\x01")
     (tmp_path / "secret.py").write_text("api_key = 'value'\n", encoding="utf-8")
@@ -84,7 +84,7 @@ def test_new_accepted_review_supersedes_the_old_handoff(tmp_path, monkeypatch):
             "scope_out", "constraints", "assumptions", "proposed_flow", "open_questions")}
         return {"title": "T", "acceptance_criteria": [uuid4().hex], **empty}
 
-    async def documents(_review):
+    async def documents(_review, **_kwargs):
         return [{"document_type": "PRD", "content_markdown": "# Scope"}]
 
     monkeypatch.setattr(main, "_web_recommendation_sources", no_web)

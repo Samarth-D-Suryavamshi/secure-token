@@ -411,3 +411,15 @@ def test_reconciliation_detects_ledger_drift_and_negative_reserve_is_impossible(
         with pytest.raises(IntegrityError, match="ck_pool_reserve_non_negative"):
             db.execute(text("UPDATE pool_reserve SET balance = -0.000001 WHERE reserve_id = :r"),
                        {"r": tenant.reserve_id})
+
+
+def test_two_person_review_keeps_an_independent_senior_for_escalation():
+    """Regression: the second slot used to draw from all reviewer roles, so random id ordering could put
+    both seniors on a claim and leave a conflict escalation with no independent senior (claim stranded)."""
+    for index in range(8):  # ids are random per tenant; eight orderings make the old behaviour fail reliably
+        tenant = make_tenant(f"SeniorSpare{index}", monthly_limit=Decimal("1.0"))
+        claim = file_claim(tenant)
+        view = tenant.run(service.get_claim, "admin", claim["claim_id"])
+        roles = {name: a for name, a in tenant.actors.items()}
+        seniors = {roles["senior1"].user_id, roles["senior2"].user_id}
+        assert len(seniors & set(view["assigned_reviewers"])) == 1

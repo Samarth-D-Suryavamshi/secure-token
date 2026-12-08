@@ -32,19 +32,63 @@ FROZEN_TABLES = (
     "claim_appeal", "investigation", "finding", "pricing_schedule", "pricing_rate", "calculation",
     "calculation_line", "insurance_pool", "pool_ledger_entry", "wallet", "wallet_ledger_entry",
 )
+# Tables whose ORM shape later evolved in ways that reference tables created by later revisions
+# (d8b4f1a2c3e5 extends model_call/token_usage_snapshot in place). Their shape *at this revision*
+# is frozen literally here, so the base never depends on the live ORM for them.
+HISTORICAL_DDL = {
+    "model_call": (
+        "CREATE TABLE model_call (model_call_id VARCHAR(36) NOT NULL, execution_id VARCHAR(36) NOT NULL, "
+        "provider_id VARCHAR(64) NOT NULL, model_id VARCHAR(128) NOT NULL, execution_class VARCHAR(16) NOT NULL, "
+        "request_hash VARCHAR(64) NOT NULL, response_hash VARCHAR(64), raw_usage_json JSON, "
+        "started_at TIMESTAMP WITH TIME ZONE NOT NULL, latency_ms INTEGER, PRIMARY KEY (model_call_id), "
+        "FOREIGN KEY(execution_id) REFERENCES workflow_execution (execution_id))"
+    ),
+    "token_usage_snapshot": (
+        "CREATE TABLE token_usage_snapshot (usage_id VARCHAR(36) NOT NULL, model_call_id VARCHAR(36) NOT NULL, "
+        "usage_status VARCHAR(16) NOT NULL, usage_provenance VARCHAR(32) NOT NULL, input_tokens BIGINT, "
+        "output_tokens BIGINT, total_tokens BIGINT, breakdown_json JSON NOT NULL, normalization_version VARCHAR(32) NOT NULL, "
+        "PRIMARY KEY (usage_id), FOREIGN KEY(model_call_id) REFERENCES model_call (model_call_id))"
+    ),
+}
+
+
 def _frozen_metadata_tables():
     from src.st_app.models import Base
 
     return [Base.metadata.tables[name] for name in FROZEN_TABLES if name in Base.metadata.tables]
 
 
+def _phases():
+    """(tables before the historical DDL, tables after it that reference the historical tables)."""
+    tables = _frozen_metadata_tables()
+    blocked = set(HISTORICAL_DDL)
+    changed = True
+    while changed:  # transitively defer tables that reference a historical table
+        changed = False
+        for table in tables:
+            if table.name not in blocked and any(fk.column.table.name in blocked for fk in table.foreign_keys):
+                blocked.add(table.name)
+                changed = True
+    before = [t for t in tables if t.name not in blocked]
+    after = [t for t in tables if t.name in blocked and t.name not in HISTORICAL_DDL]
+    return before, after
+
+
 def upgrade() -> None:
     from src.st_app.models import Base
 
-    Base.metadata.create_all(bind=op.get_bind(), tables=_frozen_metadata_tables())
+    before, after = _phases()
+    Base.metadata.create_all(bind=op.get_bind(), tables=before)
+    for statement in HISTORICAL_DDL.values():
+        op.execute(statement)
+    Base.metadata.create_all(bind=op.get_bind(), tables=after)
 
 
 def downgrade() -> None:
     from src.st_app.models import Base
 
-    Base.metadata.drop_all(bind=op.get_bind(), tables=_frozen_metadata_tables())
+    before, after = _phases()
+    Base.metadata.drop_all(bind=op.get_bind(), tables=after)
+    for name in reversed(list(HISTORICAL_DDL)):
+        op.execute(f"DROP TABLE {name}")
+    Base.metadata.drop_all(bind=op.get_bind(), tables=before)
