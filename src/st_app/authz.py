@@ -126,13 +126,18 @@ def _resolve_param(db: Session, name: str, value: str) -> tuple[str | None, str 
     if name == "memory_id":
         memory = db.get(MemoryEntry, value)
         return (memory.project_id, None) if memory else (None, None)
+    if name == "context_packet_id":
+        from .context_models import ContextPacket
+        packet = db.get(ContextPacket, value)
+        return _task_project(db, packet.task_id) if packet else (None, None)
     if name == "item_id":
         item = db.get(ProjectContextItem, value)
         return (item.project_id, None) if item else (None, None)
     return (None, None)
 
 
-RESOLVABLE = ("project_id", "task_id", "review_id", "version_id", "question_id", "memory_id", "item_id")
+RESOLVABLE = ("project_id", "task_id", "review_id", "version_id", "question_id", "memory_id", "item_id",
+              "context_packet_id")
 
 
 async def _json_body(request: Request) -> dict:

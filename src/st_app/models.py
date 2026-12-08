@@ -286,14 +286,25 @@ class ContextSnapshotItem(Base):
 class MemoryEntry(Base):
     __tablename__ = "memory_entry"
     memory_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
-    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    project_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("project.project_id"))
+    content: Mapped[str] = mapped_column(Text, nullable=False)  # legacy/current text; versions hold history
     selection_status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
+    scope: Mapped[str] = mapped_column(String(8), nullable=False, default="PROJECT")
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    memory_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="PROJECT_FACT")
+    subject_key: Mapped[str | None] = mapped_column(String(160))
+    current_version_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("memory_version.memory_version_id", use_alter=True, name="fk_memory_current_version", deferrable=True, initially="DEFERRED"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     conflict_status: Mapped[str] = mapped_column(String(16), default="NONE")
     conflict_reason: Mapped[str | None] = mapped_column(Text)
     superseded_by_memory_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("memory_entry.memory_id"))
-    __table_args__ = (CheckConstraint("conflict_status IN ('NONE','CONFLICTING','REJECTED_CONFLICT')"),)
+    __table_args__ = (
+        CheckConstraint("conflict_status IN ('NONE','CONFLICTING','REJECTED_CONFLICT')"),
+        CheckConstraint("scope IN ('PROJECT','PRIVATE')", name="ck_memory_scope"),
+        CheckConstraint("(scope = 'PRIVATE' AND project_id IS NULL AND owner_user_id IS NOT NULL) "
+                        "OR (scope = 'PROJECT' AND project_id IS NOT NULL)", name="ck_memory_scope_shape"),
+    )
 
 
 class ProjectSnapshot(Base):
@@ -741,3 +752,4 @@ from .identity_models import *  # noqa: E402,F401,F403  (register identity table
 from .core_pool_models import *  # noqa: E402,F401,F403  (register Core-side Pool boundary tables)
 from .pool.models import *  # noqa: E402,F401,F403  (register provider tenant tables)
 from .telemetry_models import *  # noqa: E402,F401,F403  (model registry, routing policy, route decisions)
+from .context_models import *  # noqa: E402,F401,F403  (blob store, index, memory versions, retrieval)

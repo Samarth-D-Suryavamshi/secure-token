@@ -31,6 +31,7 @@ from .database import get_db, verify_migrations
 from .evaluation import evaluate_execution
 from .insurance import MODEL as INSURANCE_LLM_MODEL
 from .insurance import apply_advisory_gates, evaluate_with_ollama
+from .context_routes import router as context_router
 from .telemetry_routes import router as telemetry_router
 from .core_llm import (
     ModelContext,
@@ -187,6 +188,7 @@ app.include_router(identity_router)
 app.include_router(pool_router)
 app.include_router(core_pool_router)
 app.include_router(telemetry_router)
+app.include_router(context_router)
 
 
 app.add_middleware(

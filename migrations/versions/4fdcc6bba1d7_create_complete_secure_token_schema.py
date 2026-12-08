@@ -49,6 +49,15 @@ HISTORICAL_DDL = {
         "output_tokens BIGINT, total_tokens BIGINT, breakdown_json JSON NOT NULL, normalization_version VARCHAR(32) NOT NULL, "
         "PRIMARY KEY (usage_id), FOREIGN KEY(model_call_id) REFERENCES model_call (model_call_id))"
     ),
+    # f2a9c4d6e810 adds scope/owner/kind/subject/version columns in place.
+    "memory_entry": (
+        "CREATE TABLE memory_entry (memory_id VARCHAR(36) NOT NULL, project_id VARCHAR(36) NOT NULL, "
+        "content TEXT NOT NULL, selection_status VARCHAR(32) NOT NULL, valid_from TIMESTAMP WITH TIME ZONE NOT NULL, "
+        "conflict_status VARCHAR(16) NOT NULL, conflict_reason TEXT, superseded_by_memory_id VARCHAR(36), "
+        "PRIMARY KEY (memory_id), CHECK (conflict_status IN ('NONE','CONFLICTING','REJECTED_CONFLICT')), "
+        "FOREIGN KEY(project_id) REFERENCES project (project_id), "
+        "FOREIGN KEY(superseded_by_memory_id) REFERENCES memory_entry (memory_id))"
+    ),
 }
 
 

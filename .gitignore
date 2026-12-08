@@ -21,3 +21,4 @@ data/
 pytest-result.txt
 
 .kilo/
+.st_blobs/
