@@ -83,6 +83,24 @@ def snapshot_items(root):
     return items
 
 
+def accept_selected_artifacts(db, task_id: str, user_id: str) -> list[str]:
+    """Run the child-07 flow (deterministic selection, accept manifest, generate, accept) so the harness gate passes."""
+    from src.st_app import artifacts as art
+    from src.st_app.artifact_models import ArtifactDecisionItem
+
+    manifest = art.propose_manifest(db, task_id, user_id=user_id)
+    art.accept_manifest(db, manifest.manifest_id, user_id=user_id, role="OWNER",
+                        manifest_hash=art.manifest_view(db, manifest)["manifest_hash"])
+    selected = []
+    for item in db.scalars(select(ArtifactDecisionItem).where(ArtifactDecisionItem.manifest_id == manifest.manifest_id,
+                                                              ArtifactDecisionItem.decision == "GENERATE")).all():
+        artifact = art.generate_artifact(db, item, user_id=user_id)
+        art.accept_artifact(db, artifact, user_id=user_id, role="OWNER", content_hash=artifact.content_hash)
+        selected.append(item.artifact_type)
+    db.commit()
+    return sorted(selected)
+
+
 @pytest.fixture
 def ctx(tmp_path):
     make_repo(tmp_path)
@@ -113,6 +131,7 @@ def ctx(tmp_path):
                                manifest_json=manifest, status="APPROVED", manifest_hash=manifest_hash(manifest),
                                approved_by_user_id=owner_id, approved_at=utcnow()))
         db.commit()
+        accept_selected_artifacts(db, task.task_id, owner_id)
         yield {"root": tmp_path, "owner": owner_id, "project_id": project.project_id, "task_id": task.task_id}
 
 

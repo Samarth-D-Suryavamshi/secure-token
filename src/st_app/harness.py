@@ -344,6 +344,11 @@ def create_plan(db: Session, task_id: str, specs: list[TaskSpec], *, created_by_
         raise HarnessError("REQUIREMENT_NOT_APPROVED", "an approved R2 requirement version is required")
     if snapshot is None:
         raise HarnessError("SNAPSHOT_NOT_APPROVED", "an approved, current PRE snapshot is required")
+    from .artifacts import handoff_problems
+
+    artifact_problems = handoff_problems(db, task_id, version.requirement_version_id)
+    if artifact_problems:  # child 07: every selected artifact accepted and current before harness handoff
+        raise HarnessError("ARTIFACTS_NOT_ACCEPTED", ", ".join(artifact_problems))
     budget = {k: v * max(1, len(specs)) for k, v in DEFAULT_TASK_BUDGET.items()}
     budget = {k: int(v / (1 - RESERVE_RATIO)) if k != "wall_clock_seconds" else v for k, v in budget.items()}
     if plan_budget:

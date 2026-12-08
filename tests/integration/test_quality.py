@@ -36,6 +36,15 @@ def add_criterion(ctx, code, criticality):
                                .where(Requirement.task_id == ctx["task_id"]))
         db.add(AcceptanceCriterion(requirement_version_id=version_id, criterion_code=code,
                                    description=f"{code} behaviour", criticality=criticality))
+        db.flush()
+        from src.st_app import artifacts as art
+        from src.st_app.artifact_models import GeneratedArtifact
+
+        art.refresh_staleness(db, ctx["task_id"])  # the contract changed: AC-referencing artifacts are regenerated
+        for stale in db.scalars(select(GeneratedArtifact).where(GeneratedArtifact.task_id == ctx["task_id"],
+                                                                GeneratedArtifact.status == "STALE")).all():
+            fresh = art.regenerate(db, stale, user_id=ctx["owner"], reason=f"{code} added")
+            art.accept_artifact(db, fresh, user_id=ctx["owner"], role="OWNER", content_hash=fresh.content_hash)
         db.commit()
 
 
@@ -50,8 +59,7 @@ def to_review(db, ctx, exit_code=0):
 
 def test_deterministic_pass_and_missing_evidence_is_never_pass(ctx):
     add_criterion(ctx, "AC-2", "NORMAL")
-    make_plan(ctx, [impl("a", ctx["owner"], "src/auth.py", acceptance_criteria=("AC-1", "AC-2"))
-                    if False else h.TaskSpec(task_key="a", title="a", task_type="IMPLEMENTATION", role="IMPLEMENTER",
+    make_plan(ctx, [h.TaskSpec(task_key="a", title="a", task_type="IMPLEMENTATION", role="IMPLEMENTER",
                                              objective="x", owner_id=ctx["owner"], write_paths=("src/auth.py",),
                                              allowed_tools=("read_file", "apply_patch"), acceptance_criteria=("AC-1", "AC-2"),
                                              verification={"command": "pytest", "criteria": ["AC-1"]})])

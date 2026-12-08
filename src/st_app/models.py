@@ -770,3 +770,4 @@ from .context_models import *  # noqa: E402,F401,F403  (blob store, index, memor
 from .harness_models import *  # noqa: E402,F401,F403  (execution plans, plan tasks, locks, agent runs, handoffs)
 from .quality_models import *  # noqa: E402,F401,F403  (evaluation matrix, failures, corrections, benchmark)
 from .review_models import *  # noqa: E402,F401,F403  (child 06 review decisions)
+from .artifact_models import *  # noqa: E402,F401,F403  (child 07 selective artifacts)
