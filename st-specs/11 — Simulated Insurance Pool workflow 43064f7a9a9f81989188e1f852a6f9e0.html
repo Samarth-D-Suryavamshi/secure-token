@@ -1,0 +1,854 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>11 — Simulated Insurance Pool workflow</title><meta name="data-notion-page-icon" content="🏦"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%8F%A6%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-8198-9188-e1f852a6f9e0" class="page sans" data-notion-page-icon="🏦"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🏦"></span></div><h1 class="page-title" dir="auto">11 — Simulated Insurance Pool workflow</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-8127-a0e9-d519a0e68142" class="" dir="auto">Demonstrate an isolated simulated claim/ledger workflow using evidence exported from ST Core. This is not ST&#x27;s primary objective.</p><h2 id="43064f7a-9a9f-8145-8d31-d5b670674b3b" class="" dir="auto">FINALIZED boundary</h2><p id="43064f7a-9a9f-81d6-8230-d5fc4ac41225" class="" dir="auto">Pool receives bounded read-only Core evidence. Pool cannot alter Core outcomes or requirement baselines. Claims/wallets/settlements are visibly simulated. No real money, provider refunds, underwriting or insurance. LLM evaluation is advisory and cannot approve or settle a claim. Core token accounting is authoritative; user-submitted token counts are unverified.</p><h2 id="43064f7a-9a9f-815e-abe6-da803aa911bd" class="" dir="auto">Current repository behavior — corrected 2026-12-08</h2><p id="43064f7a-9a9f-8124-b659-df3d2b058d39" class="" dir="auto">The previous paragraph described the wrong repository and is superseded. The authoritative repository is <a href="https://github.com/Samarth-D-Suryavamshi/secure-token">Samarth-D-Suryavamshi/secure-token</a>, default branch <code>main</code>, latest observed commit <code><a href="https://github.com/Samarth-D-Suryavamshi/secure-token/commit/2e7018ad689f731a26cc9d143830a559d5a03e16">2e7018ad689f731a26cc9d143830a559d5a03e16</a></code>. The actual project uses PostgreSQL, not the SQLite-only baseline previously described. Repository development history documents claims, investigations/findings, simulated settlement and ledger workflows, including idempotency fixes and payout locking. Remaining pool gaps are the bounded read-only Core evidence export, policy/calculation completeness and append-only appeal/reversal verification. See child 01 for the repository audit.</p><h2 id="43064f7a-9a9f-81cb-aaf8-d565103ca16e" class="" dir="auto">Workflow</h2><p id="43064f7a-9a9f-813f-be96-f94b619cc56d" class="" dir="auto">Claim submitted → verify user/project/task → freeze evidence refs → eligibility against versioned simulation policy → validate evidence/usage provenance → open investigation if needed → retrieve requirement/snapshot/calls/changes/evaluation/tests → create findings (MODEL/USER/TOOLING/CONTEXT/UNKNOWN) → calculate only with verifiable usage and configured policy → human review → simulated settlement with paired ledger entries/idempotency → appeal as new review with append-only reversal/adjustment → close with reason/evidence.</p><h2 id="43064f7a-9a9f-81f8-b0e7-d568a481969a" class="" dir="auto">States</h2><p id="43064f7a-9a9f-81b4-8ef8-ec20941b993d" class="" dir="auto">SUBMITTED → EVIDENCE_PENDING / ELIGIBILITY_REVIEW → INVESTIGATION_OPEN (conditional) → CALCULATION_READY → MANUAL_REVIEW → APPROVED / PARTIALLY_APPROVED / REJECTED / WITHHELD → SETTLED_SIMULATED / CLOSED. Appeal has separate states.</p><h2 id="43064f7a-9a9f-8158-90b7-c9a2dfed70a1" class="" dir="auto">Edge cases</h2><p id="43064f7a-9a9f-81b8-94a3-c6140cc15aec" class="" dir="auto">Duplicate claim; task missing; unauthorized claimant; missing/altered evidence; NULL usage; local/central mixed; multiple failed attempts; requirement changed; task PASS but dissatisfaction raised; partial output; evaluator error; contradictory evidence; expired policy; missing pricing schedule; insufficient pool; concurrent settlement; duplicate idempotency key; post-settlement appeal; reversal; fraud-like pattern; Core unavailable.</p><h2 id="43064f7a-9a9f-8178-903f-c756f339b1b7" class="" dir="auto">Data integrity</h2><p id="43064f7a-9a9f-8161-9549-dfeae6c82ae1" class="" dir="auto">Use policy_version, claim, claim_execution_link, claim_interaction, pool_investigation/finding/evidence, pricing_schedule/rate, calculation/line, insurance_pool, wallet, append-only ledgers and audit events. Enforce simulated=true, exact decimal money, immutable pricing versions, idempotency and audit. Reconcile existing SQLite tables with Schema v2.0; do not claim parity.</p><h2 id="43064f7a-9a9f-81fa-898d-c439b97344a1" class="" dir="auto">Acceptance criteria</h2><ul id="43064f7a-9a9f-8137-b111-fddc76e3e3f5" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Claim references existing authorized task/evidence.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81fd-981f-e6483b03a65f" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Evidence immutable/versioned/read-only from Core.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-811d-9842-d58b7817fafb" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Missing usage never fabricated; policy blocks/limits calculation.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8161-b291-dae89c465857" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">LLM recommendation advisory; human review explicit.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81b3-853c-eecd8d4400e5" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Every value visibly simulated.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-813e-915a-e00c55995e5f" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Duplicate settlement idempotent.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81f0-b37b-ccdc17c43a5b" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Appeals append ledger entries; no ledger deletion/update.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8177-bfa4-eb1eb6ea18df" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Pool cannot mutate Core outcome/token metrics.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-8117-9667-e90fb6d9668c" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-81ed-b8c0-fb200bd5b299" class="" dir="auto">INS-01 eligibility; INS-02 claim windows; INS-03 exclusions; INS-04 compensation multipliers; INS-05 missing usage; INS-06 manual-review triggers; INS-07 appeal window. Keep experimental values configurable.</p><h2 id="43064f7a-9a9f-810e-a1a2-c7d7a9c1ad74" class="" dir="auto">Repository correction — 2026-12-08</h2><p id="43064f7a-9a9f-8161-82a2-def25c51d220" class="" dir="auto">The prior &quot;Current repository behavior observed&quot; paragraph above refers to the wrong repository and is superseded. The authoritative codebase is <a href="https://github.com/Samarth-D-Suryavamshi/secure-token">Samarth-D-Suryavamshi/secure-token</a>, default branch <code>main</code>, latest observed commit <code><a href="https://github.com/Samarth-D-Suryavamshi/secure-token/commit/2e7018ad689f731a26cc9d143830a559d5a03e16">2e7018ad689f731a26cc9d143830a559d5a03e16</a></code>.</p><p id="43064f7a-9a9f-81f7-9c00-df8508a09861" class="" dir="auto">The actual repository uses PostgreSQL, not the SQLite-only baseline previously described. It contains claims, investigations/findings, simulated settlement and ledger workflows, plus later fixes for settlement idempotency, appeal replay and payout locking. Reconcile remaining insurance requirements against this repository and the bounded Core evidence-export contract; do not use the old repository description as implementation evidence.</p><h2 id="43064f7a-9a9f-814b-af53-faa28419d061" class="" dir="auto">FINAL INSURANCE SIMULATION DECISIONS — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-8187-99d9-cf446909f7b7" class="" dir="auto">Purpose and boundary</h3><p id="43064f7a-9a9f-8170-9499-fc512646d57c" class="" dir="auto">Insurance Pool is a secondary demonstration of evidence-backed compensation for a failed AI task. It is not real insurance, underwriting, a payment system or the primary ST value proposition. Core remains authoritative for requirements, snapshots, model-call telemetry, task outcome and evaluation. Pool receives an immutable, bounded evidence export and cannot mutate Core.</p><h3 id="43064f7a-9a9f-81fe-bdcb-f72eb7992a10" class="" dir="auto">Evidence export contract</h3><p id="43064f7a-9a9f-8108-83f1-c7bf75aa91be" class="" dir="auto">Core creates a versioned export containing project/task IDs, claimant identity reference, approved requirement hash, PRE/POST snapshot hashes, task execution state, changed-file manifest, AC results, deterministic test evidence refs/hashes, failure classification and verified token usage split by provider/locality/status. Exclude source code, prompts, secrets, private memory and unrelated project data by default. Each export has export_id, schema_version, created_at, evidence_hash, signature/HMAC or server-side integrity proof, allowed recipient and expiry. Pool verifies ownership, authorization, hash and expiry before claim creation. Do not trust user-submitted token counts.</p><h3 id="43064f7a-9a9f-81c6-8311-cb235d1a3488" class="" dir="auto">Policy decisions</h3><ul id="43064f7a-9a9f-8141-99a4-efca0f0836d8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All policy rules are versioned and immutable once a claim references them.</li></ul><ul id="43064f7a-9a9f-8149-8669-db52e73837a1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Eligible event: task reached execution and has an evidence-backed failure or materially incomplete result against an approved requirement. Mere dissatisfaction without evidence opens review, not automatic compensation.</li></ul><ul id="43064f7a-9a9f-8183-a3b7-fd845a200a65" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Exclusions: user changed requirement after approval; invalid/stale baseline; unauthorized repository or malicious input; missing/altered evidence; user cancelled before execution; external provider outage unless policy explicitly covers it; unsupported local usage with no verifiable evidence; duplicate claim; intentional misuse.</li></ul><ul id="43064f7a-9a9f-81b8-97ca-d9d356fd1596" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Usage measurement: only verified central billable tokens are eligible for token-based compensation. Local usage is displayed separately and excluded from central-token payout formula unless a future policy explicitly includes it. ESTIMATED/UNAVAILABLE usage cannot be silently treated as actual; route to manual review or a zero/limited policy outcome.</li></ul><ul id="43064f7a-9a9f-814a-b48e-f6c353d47734" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claim categories: A eligible verified system failure; B conditional/partial evidence or mixed causes; C ineligible. Category is provisional until human review.</li></ul><ul id="43064f7a-9a9f-817d-8ae9-fc20b2c171b3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No real currency or actual funds. Use integer demo credits or exact Decimal units labelled SIMULATED_CREDITS; never floating-point money.</li></ul><h3 id="43064f7a-9a9f-8134-8ddb-f2e165ab7d24" class="" dir="auto">Calculation and settlement</h3><ul id="43064f7a-9a9f-81f8-b754-e3ac953b7bbe" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Calculation is deterministic from immutable policy version, verified evidence and pricing schedule.</li></ul><ul id="43064f7a-9a9f-81cc-b922-d57f79992ede" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Store calculation lines with input refs, formula/version, quantity, rate, cap, exclusions and rounded result.</li></ul><ul id="43064f7a-9a9f-815c-b590-c3ebb30df785" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human reviewer approves/rejects/adjusts with reason. LLM may summarize evidence but cannot determine eligibility, set payout or settle.</li></ul><ul id="43064f7a-9a9f-8183-b1e1-fa06fb016977" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Simulated settlement uses one DB transaction and idempotency key; create paired wallet and pool ledger entries; enforce nonnegative reserve and row lock on pool balance.</li></ul><ul id="43064f7a-9a9f-81ea-8ae3-dea6deb53933" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Ledger is append-only. Reversal/appeal creates compensating entries, never edits/deletes prior settlement.</li></ul><ul id="43064f7a-9a9f-8199-98cc-e843c04a3b2e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Insufficient simulated pool reserve blocks or partially settles according to policy; no negative balance.</li></ul><ul id="43064f7a-9a9f-81b1-9ecd-e012841bed67" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeals create a new review linked to original claim and evidence version; prior decisions remain immutable.</li></ul><h3 id="43064f7a-9a9f-8185-8eeb-f331ac5a3868" class="" dir="auto">State machine</h3><p id="43064f7a-9a9f-81f7-87ab-f03b60e8882a" class="" dir="auto">SUBMITTED → EVIDENCE_VALIDATION → ELIGIBILITY_REVIEW → INVESTIGATION_OPEN (conditional) → CALCULATION_READY → MANUAL_REVIEW → APPROVED / PARTIALLY_APPROVED / REJECTED / WITHHELD → SETTLED_SIMULATED / CLOSED. Appeals: APPEAL_SUBMITTED → APPEAL_REVIEW → APPEAL_UPHELD / APPEAL_CHANGED → ADJUSTMENT_SETTLED_SIMULATED / CLOSED. Duplicate/invalid claims go to DUPLICATE or REJECTED with reason.</p><h3 id="43064f7a-9a9f-816e-a56f-e1399bf09dc7" class="" dir="auto">Data and acceptance</h3><p id="43064f7a-9a9f-8187-83e8-e51a42b648d2" class="" dir="auto">Keep claim, policy_version, evidence_export, claim_evidence, investigation, finding, calculation, calculation_line, pricing_schedule, pool, wallet, pool_ledger_entry, wallet_ledger_entry and audit_event. Verify evidence export before claim; freeze exact evidence; duplicate idempotency returns existing claim; settlement idempotent and transactional; no Core write access from Pool; appeals are append-only; every UI label says SIMULATED.</p><h2 id="43064f7a-9a9f-81f4-82cc-cea49eb22bf9" class="" dir="auto">FINAL SIMULATED POOL POLICY AND EVIDENCE CONTRACT</h2><h3 id="43064f7a-9a9f-8174-a918-d6a25be01201" class="" dir="auto">Separation boundary</h3><ul id="43064f7a-9a9f-81c1-b0fe-c65e57202ec3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Core owns tasks, requirement versions, snapshots, model calls, token usage, evaluations, failure investigations and evidence.</li></ul><ul id="43064f7a-9a9f-8135-8177-c571d9cb7ca1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool receives only a signed, immutable Core Evidence Export. It has no direct write access to Core and no query permission to arbitrary Core tables.</li></ul><ul id="43064f7a-9a9f-8105-a7ed-debf5db565fd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool is a simulation only. All claim, policy, pool, wallet, calculation and ledger rows require <code>is_simulated=TRUE</code> DB constraint. UI labels every amount SIMULATED_CREDITS.</li></ul><ul id="43064f7a-9a9f-8191-9f42-e2fcfac98126" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No real money, provider refunds, underwriting, bank integration, paid premium or production insurance promise.</li></ul><h3 id="43064f7a-9a9f-8179-98ed-d42ca6314e6f" class="" dir="auto">Claim eligibility</h3><ul id="43064f7a-9a9f-817f-a432-fdc4a7a930bd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claim may be created only by the authenticated task owner or authorized project OWNER/ADMIN on behalf of owner with recorded reason.</li></ul><ul id="43064f7a-9a9f-81de-99b0-df7108f70c35" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One claim per task + policy version + claimant intent idempotency key; duplicate submission returns existing claim.</li></ul><ul id="43064f7a-9a9f-8186-a5ba-f9a21d4a9322" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Eligible candidate: execution reached RUNNING, exact R2 and PRE snapshot were valid, post evidence exists, at least one mandatory/critical AC failed or system-attributable failure is supported.</li></ul><ul id="43064f7a-9a9f-819b-8d5e-c7cda1550e5d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Conditional: mixed causes, partial evidence, provider usage missing, or noncritical failure; route to human review.</li></ul><ul id="43064f7a-9a9f-8119-a0cb-d30637902935" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Ineligible: user cancelled before execution, requirement changed after execution without new baseline, unauthorized/malicious input, stale/corrupt snapshot, duplicate claim, altered export, no verifiable loss or unsupported usage.</li></ul><ul id="43064f7a-9a9f-8159-8d15-c77966765fa0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Mere dissatisfaction opens evaluation/review; it is not automatic compensation.</li></ul><h3 id="43064f7a-9a9f-81c2-934f-e116cf3e8ad9" class="" dir="auto">Export payload</h3><p id="43064f7a-9a9f-81c3-91b8-f917c3a86df0" class="" dir="auto">Only include task/execution IDs, claimant user ref, approved requirement hash, PRE/POST snapshot hashes, AC statuses, deterministic evidence refs/hashes, failure investigation summary/status, model call IDs, verified central token usage and pricing version refs. Exclude source code, raw prompts, raw responses, private memory, secrets, other project tasks and unrelated user data unless specifically required and approved by OWNER.<br/>Export has schema version, expiry, evidence hash, server signature/HMAC, creator and intended Pool recipient. Pool validates claimant authorization, project membership at export time, signature/hash/expiry and duplicate status.</p><h3 id="43064f7a-9a9f-815f-8699-c30c868da98d" class="" dir="auto">Calculation and ledger</h3><ul id="43064f7a-9a9f-817c-9cbc-d397004c9ec8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use deterministic versioned policy and pricing schedule. LLM may summarize evidence but cannot determine eligibility, calculate amount, approve, reject or settle.</li></ul><ul id="43064f7a-9a9f-814b-8bb5-e2d9dc4c488d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Formula: eligible verified central tokens by category × historical rate per million × policy multiplier, then apply deductible and cap. All values Decimal, explicit rounding HALF_EVEN to 6 decimal places. Cached tokens are charged according to provider-reported billable semantics; local tokens excluded by default.</li></ul><ul id="43064f7a-9a9f-81ca-ac7a-ef542688f398" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Missing/estimated token usage never becomes zero or verified. It routes to MANUAL_REVIEW; policy outcome may be no calculation.</li></ul><ul id="43064f7a-9a9f-81aa-a31d-c31d8668d82c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Calculation line stores model_call, usage snapshot, provider/model, rate ID, eligible quantity, rate, multiplier, raw amount, adjustment, final amount and formula version.</li></ul><ul id="43064f7a-9a9f-81e3-9337-f0ebf52f1602" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human reviewer must approve exact calculation hash. Adjustments require reason and new calculation version.</li></ul><ul id="43064f7a-9a9f-817c-9d4c-e48506149478" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Settlement is one PostgreSQL transaction: lock pool row FOR UPDATE, check available reserve, insert pool payout and wallet credit with distinct idempotency keys, update cached balances, append audit event. If insufficient reserve, BLOCKED; never negative balance.</li></ul><ul id="43064f7a-9a9f-816e-b64b-d262a8df7ab3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Repeated settlement with same idempotency key returns original result. Reversal/appeal appends compensating ledger rows; never edit/delete original.</li></ul><ul id="43064f7a-9a9f-819b-87eb-cd5718e67545" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Wallet balance is a cached projection; ledger is source of truth and reconciliation must prove equality.</li></ul><h3 id="43064f7a-9a9f-81ed-93b3-fe812a822ad1" class="" dir="auto">Claim states and appeals</h3><p id="43064f7a-9a9f-8142-a5a7-f9f4d279287b" class="" dir="auto">SUBMITTED → EVIDENCE_VALIDATION → ELIGIBILITY_REVIEW → INVESTIGATING (if conditional) → CALCULATION_READY → MANUAL_REVIEW → APPROVED / PARTIALLY_APPROVED / REJECTED / WITHHELD → SETTLED_SIMULATED / CLOSED.<br/>Appeal: APPEAL_SUBMITTED → APPEAL_REVIEW → APPEAL_UPHELD / APPEAL_CHANGED → ADJUSTMENT_SETTLED_SIMULATED / CLOSED.<br/>Every transition stores actor, prior state, next state, policy version, evidence hash, reason and timestamp. Claim decisions are immutable; new decision is a successor event.</p><h2 id="43064f7a-9a9f-8171-9451-cbbbfdb06790" class="" dir="auto">LOCKED SIMULATION POLICY VALUES — POLICY V1</h2><ul id="43064f7a-9a9f-8109-a94b-e6b91ddbd674" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claim submission window: 7 calendar days after task reaches terminal state.</li></ul><ul id="43064f7a-9a9f-8182-8f01-fa2c9ab0db36" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal submission window: 7 calendar days after claim decision.</li></ul><ul id="43064f7a-9a9f-8186-998c-cbad9033cb87" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Base conversion: 1 SIM_CREDIT per 1,000 verified central billable tokens.</li></ul><ul id="43064f7a-9a9f-81d9-a095-e97a1986fd43" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Compensation multiplier: 0.50.</li></ul><ul id="43064f7a-9a9f-81cf-85a7-d24f314c73c6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deductible: 0 SIM_CREDITS.</li></ul><ul id="43064f7a-9a9f-8145-893f-db7de98ae319" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Per-claim maximum: 1,000 SIM_CREDITS.</li></ul><ul id="43064f7a-9a9f-8108-8a90-ec19162abcd6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Seeded demo pool reserve: 10,000 SIM_CREDITS. No real funding or external transfers.</li></ul><ul id="43064f7a-9a9f-816e-ad82-e68f497748a9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Formula: min(1,000, eligible_verified_central_tokens / 1,000 × 0.50), rounded down to 6 decimal places.</li></ul><ul id="43064f7a-9a9f-817b-9a62-ed47dfeba6cb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Local tokens are excluded. ESTIMATED, NOT_REPORTED, UNAVAILABLE or INVALID usage cannot generate automatic credits.</li></ul><ul id="43064f7a-9a9f-81c8-b3ff-d1391613c0c9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">User cancellation before any execution is ineligible. A provider failure may be eligible only when the provider reports billable central usage and the investigation supports system/provider causality.</li></ul><ul id="43064f7a-9a9f-817a-b78d-c03ee7a5fa68" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool exhaustion blocks settlement; it does not create negative reserve or IOU. Partial settlement is disabled in policy v1.</li></ul><ul id="43064f7a-9a9f-8185-8ee4-c40a5b902f62" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A claim can be opened only for a verified failed/incomplete execution against the approved R2 and valid PRE snapshot. Mere dissatisfaction routes to evaluation, not automatic compensation.</li></ul><ul id="43064f7a-9a9f-81b5-a8d4-d7b4ba932e0e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">These are simulation constants, versioned in policy_version and labelled SIMULATED throughout UI, API and ledger.</li></ul><h2 id="43064f7a-9a9f-8117-b638-c173f099ffe3" class="" dir="auto">CORE–POOL INTEGRATION CONTRACT — 2026-12-08</h2><h3 id="43064f7a-9a9f-8130-ae8e-ce8175a7868c" class="" dir="auto">Boundary and direction</h3><p id="43064f7a-9a9f-8114-ac1d-decb66b83c9c" class="" dir="auto">Only Core → Pool evidence export is permitted. Pool has no database write path, credentials, service method or event subscription that can mutate Core task, requirement, evaluation, snapshot, member or token-accounting records. Pool calculations use deterministic code and versioned simulation policy.</p><h3 id="43064f7a-9a9f-8169-b7cc-cd7184703afd" class="" dir="auto">Export contract</h3><p id="43064f7a-9a9f-81f4-8ca1-f2103b31854c" class="" dir="auto">Export includes export_id, project/task/execution IDs, terminal outcome, approved requirement hash, PRE/POST snapshot hashes, mandatory/critical AC outcomes, failure taxonomy, verified central billable usage subtotal, usage completeness status, relevant event IDs, evidence hashes, policy version, created_at and signature. Exclude raw prompts, private memory, source code, credentials, provider secrets and unrelated member data.</p><h3 id="43064f7a-9a9f-8139-a2a7-d1c23e3990d8" class="" dir="auto">Settlement integrity</h3><p id="43064f7a-9a9f-81b8-8ec9-c4ec1f6e3b35" class="" dir="auto">Claim intake validates signature, project scope, task terminal status, evidence completeness, claim/appeal windows and policy version. Idempotency key prevents duplicate claim/settlement. Ledger writes and reserve decrement occur atomically. Pool exhaustion blocks settlement; it never creates negative reserve. Simulated credits are not money and cannot leave the demo environment.</p><h3 id="43064f7a-9a9f-819b-b3b0-c9780c0779df" class="" dir="auto">Isolation tests</h3><p id="43064f7a-9a9f-811e-9d71-eab95d0b151a" class="" dir="auto">Prove Pool API cannot call Core mutation services, Pool database role cannot write Core schemas, export contains no prohibited fields, signature tampering is rejected, duplicate settlement is idempotent and no simulated balance is represented as currency.</p><h2 id="43064f7a-9a9f-81c7-afe8-e2a991689cda" class="" dir="auto">AUTHORITATIVE ADDENDUM — EXTERNAL PROVIDER, POOL RBAC AND END-TO-END CLAIMS (2026-12-08)</h2><p id="43064f7a-9a9f-8132-bb05-e64c863473a8" class="" dir="auto"><strong>Supersession:</strong> This addendum is the current design authority for provider tenancy, Pool authorization, claim routing and simulated decision handling. It supersedes any earlier state diagram or wording that sends every valid claim to MANUAL_REVIEW. It does not supersede the simulation-only boundary or the rule that no calculation occurs without an approved, activated simulation rubric.</p><h3 id="43064f7a-9a9f-81ae-9785-e131a7369be8" class="" dir="auto">1. Operating model and trust boundary</h3><p id="43064f7a-9a9f-81b1-a2c3-c48895972927" class="" dir="auto">ST Core and the Insurance Pool Provider are separate security principals and logical tenants.</p><ul id="43064f7a-9a9f-811c-8c16-c77814912930" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ST Core owns project membership, task execution, requirement/snapshot baselines, model calls, token usage and source evidence.</li></ul><ul id="43064f7a-9a9f-81ed-927a-f8838ec684ff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">The external Pool Provider owns its provider organization, provider users, policy versions, reviewer assignments, investigations, claim decisions and simulated Pool ledger.</li></ul><ul id="43064f7a-9a9f-81dc-9ec3-fcfffce8762c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">An ST project OWNER/ADMIN is not automatically a Pool provider administrator, reviewer, auditor or approver.</li></ul><ul id="43064f7a-9a9f-815d-97f3-e756cb2e412c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A Pool provider employee is not an ST project member and receives no access to ST workspace, repository, prompts, private memory, source files or general project dashboard.</li></ul><ul id="43064f7a-9a9f-818d-9bcb-e199ad32fb26" class="bulleted-list" dir="auto"><li style="list-style-type:disc">The integration exchanges a minimal, signed, immutable evidence export and claim status/decision references. It is not a shared database or shared login session.</li></ul><ul id="43064f7a-9a9f-812f-bde6-d3338ec62e1b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider access is tenant-scoped. Every provider-owned row carries provider_org_id. Every ST-originated claim also carries source_project_id and export_id as opaque references, not as permission to query Core.</li></ul><ul id="43064f7a-9a9f-8161-8556-f1bd87d50b26" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool service credentials are integration identities with narrow export-verification and status-callback scopes. No provider human receives a Core service credential.</li></ul><ul id="43064f7a-9a9f-81b8-95a1-ef3ccbb06f3d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Simulation only: no real insurance contract, premium, underwriting, bank account, payment rail, provider refund, transferable wallet credit or legal entitlement.</li></ul><h3 id="43064f7a-9a9f-8127-8611-c30eeea4ae15" class="" dir="auto">2. Actors and Pool-specific RBAC</h3><p id="43064f7a-9a9f-81c8-82c0-d03f31aaed04" class="" dir="auto">Pool authorization is a separate RBAC namespace. ST roles and Pool roles are not interchangeable. Effective access is the intersection of provider tenant membership, Pool role, assigned claim scope, explicit action permission, claim state and separation-of-duties checks.</p><table id="43064f7a-9a9f-81d0-b3f3-c31e767adc55" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-8180-8500-d9ceca55b532" dir="ltr"><th id="{By&gt;" class="simple-table-header-color simple-table-header">Pool role</th><th id="udb[" class="simple-table-header-color simple-table-header">Tenant scope</th><th id="hBbk" class="simple-table-header-color simple-table-header">Permitted actions</th><th id=";cD^" class="simple-table-header-color simple-table-header">Explicitly denied</th></tr></thead><tbody><tr id="43064f7a-9a9f-811b-8faa-d7dfaa180014" dir="ltr"><td id="{By&gt;" class="">PROVIDER_ORG_OWNER</td><td id="udb[" class="">Own provider organization</td><td id="hBbk" class="">Create/disable provider admins; configure organization security; view organization audit; appoint Pool Admin</td><td id=";cD^" class="">Decide/settle own submitted claim; access ST project workspace</td></tr><tr id="43064f7a-9a9f-815e-b096-edf64ac8eee1" dir="ltr"><td id="{By&gt;" class="">POOL_ADMIN</td><td id="udb[" class="">Assigned provider organization</td><td id="hBbk" class="">Manage Pool users/role grants; create policy drafts; submit policy for activation; assign reviewers; configure thresholds within owner-approved bounds; view claims/operations</td><td id=";cD^" class="">Activate own policy change alone; approve claim they submitted; alter historical decisions/ledger</td></tr><tr id="43064f7a-9a9f-81ca-b1cb-e802d62674dc" dir="ltr"><td id="{By&gt;" class="">POLICY_APPROVER</td><td id="udb[" class="">Assigned provider organization</td><td id="hBbk" class="">Independently approve/activate policy versions; approve threshold/formula changes; sign activation</td><td id=";cD^" class="">Edit submitted policy version; decide claims unless separately granted reviewer role</td></tr><tr id="43064f7a-9a9f-816a-8750-eaa26cd9521a" dir="ltr"><td id="{By&gt;" class="">CLAIM_REVIEWER</td><td id="udb[" class="">Assigned claim/queue</td><td id="hBbk" class="">Inspect claim evidence allowed by export; record findings; approve/reject/partially approve/withhold within assigned authority; request information; add rationale</td><td id=";cD^" class="">Change policy; administer users; alter evidence; settle ledger; decide own claim; access unrelated provider tenants</td></tr><tr id="43064f7a-9a9f-8156-a93a-eeb711c568a1" dir="ltr"><td id="{By&gt;" class="">SENIOR_REVIEWER</td><td id="udb[" class="">Assigned provider organization/claims</td><td id="hBbk" class="">Review escalations, overrides, high-value simulation cases, reviewer disagreement and appeals; approve within delegated limits</td><td id=";cD^" class="">Change policy or edit ledger; review own prior decision</td></tr><tr id="43064f7a-9a9f-8178-b99b-eef2ea3efbc0" dir="ltr"><td id="{By&gt;" class="">POOL_AUDITOR</td><td id="udb[" class="">Assigned provider organization</td><td id="hBbk" class="">Read claims, evidence manifests, policy versions, calculations, decisions, ledger and audit trails</td><td id=";cD^" class="">Create/edit/approve/settle; change assignments; access raw Core data not in export</td></tr><tr id="43064f7a-9a9f-8189-b70c-e6fc5466cd4b" dir="ltr"><td id="{By&gt;" class="">CLAIMANT</td><td id="udb[" class="">Claim-specific principal</td><td id="hBbk" class="">Submit claim against own authorized export; view own claim/status/decision; submit appeal; respond to request for information</td><td id=";cD^" class="">View other claims; assign reviewers; approve own claim</td></tr><tr id="43064f7a-9a9f-81bb-a05e-f7d3009c2842" dir="ltr"><td id="{By&gt;" class="">INTEGRATION_SERVICE</td><td id="udb[" class="">Specific provider integration</td><td id="hBbk" class="">Verify signatures/schema/expiry; ingest export; send scoped status callback; idempotent retries</td><td id=";cD^" class="">Human UI login; policy administration; claim decision; arbitrary Core queries</td></tr><tr id="43064f7a-9a9f-81ff-8664-f0b93d82cd22" dir="ltr"><td id="{By&gt;" class="">POOL_POLICY_ENGINE</td><td id="udb[" class="">Provider tenant + activated policy</td><td id="hBbk" class="">Deterministic eligibility, rules, calculation, auto-approval/rejection when all configured gates pass; reserve checks</td><td id=";cD^" class="">Change policy; waive checks; fabricate evidence; use LLM decision</td></tr><tr id="43064f7a-9a9f-81c6-9a37-d678b5fdf73d" dir="ltr"><td id="{By&gt;" class="">AI_ASSISTANT</td><td id="udb[" class="">Claim assigned context only</td><td id="hBbk" class="">Summarize evidence, classify documents for reviewer attention, identify inconsistencies, draft questions with citations</td><td id=";cD^" class="">Eligibility authority, calculation, approval/rejection, override, settlement, policy activation</td></tr><tr id="43064f7a-9a9f-81b7-be1a-ff88c65e2de5" dir="ltr"><td id="{By&gt;" class="">SYSTEM_LEDGER</td><td id="udb[" class="">Pool tenant</td><td id="hBbk" class="">Post idempotent simulated entries after authorized decision; enforce balance/reserve invariants</td><td id=";cD^" class="">Initiate claims or approve them</td></tr></tbody></table><p id="43064f7a-9a9f-81ca-97f3-f02a1746ef03" class="" dir="auto"><strong>Default role grant rules</strong></p><ul id="43064f7a-9a9f-812b-9fd8-c6a41907f3b7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider organization is onboarded by an explicit invitation from its verified organization owner. Provider staff accounts are provisioned by that provider&#x27;s organization, not by ST project members.</li></ul><ul id="43064f7a-9a9f-8140-80c7-de4f6129ff14" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A user may hold multiple Pool roles only when explicitly granted, but high-risk actions enforce incompatible-role checks. POLICY_APPROVER cannot approve a policy version they authored. CLAIM_REVIEWER cannot decide a claim they submitted, sponsored, or materially investigated as claimant representative. POOL_AUDITOR is read-only.</li></ul><ul id="43064f7a-9a9f-812f-9ff9-dd2ed086ba0b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A claimant cannot grant themselves reviewer/admin rights. A project OWNER cannot assign Pool roles unless separately authorized as a provider organization administrator.</li></ul><ul id="43064f7a-9a9f-81c3-ae3d-dbd05658a32c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reviewer assignment is claim-specific or queue-scoped, time-bounded, revocable and audited. Unassigned reviewers cannot open restricted claim evidence.</li></ul><ul id="43064f7a-9a9f-8189-82a9-cb2c37b8cb8d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No single human may both author and activate a policy version, or submit and decide the same claim. A claim decision and simulated ledger posting are separate privileges.</li></ul><ul id="43064f7a-9a9f-813d-a89e-faa3e5b33e3d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every decision records actor identity, provider_org_id, effective roles/grants, assigned scope, policy version, evidence hash, decision reason and timestamp.</li></ul><ul id="43064f7a-9a9f-81eb-b0fb-c795958c7cde" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider tenant isolation must be tested independently from ST project isolation. Cross-provider IDs return NOT_FOUND rather than revealing existence.</li></ul><h3 id="43064f7a-9a9f-817a-a77e-dd0ebce30733" class="" dir="auto">3. Authentication and federation</h3><ul id="43064f7a-9a9f-817c-8715-d940faac65d7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Separate provider user identity/session namespace from ST user sessions. No implicit trust based on matching email address.</li></ul><ul id="43064f7a-9a9f-81df-9622-f6ff7c8d61eb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider login uses the provider&#x27;s own identity lifecycle. For the demo, local provider accounts with verified email, strong password hashing, revocable sessions and MFA for PROVIDER_ORG_OWNER, POOL_ADMIN and POLICY_APPROVER are sufficient.</li></ul><ul id="43064f7a-9a9f-813a-b8bd-ecc51f7b5556" class="bulleted-list" dir="auto"><li style="list-style-type:disc">External federation/SSO is deferred; if later introduced, issuer + subject + tenant mapping must be explicit and verified.</li></ul><ul id="43064f7a-9a9f-81bc-96ef-c674d44be8ac" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Integration authentication uses service-to-service credentials, scoped audience, rotation, expiry, revocation and signature verification. Never reuse a human session cookie.</li></ul><ul id="43064f7a-9a9f-8193-a3a3-f7d80ec79ba2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All authorization is server-side. UI hiding is not an authorization control.</li></ul><h3 id="43064f7a-9a9f-81be-9771-fdae0c2bfce5" class="" dir="auto">4. Provider onboarding lifecycle</h3><ol type="1" id="43064f7a-9a9f-8193-a1a9-c4be81d46eb0" class="numbered-list" start="1" dir="auto"><li>ST enables a Pool integration for a project only after project OWNER consent and simulation-mode acknowledgement.</li></ol><ol type="1" id="43064f7a-9a9f-81e3-a1fb-fa9c082655bc" class="numbered-list" start="2" dir="auto"><li>Provider organization is independently created/verified; its organization owner accepts invitation and terms for the simulation environment.</li></ol><ol type="1" id="43064f7a-9a9f-81ff-84cd-f111b7e6f1b6" class="numbered-list" start="3" dir="auto"><li>Provider admin configures organization profile, staff, reviewer queues and permitted evidence categories.</li></ol><ol type="1" id="43064f7a-9a9f-810e-b245-d2c604cba2cd" class="numbered-list" start="4" dir="auto"><li>Provider policy author drafts a simulation policy, formulas, caps, eligibility conditions, exclusions, review thresholds, appeal window and reserve behavior.</li></ol><ol type="1" id="43064f7a-9a9f-8153-90fa-d412b3ce546e" class="numbered-list" start="5" dir="auto"><li>A separate POLICY_APPROVER validates and activates the immutable policy version. No active policy means evidence-only review; no amount or approval can be generated.</li></ol><ol type="1" id="43064f7a-9a9f-81c0-a5a0-d6d0a29d52e9" class="numbered-list" start="6" dir="auto"><li>ST integration registration binds provider_org_id, public verification key/certificate, callback audience, export schema versions, allowed project(s), scopes and expiry.</li></ol><ol type="1" id="43064f7a-9a9f-8174-b1cc-c600ef6f66fb" class="numbered-list" start="7" dir="auto"><li>ST sends a synthetic test export; provider verifies signature, schema, expiry, tenant mapping and duplicate handling.</li></ol><ol type="1" id="43064f7a-9a9f-819f-9442-c19340c61f0c" class="numbered-list" start="8" dir="auto"><li>Provider owner and ST project owner separately confirm the connection. The connection becomes ACTIVE.</li></ol><ol type="1" id="43064f7a-9a9f-81a0-9f50-dda68f536db4" class="numbered-list" start="9" dir="auto"><li>Disable/revoke immediately blocks new exports and callbacks; historical claims/evidence remain auditable according to retention policy.</li></ol><h3 id="43064f7a-9a9f-81fb-87ff-e41e13574b30" class="" dir="auto">5. Evidence export contract</h3><p id="43064f7a-9a9f-81cd-9542-f14d361b3a89" class="" dir="auto">Core produces a signed, versioned, immutable PoolEvidenceExport. Minimum fields:</p><ul id="43064f7a-9a9f-81c2-91c4-ed471cf34b92" class="bulleted-list" dir="auto"><li style="list-style-type:disc">export_id, schema_version, issuer_core_id, intended_provider_org_id, issued_at, expires_at, nonce, signature_key_id, evidence_hash;</li></ul><ul id="43064f7a-9a9f-81e1-abf2-ca0df5c62531" class="bulleted-list" dir="auto"><li style="list-style-type:disc">opaque project/task/claimant references and consent/authorization basis;</li></ul><ul id="43064f7a-9a9f-8146-adda-f07250b0d912" class="bulleted-list" dir="auto"><li style="list-style-type:disc">approved requirement revision/hash; PRE and POST snapshot IDs/root hashes; execution ID/state; timestamps;</li></ul><ul id="43064f7a-9a9f-8183-9bd1-fa9f5d78da6b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">acceptance criteria IDs, criticality and deterministic result/evidence references;</li></ul><ul id="43064f7a-9a9f-814f-818e-da3496868c7e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">changed-file manifest hashes and artifact references; no source file contents by default;</li></ul><ul id="43064f7a-9a9f-81e9-a5a7-e4b90b486159" class="bulleted-list" dir="auto"><li style="list-style-type:disc">failure taxonomy, attribution status and evidence-linked findings; UNKNOWN remains UNKNOWN;</li></ul><ul id="43064f7a-9a9f-8157-b648-e77a7a98c379" class="bulleted-list" dir="auto"><li style="list-style-type:disc">model-call references and normalized usage with provider-reported/estimated/missing status, central/local split and billing eligibility flag;</li></ul><ul id="43064f7a-9a9f-81f3-a814-d365620d50da" class="bulleted-list" dir="auto"><li style="list-style-type:disc">evaluator/review status and relevant test/build evidence references;</li></ul><ul id="43064f7a-9a9f-812a-a2ac-fd766202e43c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">policy-independent facts only. Core must not encode a payout recommendation as truth.</li></ul><p id="43064f7a-9a9f-817b-80e9-d6c8b56c76d2" class="" dir="auto">Exclude prompts, chain-of-thought, credentials, secrets, raw private memory, arbitrary repository source, unrelated project data, and raw user files unless a separately approved evidence category is strictly necessary and consented. Provider sees only the export and explicitly shared attachments. Hash proves integrity, not truth or semantic correctness.</p><p id="43064f7a-9a9f-81cf-ad8b-e37ac120e330" class="" dir="auto">Provider validates signature, audience/provider_org_id, expiry, schema version, nonce/replay, evidence hash and export revocation status before accepting a claim. Rejected imports are retained as security events without exposing payload to ordinary reviewers.</p><h3 id="43064f7a-9a9f-81b7-93fc-da26e8b7fa41" class="" dir="auto">6. Claim lifecycle — risk-based automation</h3><p id="43064f7a-9a9f-81b8-8336-e0b4df223124" class="" dir="auto"><strong>Key correction:</strong> MANUAL_REVIEW is not the default for every claim. It is an exception/escalation path. The deterministic policy engine may auto-approve only if an active approved policy explicitly enables it and every auto-approval gate passes.</p><p id="43064f7a-9a9f-8190-bd52-ec4f414b0f24" class="" dir="auto">Claim flow:</p><ol type="1" id="43064f7a-9a9f-8167-a248-c0bac60f165f" class="numbered-list" start="1" dir="auto"><li>CLAIMANT submits a valid export and idempotency key.</li></ol><ol type="1" id="43064f7a-9a9f-8172-9e98-f38d13bd466f" class="numbered-list" start="2" dir="auto"><li>Provider validates identity, export signature, audience, expiry, replay, schema and claim window.</li></ol><ol type="1" id="43064f7a-9a9f-8124-9600-c8fdcc8363e2" class="numbered-list" start="3" dir="auto"><li>Deterministic eligibility engine classifies:<ul id="43064f7a-9a9f-8123-8ecd-d7cd3bc9fa6b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">INELIGIBLE: hard exclusion or failed eligibility condition -&gt; REJECTED with reason.</li></ul><ul id="43064f7a-9a9f-81ad-abe5-d20abb726049" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ELIGIBLE_AUTO_CANDIDATE: every mandatory evidence, attribution, policy, usage, calculation and threshold condition verified -&gt; AUTO_DECISION_PENDING.</li></ul><ul id="43064f7a-9a9f-8130-8bb9-e1d4552e702d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REVIEW_REQUIRED: incomplete/uncertain/contradictory evidence, exception, threshold exceedance, appeal, reserve exception or policy ambiguity -&gt; MANUAL_REVIEW.</li></ul><ul id="43064f7a-9a9f-815a-9711-e0ecc9cdcde7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">EVIDENCE_ONLY: no active approved policy/rubric -&gt; evidence can be recorded and reviewed descriptively; no compensation amount, approval or settlement.</li></ul></li></ol><ol type="1" id="43064f7a-9a9f-81ba-bd90-c6d2a1daf42a" class="numbered-list" start="4" dir="auto"><li>Calculation engine computes deterministic line items only under the immutable active policy version.</li></ol><ol type="1" id="43064f7a-9a9f-8130-913b-fe1dbb2c461e" class="numbered-list" start="5" dir="auto"><li>Auto-approval gates are re-evaluated transactionally against exact evidence and policy hashes immediately before decision.</li></ol><ol type="1" id="43064f7a-9a9f-8175-aa7a-f48f71dd6f6d" class="numbered-list" start="6" dir="auto"><li>If every gate passes, POOL_POLICY_ENGINE records AUTO_APPROVED with rule IDs, policy version, calculation hash and evidence manifest. No human click is required. It is still auditable and reversible only through append-only correction/appeal.</li></ol><ol type="1" id="43064f7a-9a9f-810f-89d0-fdabaed28a35" class="numbered-list" start="7" dir="auto"><li>If any gate fails or changes between evaluation and commit, route to MANUAL_REVIEW or BLOCKED; never auto-approve on stale state.</li></ol><ol type="1" id="43064f7a-9a9f-8128-87a9-d005f7a385bb" class="numbered-list" start="8" dir="auto"><li>Manual reviewer inspects the evidence and deterministic calculation, may request information, record findings, and choose APPROVE, PARTIALLY_APPROVE, REJECT, WITHHOLD or ESCALATE. High-risk/high-value/override decisions require SENIOR_REVIEWER or second-person approval as configured.</li></ol><ol type="1" id="43064f7a-9a9f-8149-b041-cddda0545afc" class="numbered-list" start="9" dir="auto"><li>Approved outcomes enter SETTLEMENT_READY. A separately authorized settlement process posts simulated ledger entries transactionally and idempotently.</li></ol><ol type="1" id="43064f7a-9a9f-8106-ac19-e9ee9a445f18" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Rejected/withheld/settled claims close with reason and immutable decision evidence. Appeal creates a new linked review; it never edits the original decision.</li></ol><h3 id="43064f7a-9a9f-8113-9ad2-fa2cd78ef997" class="" dir="auto">7. Auto-approval hard gates</h3><p id="43064f7a-9a9f-811c-a4dc-d40912af33f9" class="" dir="auto">Automatic approval is permitted only when all are true:</p><ul id="43064f7a-9a9f-8114-afb6-f3d3ac57b5c6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">An active policy version is approved by a different POLICY_APPROVER than its author and covers the claim type, provider tenant and simulation date.</li></ul><ul id="43064f7a-9a9f-8164-b3a9-d99504df3417" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Export signature, audience, expiry, schema, nonce and evidence hash are valid.</li></ul><ul id="43064f7a-9a9f-81d5-bb23-ecf5bcfd5070" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claimant is authorized for the task/export and claim window is open.</li></ul><ul id="43064f7a-9a9f-8149-ae54-ebbbff14952f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Exact R2 requirement and PRE baseline are approved and not invalidated; POST evidence is complete.</li></ul><ul id="43064f7a-9a9f-810c-b7b9-e309195ed02e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Mandatory/critical criterion outcomes and failure evidence satisfy the policy&#x27;s explicit compensation conditions.</li></ul><ul id="43064f7a-9a9f-81c1-ab7e-ef377298753a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Attribution is sufficiently verified under policy; UNKNOWN, INCONCLUSIVE or conflicting attribution cannot pass a rule that requires certainty.</li></ul><ul id="43064f7a-9a9f-813e-9ba0-f0e060c41fd2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Required usage is provider-reported and reconciled. MISSING/ESTIMATED usage cannot be treated as zero or actual; it triggers review or a policy-defined no-compensation outcome.</li></ul><ul id="43064f7a-9a9f-81dd-b483-d6f3c40874ff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No duplicate, fraud flag, policy exclusion, unresolved dispute, revoked export or prior conflicting claim exists.</li></ul><ul id="43064f7a-9a9f-8107-8466-de25209e18c6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic calculation is complete, within auto-approval amount/cap/category thresholds and has a stable calculation hash.</li></ul><ul id="43064f7a-9a9f-81e7-9698-c9d3f047e4b9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool simulated reserve is sufficient and the policy&#x27;s reserve behavior allows the proposed outcome.</li></ul><ul id="43064f7a-9a9f-81ef-81d6-ff2f0244f325" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No manual-review trigger, override flag, policy change, stale evidence or concurrent claim mutation exists.</li></ul><ul id="43064f7a-9a9f-81d2-9e98-f46edf30cf85" class="bulleted-list" dir="auto"><li style="list-style-type:disc">The policy has explicitly enabled auto-approval for this category and amount band.</li></ul><p id="43064f7a-9a9f-81c6-84d1-dc63cf8417c0" class="" dir="auto">If any mandatory gate is false, unknown or unavailable, do not auto-approve. Use MANUAL_REVIEW, EVIDENCE_ONLY, BLOCKED or REJECTED as dictated by the reason. No LLM confidence score can satisfy a gate.</p><h3 id="43064f7a-9a9f-81b7-b43d-c7ebc6526a50" class="" dir="auto">8. Manual-review triggers</h3><ul id="43064f7a-9a9f-8108-9d09-e8f9ef312d3b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">missing, estimated or unreconciled usage;</li></ul><ul id="43064f7a-9a9f-8175-973a-c700ae03fa1d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">unknown, mixed, conflicting or disputed failure attribution;</li></ul><ul id="43064f7a-9a9f-81a1-9211-e2045c937ee8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">missing/partial/contradictory evidence or stale baseline;</li></ul><ul id="43064f7a-9a9f-81d7-9f11-f88201396322" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim outside ordinary auto-approval amount/category/time window;</li></ul><ul id="43064f7a-9a9f-812f-9ba7-d6eadd768396" class="bulleted-list" dir="auto"><li style="list-style-type:disc">duplicate or suspicious pattern requiring investigation;</li></ul><ul id="43064f7a-9a9f-81f9-8d10-cb8cd28898a9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">policy exception, newly changed policy, unclear rule or unapproved rubric;</li></ul><ul id="43064f7a-9a9f-81bb-9017-dff4abb1b1fa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">reserve shortage or partial settlement proposal;</li></ul><ul id="43064f7a-9a9f-81f5-bd9f-c7c947e60822" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claimant dispute, appeal, reviewer disagreement or requested override;</li></ul><ul id="43064f7a-9a9f-81a1-bef2-f58ad5b58563" class="bulleted-list" dir="auto"><li style="list-style-type:disc">invalid-but-not-conclusively-malicious evidence requiring human determination;</li></ul><ul id="43064f7a-9a9f-81ca-8ff2-ff6693e40d3e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">any condition explicitly configured by the activated policy.</li></ul><h3 id="43064f7a-9a9f-81f5-b0e3-c9f858b869ce" class="" dir="auto">9. Deterministic calculation and simulated ledger</h3><ul id="43064f7a-9a9f-81c6-b37d-c972866d11e3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Policy version and pricing/rate schedule are immutable once referenced by a claim.</li></ul><ul id="43064f7a-9a9f-817c-b6f8-cab8ba6d7a09" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Calculation stores formula_id/version, input evidence refs/hashes, quantities, rates, caps, exclusions, rounding rule, reserve check, output and calculation_hash.</li></ul><ul id="43064f7a-9a9f-81ef-bd8a-d97bd0bb1687" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use exact Decimal/NUMERIC; UI labels every unit SIMULATED_CREDITS. No currency symbol or statement implying actual money.</li></ul><ul id="43064f7a-9a9f-81f7-9749-d3b12be5198d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Calculation engine is deterministic and replayable. AI can explain but cannot modify formula inputs or outputs.</li></ul><ul id="43064f7a-9a9f-81c6-a357-c48ea725caf7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A decision does not itself post ledger entries. Settlement service requires an authorized decision, valid calculation hash, active policy, sufficient reserve, idempotency key and row-level lock/transaction.</li></ul><ul id="43064f7a-9a9f-8156-bb39-ea2c7c10e0c4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Post paired Pool and claimant simulated-ledger entries in one transaction. Enforce nonnegative reserve and unique settlement idempotency. If transaction fails, neither side posts.</li></ul><ul id="43064f7a-9a9f-813d-b2f0-f9ad1bb7f54e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reversal, partial adjustment and appeal outcome create compensating entries; never update/delete historical ledger rows.</li></ul><ul id="43064f7a-9a9f-814d-98f8-fc7f0452e605" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Insufficient reserve follows activated policy: BLOCKED or PARTIAL_SETTLEMENT. Never negative balance or silent pro-rata calculation.</li></ul><h3 id="43064f7a-9a9f-81df-8bd7-f9660ba45d03" class="" dir="auto">10. Claim state machine</h3><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" integrity="sha512-7Z9J3l1+EYfeaPKcGXu3MS/7T+w19WtKQY/n+xzmw4hZhJ9tyYmcUS+4QqAlzhicE5LAfMQSF3iFTK9bQdTxXg==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" integrity="sha512-tN7Ec6zAFaVSG3TpNAKtk4DOHNpSwKHxxrsiw4GHKESGPs5njn/0sMCUMl2svV4wo4BK/rCP7juYz+zx+l6oeQ==" crossorigin="anonymous" referrerPolicy="no-referrer"/><pre id="43064f7a-9a9f-8138-883f-daff5938619e" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">stateDiagram-v2
+  [*] --&gt; SUBMITTED
+  SUBMITTED --&gt; EXPORT_VALIDATION
+  EXPORT_VALIDATION --&gt; ELIGIBILITY_CHECK: signature/audience/expiry valid
+  EXPORT_VALIDATION --&gt; REJECTED: invalid/revoked/replay
+  ELIGIBILITY_CHECK --&gt; REJECTED: hard exclusion
+  ELIGIBILITY_CHECK --&gt; EVIDENCE_ONLY: no active approved policy
+  ELIGIBILITY_CHECK --&gt; REVIEW_REQUIRED: unknown/conditional
+  ELIGIBILITY_CHECK --&gt; AUTO_CANDIDATE: all initial gates pass
+  AUTO_CANDIDATE --&gt; CALCULATING
+  CALCULATING --&gt; AUTO_GATE_RECHECK
+  AUTO_GATE_RECHECK --&gt; AUTO_APPROVED: all gates still pass
+  AUTO_GATE_RECHECK --&gt; MANUAL_REVIEW: any gate uncertain/failed but reviewable
+  AUTO_GATE_RECHECK --&gt; REJECTED: hard exclusion confirmed
+  REVIEW_REQUIRED --&gt; MANUAL_REVIEW
+  EVIDENCE_ONLY --&gt; CLOSED
+  MANUAL_REVIEW --&gt; INFO_REQUESTED
+  INFO_REQUESTED --&gt; MANUAL_REVIEW: response appended
+  MANUAL_REVIEW --&gt; APPROVED
+  MANUAL_REVIEW --&gt; PARTIALLY_APPROVED
+  MANUAL_REVIEW --&gt; REJECTED
+  MANUAL_REVIEW --&gt; WITHHELD
+  MANUAL_REVIEW --&gt; ESCALATED
+  ESCALATED --&gt; MANUAL_REVIEW: senior decision
+  AUTO_APPROVED --&gt; SETTLEMENT_READY
+  APPROVED --&gt; SETTLEMENT_READY
+  PARTIALLY_APPROVED --&gt; SETTLEMENT_READY
+  SETTLEMENT_READY --&gt; SETTLED_SIMULATED
+  SETTLEMENT_READY --&gt; SETTLEMENT_BLOCKED: reserve/ledger issue
+  SETTLEMENT_BLOCKED --&gt; SETTLEMENT_READY: resolved
+  SETTLED_SIMULATED --&gt; CLOSED
+  REJECTED --&gt; CLOSED
+  WITHHELD --&gt; CLOSED
+  CLOSED --&gt; APPEAL_SUBMITTED: appeal window open
+  APPEAL_SUBMITTED --&gt; APPEAL_REVIEW
+  APPEAL_REVIEW --&gt; APPEAL_UPHELD
+  APPEAL_REVIEW --&gt; APPEAL_CHANGED
+  APPEAL_UPHELD --&gt; CLOSED
+  APPEAL_CHANGED --&gt; ADJUSTMENT_READY
+  ADJUSTMENT_READY --&gt; ADJUSTMENT_SETTLED_SIMULATED
+  ADJUSTMENT_SETTLED_SIMULATED --&gt; CLOSED</code></pre><h3 id="43064f7a-9a9f-81e1-b559-c7210bb4ea4c" class="" dir="auto">11. Appeals and disputes</h3><ul id="43064f7a-9a9f-8133-8857-cbe1ee6e7dd7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claimant may appeal within the policy-version appeal window and must state grounds and optionally attach new evidence.</li></ul><ul id="43064f7a-9a9f-81f6-8744-f9a1a436a265" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal is a new immutable aggregate linked to original claim, decision, policy version, calculation hash and evidence manifest.</li></ul><ul id="43064f7a-9a9f-81a3-8c91-dad16032c649" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Original reviewer cannot be sole appeal reviewer. Appeals require SENIOR_REVIEWER or an independent assigned reviewer; high-impact cases require two-person approval.</li></ul><ul id="43064f7a-9a9f-8165-83c3-db9c99a82a4c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal outcomes: UPHELD, CHANGED, PARTIALLY_CHANGED, RETURNED_FOR_INFORMATION, DISMISSED_AS_DUPLICATE.</li></ul><ul id="43064f7a-9a9f-81e9-9963-ec056686ffec" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Changed decision creates a successor calculation and compensating simulated ledger entries. No prior decision or entry is overwritten.</li></ul><ul id="43064f7a-9a9f-81b0-9474-d35dbd2558c2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Late appeals are rejected or routed to policy exception handling with explicit reason; no silent extension.</li></ul><h3 id="43064f7a-9a9f-8192-bfd5-d10ae0459fb5" class="" dir="auto">12. API and integration contracts</h3><p id="43064f7a-9a9f-816e-8387-c5155c253fed" class="" dir="auto">Provider-facing API namespace is separate from ST Core:</p><ul id="43064f7a-9a9f-818d-b085-fa9c7dcc7d87" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/integrations/{integration_id}/exports — ingest signed export (service identity only).</li></ul><ul id="43064f7a-9a9f-811f-904b-f7d734aa106d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/claims — claimant submits claim against accepted export.</li></ul><ul id="43064f7a-9a9f-8143-8297-f9fa05cba634" class="bulleted-list" dir="auto"><li style="list-style-type:disc">GET /provider/v1/claims/{claim_id} — claimant or assigned provider staff only.</li></ul><ul id="43064f7a-9a9f-81ff-9368-c8800b87fbfc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/claims/{claim_id}/information-responses — claimant appends response.</li></ul><ul id="43064f7a-9a9f-81ed-bc3e-d464841cdb8b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/claims/{claim_id}/assignments — POOL_ADMIN assigns queue/reviewer.</li></ul><ul id="43064f7a-9a9f-8146-9f8a-d8da9303f0b7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/claims/{claim_id}/decisions — assigned CLAIM_REVIEWER/SENIOR_REVIEWER; expected state_version + evidence hash required.</li></ul><ul id="43064f7a-9a9f-8127-995f-f5a243b894b3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/claims/{claim_id}/appeals — claimant.</li></ul><ul id="43064f7a-9a9f-8188-b2c4-d69409690db5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/appeals/{appeal_id}/decisions — independent SENIOR_REVIEWER.</li></ul><ul id="43064f7a-9a9f-811c-a093-c937e1e9ebec" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/claims/{claim_id}/settlements — SYSTEM_LEDGER after decision; idempotency key required; human endpoint cannot directly post.</li></ul><ul id="43064f7a-9a9f-810a-83a3-d54ce535bc75" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/policies — POOL_ADMIN creates draft.</li></ul><ul id="43064f7a-9a9f-81ec-af3e-d00517f77728" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/policies/{policy_id}/submit — author submits immutable candidate.</li></ul><ul id="43064f7a-9a9f-8137-8d93-d2c3d8cd2a36" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /provider/v1/policies/{policy_id}/activate — separate POLICY_APPROVER activates exact hash.</li></ul><ul id="43064f7a-9a9f-814f-a2f0-c983dc479de4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">GET /provider/v1/audit — POOL_AUDITOR/authorized admin read only.</li></ul><ul id="43064f7a-9a9f-81a9-87e5-fa4f6ab2416b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">POST /core/v1/pool-callbacks/claim-status — provider service sends signed, idempotent status-only callback.</li></ul><p id="43064f7a-9a9f-8166-8fd7-f5e464f70965" class="" dir="auto">Every request authenticates, resolves provider tenant, checks role/grant, assigned claim scope, state precondition, separation of duties and expected version. Provider API never accepts a client-supplied provider_org_id as authority.</p><h3 id="43064f7a-9a9f-81f7-bd2e-c22571814dc9" class="" dir="auto">13. Data model additions</h3><p id="43064f7a-9a9f-8176-9e82-cf6ff1a5a703" class="" dir="auto">Add/normalize these entities in the canonical schema:</p><ul id="43064f7a-9a9f-81fa-a512-e92f450549e5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_organization(provider_org_id, legal_display_name, status, verification_state, created_at, disabled_at)</li></ul><ul id="43064f7a-9a9f-81d2-a8d5-c476f1378628" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_user(provider_user_id, provider_org_id, external_subject, status, mfa_state)</li></ul><ul id="43064f7a-9a9f-81de-b672-ee256d84cdb2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_membership(provider_org_id, provider_user_id, status, invited_by, joined_at, revoked_at)</li></ul><ul id="43064f7a-9a9f-8191-a8c4-d670a7fd4c0b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_role_grant(grant_id, provider_org_id, provider_user_id, role, scope_type, scope_id, valid_from, expires_at, revoked_at, granted_by)</li></ul><ul id="43064f7a-9a9f-8103-9ad6-c32e5ee20863" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_integration(integration_id, provider_org_id, core_instance_id, audience, status, key_id, allowed_projects, scopes, expires_at, revoked_at)</li></ul><ul id="43064f7a-9a9f-81bc-b401-e53f3ae9bf1a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_signing_key(key_id, provider_org_id, public_key, valid_from, expires_at, revoked_at)</li></ul><ul id="43064f7a-9a9f-8107-ac34-fd3a28a1dc4b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">evidence_export(export_id, source_core_id, source_project_ref, task_ref, provider_org_id, schema_version, evidence_hash, signature, issued_at, expires_at, revoked_at)</li></ul><ul id="43064f7a-9a9f-8122-b5e9-c0d36d3a8f98" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_policy(policy_id, provider_org_id, current_draft_version_id, status)</li></ul><ul id="43064f7a-9a9f-813a-a458-dff0badb3c2d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_policy_version(policy_version_id, policy_id, version_no, policy_hash, rubric_status, auto_approval_enabled, effective_from, effective_to, authored_by, approved_by, activated_at)</li></ul><ul id="43064f7a-9a9f-8127-9492-f5bc9ed5bc9a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">policy_rule(rule_id, policy_version_id, rule_type, expression_schema_version, parameters, priority, outcome)</li></ul><ul id="43064f7a-9a9f-8163-b43c-ec5f4b3f0b55" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim(claim_id, provider_org_id, export_id, claimant_ref, policy_version_id, status, state_version, idempotency_key, submitted_at)</li></ul><ul id="43064f7a-9a9f-81bc-9e69-e3f38111134c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_assignment(assignment_id, provider_org_id, claim_id, reviewer_id, scope, assigned_by, expires_at, revoked_at)</li></ul><ul id="43064f7a-9a9f-81c0-a4bd-c89d1588a553" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_evidence(claim_id, export_id, evidence_ref, evidence_hash, evidence_status, visibility_class)</li></ul><ul id="43064f7a-9a9f-8191-9ffe-ef4ee8dd9a8f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_investigation(investigation_id, claim_id, status, opened_by, closed_by)</li></ul><ul id="43064f7a-9a9f-817c-a0db-d5aeabcf7707" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_finding(finding_id, investigation_id, finding_type, source_ref, confidence_status, rationale, author_id)</li></ul><ul id="43064f7a-9a9f-8181-ae2c-f71c464b1321" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_decision(decision_id, claim_id, decision_type, decision_path, policy_version_id, calculation_hash, evidence_hash, actor_type, actor_id, rationale, created_at)</li></ul><ul id="43064f7a-9a9f-8148-80d6-ced689dc65fa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_calculation(calculation_id, claim_id, policy_version_id, formula_version, input_hash, result_hash, amount_simulated, status)</li></ul><ul id="43064f7a-9a9f-8140-aa95-fa3f94e87d64" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_calculation_line(line_id, calculation_id, rule_id, quantity, rate, cap, exclusion_code, amount_simulated)</li></ul><ul id="43064f7a-9a9f-8180-a481-ef4040ff9e07" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim_appeal(appeal_id, claim_id, original_decision_id, grounds, status, submitted_at)</li></ul><ul id="43064f7a-9a9f-8101-bf0a-ff7444796597" class="bulleted-list" dir="auto"><li style="list-style-type:disc">appeal_decision(appeal_decision_id, appeal_id, reviewer_id, outcome, rationale, created_at)</li></ul><ul id="43064f7a-9a9f-81f2-8833-e059856c4706" class="bulleted-list" dir="auto"><li style="list-style-type:disc">pool_reserve(pool_id, provider_org_id, policy_version_id, balance_simulated, row_version)</li></ul><ul id="43064f7a-9a9f-8105-869e-ff8a4017970d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">simulated_ledger_entry(entry_id, provider_org_id, pool_id, claim_id, decision_id, entry_type, amount_simulated, idempotency_key, reversal_of_entry_id, created_at)</li></ul><ul id="43064f7a-9a9f-81f5-adde-d3c2581543e2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_audit_event(event_id, provider_org_id, actor_type, actor_id, action, resource_type, resource_id, decision, reason, correlation_id, created_at)</li></ul><ul id="43064f7a-9a9f-8131-bff7-d7965e10c22a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_outbox_event(event_id, provider_org_id, event_type, payload_hash, sequence_no, delivery_state, created_at)</li></ul><p id="43064f7a-9a9f-81fd-9f48-e32b4338a5f0" class="" dir="auto">Constraints:</p><ul id="43064f7a-9a9f-81f9-8bcd-f23aa5ff1999" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every provider-owned row has provider_org_id; composite FKs enforce same provider tenant.</li></ul><ul id="43064f7a-9a9f-81ce-8a10-ca2c5f77da1f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Unique provider membership (provider_org_id, provider_user_id); unique active grant scope; unique (policy_id, version_no); unique export nonce per issuer/audience; unique claim idempotency key per provider/claimant; unique calculation hash per claim/policy; unique ledger idempotency key; one active reviewer assignment where required.</li></ul><ul id="43064f7a-9a9f-81e5-86b0-d793aebc03b0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">policy version immutable after submission; activation binds exact policy_hash; no self-approval.</li></ul><ul id="43064f7a-9a9f-8115-a284-c9dd020f38d0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">claim decision append-only and unique by claim + state transition/decision sequence; one current decision pointer may change, history does not.</li></ul><ul id="43064f7a-9a9f-8137-aa5f-da0962db7235" class="bulleted-list" dir="auto"><li style="list-style-type:disc">all simulated monetary/credit columns NUMERIC/Decimal and is_simulated=true; ledger entries append-only.</li></ul><ul id="43064f7a-9a9f-81ed-b1f1-d49d32a1d404" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider tenant RLS and service-layer authorization both required.</li></ul><ul id="43064f7a-9a9f-812c-9e4a-dc6dc9f2608e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No FK from provider schema to queryable Core tables. Use opaque export/evidence references only.</li></ul><h3 id="43064f7a-9a9f-818c-ba99-f08913e0b176" class="" dir="auto">14. Events and audit</h3><p id="43064f7a-9a9f-8169-a3c9-da0068fb68e6" class="" dir="auto">Events: provider.created/disabled; provider_user.invited/activated/revoked; role_grant.created/revoked; integration.created/rotated/revoked; export.received/verified/rejected/revoked; policy.drafted/submitted/approved/activated/expired; claim.submitted/validated/rejected/auto_candidate/manual_review/assigned/info_requested/info_received/decided/escalated; calculation.created/invalidated; settlement.ready/blocked/posted; appeal.submitted/decided; ledger.adjusted/reversed; callback.sent/failed.</p><p id="43064f7a-9a9f-8127-aaf3-fa111784b0d2" class="" dir="auto">Every event contains event_id, provider_org_id, actor_type/id, action, entity ID, state/version before/after, policy/evidence/calculation hashes, reason code, timestamp, correlation/causation IDs and schema version. Never log secrets, raw private Core payload, prompts or session tokens. Outbox delivery is at-least-once; consumers are idempotent.</p><h3 id="43064f7a-9a9f-819d-9600-c1e3e5f31ffc" class="" dir="auto">15. Failure, concurrency and recovery</h3><ul id="43064f7a-9a9f-81b2-92f7-dbc63160d572" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Signature, audience, expiry, schema, nonce or replay failure: reject import; security audit; no claim.</li></ul><ul id="43064f7a-9a9f-8156-9a95-fb01107d8279" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider disabled/key revoked/integration revoked: block new operations; preserve historic records.</li></ul><ul id="43064f7a-9a9f-8148-9dd0-f25dec2d4b7d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Duplicate export/claim/settlement request: return original result by idempotency key.</li></ul><ul id="43064f7a-9a9f-81f3-b259-d41a89604bfc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Policy expired or changed during claim: continue only under claim-bound policy version if still valid by explicit policy; otherwise block for review. Never silently apply newest policy.</li></ul><ul id="43064f7a-9a9f-81e4-90d9-d6b11f14bb8b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Concurrent decision: optimistic state_version; loser receives CONFLICT and must reload. No last-write-wins.</li></ul><ul id="43064f7a-9a9f-8103-90b1-f8400f36fe53" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reviewer assignment revoked mid-session: reauthorize every mutation; deny subsequent action.</li></ul><ul id="43064f7a-9a9f-81e5-8894-e2911d79ec76" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reviewer unavailable: reassign with audit; never auto-escalate authority.</li></ul><ul id="43064f7a-9a9f-819f-bd4c-c47661c0d27c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider callback outage: outbox retry with bounded exponential backoff; callback failure cannot change claim decision.</li></ul><ul id="43064f7a-9a9f-813b-b234-d89036cdf94c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Ledger transaction/lock failure: rollback all paired entries; retry idempotently only after checking whether transaction committed.</li></ul><ul id="43064f7a-9a9f-8139-9304-cb6419cec915" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reserve race: row lock/serializable transaction or atomic conditional update; never allow negative balance.</li></ul><ul id="43064f7a-9a9f-8162-90c4-dfdee05bc784" class="bulleted-list" dir="auto"><li style="list-style-type:disc">AI summary failure: manual reviewer can inspect original permitted evidence; AI availability is not a claim blocker.</li></ul><ul id="43064f7a-9a9f-81b6-a78c-d489249f2d67" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Evidence unavailable: preserve UNAVAILABLE; never fabricate or assume zero.</li></ul><ul id="43064f7a-9a9f-81a4-9caa-f663ed08e0a4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No active rubric: EVIDENCE_ONLY, no calculation.</li></ul><ul id="43064f7a-9a9f-81f7-a84e-e1a8ad753143" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Revocation, security incident or tenant mismatch: stop and require provider admin/security review.</li></ul><h3 id="43064f7a-9a9f-810b-b3c5-fdf48613fbbd" class="" dir="auto">16. Privacy and retention</h3><ul id="43064f7a-9a9f-819a-aff9-c28e39c8e25a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider receives minimum evidence categories required by active policy and explicit project-owner/claimant consent. The default export excludes source code, prompts, secrets and private memory.</li></ul><ul id="43064f7a-9a9f-81cd-800d-d24c913cb71b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider evidence is purpose-limited to claim review, appeal, audit and simulation; no model training or unrelated analytics.</li></ul><ul id="43064f7a-9a9f-81c2-85f2-e02540ccef0c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Role-based field masking: claimant sees own claim; reviewer sees assigned evidence; auditor sees audit-safe metadata; provider admin sees operations but not hidden secret payloads.</li></ul><ul id="43064f7a-9a9f-81fd-b742-d2b622de46e6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Retention duration, deletion/anonymization, export withdrawal, legal hold and provider jurisdiction must be configured and approved before external pilot. Do not invent statutory retention periods.</li></ul><ul id="43064f7a-9a9f-8107-8204-d22ea14ae59a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Revoking integration prevents new transfer; it does not erase already received provider records. Deletion/retention obligations require a separately approved data-processing agreement and workflow.</li></ul><ul id="43064f7a-9a9f-81a2-95aa-f1b9fe71fd77" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Cross-border transfer, production personal data and real insurance operations are outside the current demo.</li></ul><h3 id="43064f7a-9a9f-81bb-9a72-e30a3d8609ef" class="" dir="auto">17. Acceptance and test matrix</h3><ul id="43064f7a-9a9f-8145-af92-da651264d303" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider A cannot read Provider B claim, policy, user, reserve, ledger or audit IDs.</li></ul><ul id="43064f7a-9a9f-8129-a406-d3a762efe0ba" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider user cannot read any ST project page/repository/task/private memory through provider credentials.</li></ul><ul id="43064f7a-9a9f-812d-b0b6-cc3f2a310a90" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ST project OWNER cannot create provider reviewer grants without provider admin authority.</li></ul><ul id="43064f7a-9a9f-8178-a42c-ef657f8c10c8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claimant cannot decide own claim; author cannot activate own policy; reviewer cannot approve own submitted claim.</li></ul><ul id="43064f7a-9a9f-81a6-ba62-f1498717952d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Assigned reviewer can access only assigned claim and permitted evidence fields; revoked assignment blocks next mutation.</li></ul><ul id="43064f7a-9a9f-811a-9036-c5e95d83e80a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No active approved policy -&gt; evidence-only; no calculation and no approval.</li></ul><ul id="43064f7a-9a9f-815d-9f13-fba8570b55aa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All auto-approval gates true -&gt; AUTO_APPROVED without manual reviewer action, with rule/evidence/policy hashes.</li></ul><ul id="43064f7a-9a9f-8138-8c2d-c5f1b3f4678e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Any unknown/missing mandatory gate -&gt; MANUAL_REVIEW/BLOCKED, never auto-approved.</li></ul><ul id="43064f7a-9a9f-8190-9f03-de9d242f73a9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Hard exclusion -&gt; deterministic rejection with rule ID and reason.</li></ul><ul id="43064f7a-9a9f-81f4-a47d-dabd7ec78730" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Estimated/missing usage remains distinct and cannot satisfy verified-usage gate.</li></ul><ul id="43064f7a-9a9f-8119-9d58-da3c2411a25b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Policy change after claim submission does not mutate the claim&#x27;s bound policy version.</li></ul><ul id="43064f7a-9a9f-814c-b320-f0eeb8f13a56" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Duplicate export, claim, callback, settlement and appeal requests are idempotent.</li></ul><ul id="43064f7a-9a9f-8151-bf61-e6182df1fb5b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Simultaneous decisions produce one commit and one conflict.</li></ul><ul id="43064f7a-9a9f-81e6-825e-e7b841cf7b2a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reserve concurrency never creates negative simulated balance.</li></ul><ul id="43064f7a-9a9f-811b-afe5-e17c5612585d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal never edits original decision/ledger; adjustment uses compensating entry.</li></ul><ul id="43064f7a-9a9f-8110-9270-fc38859dadff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">AI output cannot trigger approval, rejection, formula change or settlement.</li></ul><ul id="43064f7a-9a9f-81e2-b895-f1174abee3b3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider outage does not mutate Core outcome; callbacks are replay-safe.</li></ul><ul id="43064f7a-9a9f-81a7-8f08-f3c358ca42f6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every amount and UI state is visibly marked simulated.</li></ul><ul id="43064f7a-9a9f-8175-9664-d0c389927f57" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No route or database role permits real payment, bank transfer or provider refund.</li></ul><h3 id="43064f7a-9a9f-81c8-8012-c50d14f79fc4" class="" dir="auto">18. Provider demo journeys</h3><p id="43064f7a-9a9f-811f-ba1f-eca39f2b415a" class="" dir="auto">P1 Onboard external provider: provider owner accepts invite, creates admin/reviewer/auditor, configures integration and activates test connection; ST team membership remains unchanged.</p><p id="43064f7a-9a9f-8198-9047-c9e85062deb1" class="" dir="auto">P2 Auto-approved claim: provider policy author creates rule set; independent approver activates; ST sends valid signed export; claimant submits; all deterministic gates pass; policy engine records AUTO_APPROVED; simulated ledger posts idempotently; reviewer is not invoked.</p><p id="43064f7a-9a9f-8120-84f7-d9a706738b91" class="" dir="auto">P3 Manual exception: export has mixed/unknown attribution or estimated usage; system routes MANUAL_REVIEW; assigned reviewer requests evidence; claimant responds; senior reviewer decides; settlement remains simulated.</p><p id="43064f7a-9a9f-8154-80c2-d7d1a834a310" class="" dir="auto">P4 Ineligible claim: invalid baseline or hard exclusion; deterministic rejection with reason; claimant may appeal only if policy allows.</p><p id="43064f7a-9a9f-8198-8648-cb243b6aa977" class="" dir="auto">P5 Appeal: claimant submits new grounds; independent senior reviewer re-evaluates; changed outcome creates compensating simulated ledger entry.</p><p id="43064f7a-9a9f-81a0-987b-c3acddba1b6d" class="" dir="auto">P6 Provider isolation: provider staff attempts another provider&#x27;s claim and ST workspace; both are denied and audited.</p><p id="43064f7a-9a9f-8155-9345-c3f9bf2e149b" class="" dir="auto">P7 Provider failure: callback unavailable or reserve lock conflict; outbox retries safely; no duplicate ledger posting or Core mutation.</p><h3 id="43064f7a-9a9f-813f-9fc2-c8596c535ea0" class="" dir="auto">19. Explicit configuration, not invented defaults</h3><p id="43064f7a-9a9f-8174-a38e-c20668fc68e3" class="" dir="auto">The following must be selected by the external provider/policy owner and independently approved before any amount or auto-approval is enabled: eligible failure categories; claim window; exclusions; attribution evidence threshold; usage provenance requirements; formula and rates; caps/floors; rounding; auto-approval amount/category thresholds; manual-review thresholds; reserve behavior; appeal window; reviewer quorum; retention; data residency; evidence categories; policy effective dates. Until approved, the system is EVIDENCE_ONLY.</p><h3 id="43064f7a-9a9f-81c6-87e6-d0bdbf64fb9f" class="" dir="auto">20. Release gates</h3><ul id="43064f7a-9a9f-81c5-8cb7-dfed6b316de9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider tenant/RBAC/role-grant schema and tests pass.</li></ul><ul id="43064f7a-9a9f-815c-9a1c-e9db2be6095b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Signed export and integration revocation tests pass.</li></ul><ul id="43064f7a-9a9f-8103-b193-f7cd873d0e61" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Policy author/approver separation is enforced.</li></ul><ul id="43064f7a-9a9f-8123-b541-d394a9439a5c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Auto-approval and manual-review branches both pass deterministic fixtures.</li></ul><ul id="43064f7a-9a9f-8138-b483-d2ef6c4e8af2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claim and ledger idempotency/concurrency tests pass.</li></ul><ul id="43064f7a-9a9f-8139-8b01-fb7d65207941" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal/compensating ledger tests pass.</li></ul><ul id="43064f7a-9a9f-813e-8236-ce374ac70da9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider/Core isolation and data-minimization tests pass.</li></ul><ul id="43064f7a-9a9f-81a9-9480-f034eab6140f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All simulation labels and no-real-money controls pass.</li></ul><ul id="43064f7a-9a9f-8106-b9e7-ece204d74fa5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">External provider configuration and data-processing/retention decisions are documented before connecting a real external organization.</li></ul><h1 id="43064f7a-9a9f-81bd-8056-d5e060b8134a" class="" dir="auto">SUPERSEDING FINAL POLICY ADDENDUM — 2026-12-08</h1><p id="43064f7a-9a9f-81ed-8b62-e20169ec8e9f" class="" dir="auto">This section is authoritative over earlier policy text on this page. In particular, it supersedes the prior experimental 7-day claim window, 7-day appeal window, 1 credit per 1,000 tokens, 0.50 multiplier, 1,000-credit per-claim cap, 10,000-credit seeded reserve and any statement that manual review is the default for all claims.</p><ul id="43064f7a-9a9f-8183-968a-ebb4d8127143" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Initial claim deadline: 24 hours after task terminal timestamp (UTC, inclusive at exactly +24h).</li></ul><ul id="43064f7a-9a9f-81db-85a7-f9048435fd66" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal deadline: 3 calendar days / 72 hours after claimant notification of decision (UTC, inclusive at exactly +72h).</li></ul><ul id="43064f7a-9a9f-8122-a34e-f64d71e93bcd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Auto-approval threshold: deterministic evidence/attribution score &gt;= 0.80, AND every mandatory signature, scope, baseline, failure, verified-usage, policy, reserve and state gate passes. This is not an LLM confidence score.</li></ul><ul id="43064f7a-9a9f-8140-adc1-d2bc1a78752c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Eligible insured usage: verified, reconciled client-facing central-LLM billable tokens only. Local usage and estimated/missing/unavailable/unreconciled usage are excluded from compensation.</li></ul><ul id="43064f7a-9a9f-8163-8cb9-ec8d6e33e5e1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Compensation: one non-transferable simulated internal ST credit per eligible central billable token (1.00 multiplier); no deductible. Monetary reserve debit equals the model-priced cost from the immutable provider/model/token-category rate-card snapshot applicable at call time.</li></ul><ul id="43064f7a-9a9f-811f-8290-d855be433cc4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pricing: no universal price is invented. Persist rate-card version, currency, provider/model/category, rate per million tokens and source. Use Decimal/NUMERIC. Credits are integer quantities rounded down; final reserve debit is rounded up to 6 decimal places in reserve currency. Currency mismatch blocks settlement unless an approved versioned FX rate is present.</li></ul><ul id="43064f7a-9a9f-8107-b6eb-eadf4edab05b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Monthly cap: client-configured monthly reserve balance; unused reserve does not roll over. Claim cannot debit more than remaining reserve. Auto-approval additionally requires debit &lt;=10% of the monthly reserve limit; above that requires manual review and two-person quorum. No negative reserve or IOU.</li></ul><ul id="43064f7a-9a9f-81fe-969a-c91e59ac78c6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Partial settlement is disabled in policy v1. Insufficient reserve blocks full settlement; no partial credits and no split across cycles.</li></ul><ul id="43064f7a-9a9f-81ea-9741-ef253a2a130d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Covered failures: MODEL_TIMEOUT, MODEL_RATE_LIMIT, MODEL_UNAVAILABLE, OUTPUT_SCHEMA_INVALID, ST-controlled TOOL_FAILURE, ST-managed DEPENDENCY_FAILED, INTERNAL_ERROR, STORAGE_FAILURE, SNAPSHOT_FAILURE, system-caused CONTEXT_STALE, and causally proven BUILD_FAILURE/TEST_FAILURE attributable to central model output or ST execution fault. Covered category label alone is insufficient; causal evidence and verified eligible central usage are mandatory.</li></ul><ul id="43064f7a-9a9f-81fb-a02d-d671a8b2e602" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Exclusions: user cancellation; invalid/malicious input; user requirement ambiguity/change after R2; correctly enforced permission denial; user-configured budget exhaustion; user-caused repository/code/environment failure; external tool/infrastructure outside covered boundary; invalid user-caused baseline; forged/replayed/duplicate claim; no covered causal evidence; no non-zero verified central billable usage; local-only or estimated/missing usage; dissatisfaction without a deterministic covered failure.</li></ul><ul id="43064f7a-9a9f-81d9-820a-d72e5db99dd1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Evidence score: source integrity 30%, causal-chain strength 30%, deterministic AC/test/failure evidence 20%, usage reconciliation 20%. All dimensions use versioned deterministic predicates; missing/unknown scores zero. Hard gates cannot be averaged away.</li></ul><ul id="43064f7a-9a9f-81a4-ba25-cecd10497551" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Manual review: any score &lt;0.80, unknown/partial/mixed evidence, usage gap, policy exception, suspicion, reserve debit &gt;10% of monthly cap or override request. Ordinary case requires one assigned reviewer. Two distinct reviewers, one SENIOR_REVIEWER, required for debit &gt;10%, deterministic-rule override, suspicion or mixed/contested attribution. Appeal requires two independent reviewers, one senior; original reviewer cannot be sole appeal reviewer.</li></ul><ul id="43064f7a-9a9f-8170-a175-c046623dc515" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Data: synthetic/de-identified only; project OWNER and claimant separately consent to exact recipient, purpose and evidence categories. Same-region processing only; cross-border disabled. Demo evidence payload retention 90 days after closure; audit/decision/ledger metadata 365 days; legal hold suspends deletion. Live data requires executed DPA and approved provider legal entity, jurisdiction, processing region, retention and transfer terms.</li></ul><ul id="43064f7a-9a9f-81fd-9e29-eb48ecc56f32" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All balances and decisions remain SIMULATED; no real insurance, cash, payment, refund, premium, transferable credit or legal entitlement.</li></ul><p id="43064f7a-9a9f-81f9-a95b-f3dafbe067ae" class="" dir="auto">The complete formulas, role matrix, state rules, API requirements, acceptance tests and implementation backlog are in child 16, “External Insurance Provider integration, RBAC and claim operations”. Child 16 is the canonical operational specification. This page remains the Core-to-Pool boundary and simulation workflow summary.</p><h2 id="43064f7a-9a9f-8114-854c-d45775555ca0" class="" dir="auto">Core–Pool workflow technical closure</h2><p id="43064f7a-9a9f-81c1-a919-c4732b11d51d" class="" dir="auto">This is an internal ST product simulation. The provider is a separately isolated tenant and application boundary; no real insurance, money, legal or payment workflow exists. Claim decisions and balances are simulated. Child 16 is the canonical algorithmic contract.</p><p id="43064f7a-9a9f-81f8-a266-d181acdc3689" class="" dir="auto">Workflow: Core task terminal event -&gt; deterministic evidence manifest -&gt; separate project-owner and claimant product consent -&gt; signed immutable export -&gt; provider signature/audience/nonce/expiry/hash verification -&gt; claim intake within 24h -&gt; deterministic eligibility + evidence score -&gt; hard exclusion reject / no active policy evidence-only / all gates + score &gt;=0.80 + reserve ratio &lt;=10% auto-approve / otherwise manual review -&gt; approval decision -&gt; reserve check -&gt; atomic simulated reserve debit and ST credit -&gt; signed status-only callback -&gt; Core status projection. Appeal may be submitted within 72h of decision notification and uses two independent reviewers including one senior. No partial settlement.</p><p id="43064f7a-9a9f-814b-a68d-e267cc9721da" class="" dir="auto">The system must not route every valid claim to manual review. Manual review is for score below 0.80, incomplete/unknown/contradictory evidence, missing or estimated usage, mixed attribution, policy exception, suspicion, reserve ratio &gt;10%, or appeal. Deterministic hard exclusions reject. A valid eligible fixture must demonstrate auto-approval without manual queue assignment.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

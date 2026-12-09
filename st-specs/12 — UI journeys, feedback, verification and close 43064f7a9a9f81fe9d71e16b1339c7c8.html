@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>12 — UI journeys, feedback, verification and closeout</title><meta name="data-notion-page-icon" content="🖥️"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%96%A5%EF%B8%8F%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-81fe-9d71-e16b1339c7c8" class="page sans" data-notion-page-icon="🖥️"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🖥️"></span></div><h1 class="page-title" dir="auto">12 — UI journeys, feedback, verification and closeout</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-815e-abfb-d0f128271a97" class="" dir="auto">Deliver a usable team demonstration and prove the complete lifecycle with repeatable scenarios.</p><h2 id="43064f7a-9a9f-81d3-a0d1-fb36a8953966" class="" dir="auto">Personas</h2><p id="43064f7a-9a9f-8129-b99c-d93402cc81bb" class="" dir="auto">Owner/admin manages project, members and grants. Member submits tasks, approves requirements, reviews snapshots/diffs, monitors agents and accepts outputs. Viewer reads permitted artifacts/telemetry only. Agent/operator is a scoped machine identity and cannot impersonate a human or self-approve.</p><h2 id="43064f7a-9a9f-8157-b8d9-ce88354e3c28" class="" dir="auto">Required journeys</h2><ol type="1" id="43064f7a-9a9f-81a7-adcb-e89624b99b2c" class="numbered-list" start="1" dir="auto"><li>Create project → invite member → assign role → test access.</li></ol><ol type="1" id="43064f7a-9a9f-8112-ba61-c687117427aa" class="numbered-list" start="2" dir="auto"><li>Submit request/files/repo → requirement extraction → targeted clarification → R2 approval.</li></ol><ol type="1" id="43064f7a-9a9f-8106-b251-d0623417ae41" class="numbered-list" start="3" dir="auto"><li>Review artifact selection → approve docs or NO_ARTIFACT.</li></ol><ol type="1" id="43064f7a-9a9f-810c-9676-e7298979d1b4" class="numbered-list" start="4" dir="auto"><li>Capture pre-snapshot → inspect baseline/exclusions → approve.</li></ol><ol type="1" id="43064f7a-9a9f-8149-be74-d92ed91643ea" class="numbered-list" start="5" dir="auto"><li>Decompose requirement → inspect DAG → assign agents → execute parallel-safe tasks.</li></ol><ol type="1" id="43064f7a-9a9f-81ec-934b-ccd7c38e6284" class="numbered-list" start="6" dir="auto"><li>Monitor agent state, dependencies, tool calls, budgets and blockers.</li></ol><ol type="1" id="43064f7a-9a9f-8104-82dc-cf8d97866590" class="numbered-list" start="7" dir="auto"><li>Review post-change manifest/diff/tests/evaluation → accept or request changes.</li></ol><ol type="1" id="43064f7a-9a9f-818d-aa38-de3938c30f91" class="numbered-list" start="8" dir="auto"><li>Inspect token dashboard by stage/agent/provider; local separate; failed calls and missing usage visible.</li></ol><ol type="1" id="43064f7a-9a9f-818f-954d-dbdd1116f4ce" class="numbered-list" start="9" dir="auto"><li>Raise dissatisfaction → evidence-based evaluation → optional simulated claim.</li></ol><ol type="1" id="43064f7a-9a9f-819d-ad92-d56d6d6ccecc" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Revoke member/agent → confirm denial and retained audit history.</li></ol><h2 id="43064f7a-9a9f-8185-8e12-fbc028dbfab5" class="" dir="auto">Screens</h2><p id="43064f7a-9a9f-810e-8d24-dd32aa6cb230" class="" dir="auto">Project dashboard; members/access; intake; requirement review; artifact decision; snapshot/review; harness/agent monitor; diff/review; evaluation/failure; token analytics; simulated Pool; settings/demo reset.</p><h2 id="43064f7a-9a9f-8153-bdb7-e3c06b163f41" class="" dir="auto">UI states</h2><p id="43064f7a-9a9f-8150-bded-c77438b21875" class="" dir="auto">Every screen defines loading, empty, success, partial, error, permission-denied, stale-data and retry states. Confirm destructive actions. Collapse raw logs by default but make evidence accessible. Never hide a mandatory failure behind one aggregate score.</p><h2 id="43064f7a-9a9f-8186-8676-c1c230824798" class="" dir="auto">Feedback contract</h2><p id="43064f7a-9a9f-8125-ad1a-c6baef4988eb" class="" dir="auto">feedback_id, actor, project/task/run, affected requirement/criterion, selected diff/evidence, feedback type, reason, timestamp, severity and requested action. Feedback triggers evaluation; it is not ground truth.</p><h2 id="43064f7a-9a9f-811e-a2c2-e427b29186dc" class="" dir="auto">Demo scenarios</h2><p id="43064f7a-9a9f-81ef-8270-cac289df804c" class="" dir="auto">Two members/different roles; cross-project isolation; concurrent agents/disjoint tasks and overlapping-file conflict; R0/R1/R2 requirement flow; versioned retrieval; full-history vs scoped-context benchmark; pre-existing failure vs introduced regression; timeout/malformed response/NULL usage/retry exhaustion; revocation during queued work; NO_ARTIFACT vs doc generation; incomplete claim/manual review/duplicate settlement/appeal reversal.</p><h2 id="43064f7a-9a9f-8167-990e-f690b41921e6" class="" dir="auto">Closeout checklist</h2><ul id="43064f7a-9a9f-814e-b658-fceb4620f1e8" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Clean checkout setup works.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8104-adb1-dbf652474403" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Seed/reset creates deterministic team/project scenarios.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8179-92f6-f2f70601e413" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Critical APIs enforce auth and validation.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81f6-93da-d12b4606fc8d" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">No secrets in repo/logs/snapshots/model context.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81d5-913c-f2bbde2547c5" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Every AC traces to code and tests.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-810c-8026-e4e878374271" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Token accounting reconciles every call including failed/retries.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81a8-98ee-fd1db78a387b" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Core/Pool boundary tested.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-816c-970f-e25a433d3c73" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Known limitations and unimplemented features documented.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8173-a09e-c516218a1f88" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">End-to-end demo requires no manual DB edits.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81a3-8060-d5c61a4ec7f6" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Sign-off records commit SHA and test evidence.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-817b-8f63-fb44aa8bdc20" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-81c4-9c1b-ff5fc12915d9" class="" dir="auto">UI-01 design system; UI-02 live updates; UI-03 analytics granularity; UI-04 invitation UX; UI-05 reset strategy; UI-06 accessibility baseline.</p><h2 id="43064f7a-9a9f-81fb-bad3-d9a692d6d5bf" class="" dir="auto">FINAL UI, JOURNEY AND RELEASE DECISIONS — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-81bb-bd3d-ffcbdee1925a" class="" dir="auto">Product navigation</h3><p id="43064f7a-9a9f-812f-a1c4-f3d8538e6b51" class="" dir="auto">Use one project-centric workspace with persistent project switcher and role-aware navigation:</p><ol type="1" id="43064f7a-9a9f-8162-ae99-e65f19daa206" class="numbered-list" start="1" dir="auto"><li>Overview — active tasks, blockers, agents, recent decisions, token efficiency.</li></ol><ol type="1" id="43064f7a-9a9f-8161-96fe-d70ed8c1c881" class="numbered-list" start="2" dir="auto"><li>Tasks — intake, requirement status, task DAG, execution history.</li></ol><ol type="1" id="43064f7a-9a9f-81eb-a55e-d82e4f728e6b" class="numbered-list" start="3" dir="auto"><li>Context — project facts/decisions, source versions, freshness/conflicts and retrieval packet viewer.</li></ol><ol type="1" id="43064f7a-9a9f-8120-b723-d32ec7c1690e" class="numbered-list" start="4" dir="auto"><li>Agents — active runs, role, assigned task, state, heartbeat, workspace, budget and handoff.</li></ol><ol type="1" id="43064f7a-9a9f-812c-9724-efdfe3573680" class="numbered-list" start="5" dir="auto"><li>Reviews — requirement, artifact, snapshot and result approvals.</li></ol><ol type="1" id="43064f7a-9a9f-81cf-b5b1-f309e6d81f19" class="numbered-list" start="6" dir="auto"><li>Changes — PRE/POST diff, file ownership, AC mapping and test evidence.</li></ol><ol type="1" id="43064f7a-9a9f-8199-8851-c4df6e352b2e" class="numbered-list" start="7" dir="auto"><li>Usage — central/local tokens, stage/provider/agent, failed calls, unknown usage, retries, tokens per successful task.</li></ol><ol type="1" id="43064f7a-9a9f-817a-8b26-e2d32bcb62aa" class="numbered-list" start="8" dir="auto"><li>Members &amp; settings — invitations, roles, agent grants, repository, provider and project policies.</li></ol><ol type="1" id="43064f7a-9a9f-8147-a5c2-d2009055b254" class="numbered-list" start="9" dir="auto"><li>Insurance — separate simulated claim drawer/page, not primary navigation emphasis.</li></ol><h3 id="43064f7a-9a9f-81a1-bda7-cb591ad616be" class="" dir="auto">Core journeys</h3><p id="43064f7a-9a9f-814c-b724-d9e713333606" class="" dir="auto">A. First owner: register → create project → connect authorized local repository → invite member → assign role → verify access.<br/>B. Member task: submit natural language + optional files/links → inspect extracted requirements → answer only blocking clarifications → approve exact R2 hash.<br/>C. Plan: inspect artifact decision manifest → accept selected docs/NO_ARTIFACT → inspect task DAG and budgets.<br/>D. Baseline: inspect PRE snapshot, dirty state, exclusions and baseline health → approve snapshot.<br/>E. Execute: coordinator assigns specialist agents → monitor parallel tasks, heartbeats, handoffs, tool actions and budget → resolve blockers/conflicts.<br/>F. Review: inspect changed files, AC mapping, deterministic checks, semantic advisory, token accounting → accept/request change/reject.<br/>G. Learn: compare full-context baseline with optimized run; inspect tokens per stage and successful task; identify retrieval/cache/agent overhead.<br/>H. Governance: invite/revoke member or agent; prove access denial while retaining audit history.<br/>I. Insurance: only when eligible failure evidence exists, open simulated claim from frozen Core evidence.</p><h3 id="43064f7a-9a9f-8169-a7e8-c306477fa549" class="" dir="auto">Screen states</h3><p id="43064f7a-9a9f-8141-a4c7-d6ddd6882e3e" class="" dir="auto">Every screen must implement loading, empty, success, partial, error, permission-denied, stale/conflict and offline/provider-unavailable states where applicable. Show action-specific disabled reasons. Never display a spinner indefinitely; show stage, elapsed time, last heartbeat, timeout and cancel/retry action.</p><ul id="43064f7a-9a9f-818b-a1c7-df349d7d30b1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Dashboard cards: tasks by state, agents running, blocked reviews, critical failures, central tokens/task, benchmark reduction, accounting coverage.</li></ul><ul id="43064f7a-9a9f-8168-bf85-eef0f9cd8255" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Intake: composer plus optional file/link chips; do not force all optional fields.</li></ul><ul id="43064f7a-9a9f-8141-a567-e4e548fb63c7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Requirement review: facts/assumptions/unknowns and AC editor.</li></ul><ul id="43064f7a-9a9f-8150-9b7d-dbc50bab402d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Snapshot/review: file manifest, exclusions, baseline health, exact approval hash.</li></ul><ul id="43064f7a-9a9f-81e0-938d-db61ec338780" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent monitor: DAG graph/list, role, current stage, lease/heartbeat, workspace, budget and handoff.</li></ul><ul id="43064f7a-9a9f-8171-bb8c-c83a22845ea0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Diff: changed files, side-by-side diff, AC/evidence, tests and reviewer decisions.</li></ul><ul id="43064f7a-9a9f-813b-87a9-ffbe9d7d2f24" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Usage: actual vs estimated vs unavailable; central vs local; provider/stage/agent; budget and tokens per successful task.</li></ul><ul id="43064f7a-9a9f-818a-8f1d-e1d6d3606662" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Member screen: role matrix and pending invites; agent grants distinct from member roles.</li></ul><h3 id="43064f7a-9a9f-81f4-ac28-f6e26486af6f" class="" dir="auto">Feedback capture</h3><p id="43064f7a-9a9f-8145-9a08-fe84573d1723" class="" dir="auto">Every review decision supports optional comment; REQUEST_CHANGE and REJECT require reason. Capture feedback_type, project/task, target artifact/version/hash, actor, text, created_at, resolution_status, linked follow-up task and disposition. Feedback is project-visible by default only to authorized members; private comments are explicitly labelled. Do not send feedback to a model automatically; user must select &quot;analyze feedback&quot;, which creates a bounded task and token usage record.</p><h3 id="43064f7a-9a9f-8169-90f5-f1a2c9c74f00" class="" dir="auto">Accessibility and usability</h3><p id="43064f7a-9a9f-8122-978b-d21d8a276b9b" class="" dir="auto">Keyboard navigation, visible focus, semantic labels, no color-only status, responsive desktop-first layout, readable diff, confirmation for destructive actions, explicit role badges and simulated financial labels. Avoid chat-only UI for audit-critical state; every action has a persisted record.</p><h3 id="43064f7a-9a9f-81b8-aaaf-d5a34396f91f" class="" dir="auto">Verification and release checklist</h3><ul id="43064f7a-9a9f-816e-95af-e46e4e0ffc7a" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Fresh setup from README succeeds with PostgreSQL and migrations.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81a4-9a1d-c947d52d7322" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Existing backend/frontend test suite passes on release commit.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-816e-a32a-f5c73fb67e95" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">New identity, role, IDOR, invitation, revocation and private-memory tests pass.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8146-ad04-dc60707c61c0" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Two human members concurrently edit/review without lost updates.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8173-bc43-c1f8027ccb7c" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Multiple agents run in parallel with path locks and serialized merge.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81bf-a88b-de5497fa7c3d" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">R0/R1/R2, immutable successor and approval hash tests pass.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81ba-a471-d56067522b9d" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">PRE snapshot, dirty/untracked/deleted files and redaction tests pass.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8165-9b57-f9abfef4a493" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Artifact selection and stale regeneration tests pass.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81cb-80d2-c0fe47b82290" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Worker crash, lease expiry, cancellation, idempotency and budget exhaustion tests pass.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8196-8c04-efe7eec45879" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Every central/local model call has usage status; dashboard reconciles to raw call records.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-816d-b2a7-ef00773fabde" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Evaluation mandatory/critical gate cannot be bypassed.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81f1-a78c-c9fa8bd251e3" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Insurance export is bounded/read-only and settlement is visibly simulated/idempotent.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8149-9c99-e71516218081" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Demo benchmark shows &gt;=30% central-token reduction against baseline with no critical AC regression.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8165-a810-f6d74b52f8ec" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Known limitations, setup, seed data, test command and demo script documented.</span><div class="indented"></div></li></ul><h3 id="43064f7a-9a9f-813e-aa10-f8d140904552" class="" dir="auto">Demo scenario (single coherent walkthrough)</h3><p id="43064f7a-9a9f-81c1-b08c-d309de4d5bcb" class="" dir="auto">Owner creates a project and invites a second member. Member submits a multi-file feature request with one attachment. ST clarifies one blocking ambiguity, creates an R2 contract, selects a concise architecture/API/test artifact set, captures PRE snapshot, decomposes work into parallel-safe tasks, runs coordinator + implementer + tester/reviewer agents, serializes merge, runs deterministic checks, presents POST diff and AC evidence, and shows token accounting against the full-context baseline. Then revoke the invited member and demonstrate denial while audit history remains. Optionally submit a simulated claim for a deliberately injected eligible failure.</p><h2 id="43064f7a-9a9f-8116-b040-d60080bc3606" class="" dir="auto">FINAL ROLE-SPECIFIC UI, DASHBOARD AND JOURNEY CONTRACT</h2><h3 id="43064f7a-9a9f-81d4-bb04-f2f8e9cff2ae" class="" dir="auto">Application shell</h3><ul id="43064f7a-9a9f-8180-8219-d6576675dd04" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One authenticated session, but role-specific project routes and dashboard payloads. &quot;One login&quot; does not mean one universal dashboard or universal API response.</li></ul><ul id="43064f7a-9a9f-816d-a855-ea93839b257d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">After login, show only projects with ACTIVE membership. Resolve effective role on server. No role switcher.</li></ul><ul id="43064f7a-9a9f-816e-9358-f7080ff5b225" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project switch invalidates all client caches and re-fetches permissions/data.</li></ul><ul id="43064f7a-9a9f-81d8-a775-fcc2f3646b80" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use desktop-first responsive layout; sidebar items are returned from server capability map but APIs independently enforce permission.</li></ul><ul id="43064f7a-9a9f-8147-8754-d6b14072cb71" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never expose raw secrets, password/session records, private memory, hidden reasoning traces or another member&#x27;s private review notes.</li></ul><h3 id="43064f7a-9a9f-81cb-a18e-dd13875a2053" class="" dir="auto">OWNER dashboard</h3><ul id="43064f7a-9a9f-81d5-841c-c991d18805da" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project health: active tasks, failed/blocked tasks, review backlog, active agent runs, workspace lease warnings, stale snapshots.</li></ul><ul id="43064f7a-9a9f-81d5-9637-d235b7e28792" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Governance: members by role, pending invitations, suspended members, active/revoked grants, recent access denials, security events.</li></ul><ul id="43064f7a-9a9f-814a-a33a-d1a4b94d20b9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Execution: task DAG, critical path, active workers, retry counts, budget exhaustion and recovery-needed tasks.</li></ul><ul id="43064f7a-9a9f-81c8-a5ee-e84d9861aa21" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Token efficiency: central tokens/task, local tokens separately, stage/agent/provider breakdown, actual/estimated/missing usage, retries, evaluation overhead and benchmark delta.</li></ul><ul id="43064f7a-9a9f-81a9-a40e-f2d098cd7368" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Repository: connected remote, branch, last indexed commit, dirty state, indexing status, latest PRE/POST snapshot.</li></ul><ul id="43064f7a-9a9f-8110-b0eb-f34d79c3f5bd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool: simulated reserve, claims awaiting review, ledger reconciliation; visibly separate from Core.</li></ul><ul id="43064f7a-9a9f-8175-a9c1-dc687f45ed5a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Owner actions: invite/change role, transfer ownership, revoke grants, provider/repo settings, archive/delete with step-up authentication.</li></ul><h3 id="43064f7a-9a9f-8176-9e7a-fd89837bacec" class="" dir="auto">ADMIN dashboard</h3><ul id="43064f7a-9a9f-81b9-be6a-f062dba90c27" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Same operational project view, member administration except OWNER, invitation/revocation, agent grants, task assignments, review routing, provider/repository settings, usage and audit operations.</li></ul><ul id="43064f7a-9a9f-817a-afaf-e52eb59f34fe" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No ownership transfer, owner removal, hard purge or policy change that affects Pool funds without OWNER approval.</li></ul><ul id="43064f7a-9a9f-8191-b178-c90a76d544d4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Security dashboard excludes raw credential/session material; shows event metadata only.</li></ul><h3 id="43064f7a-9a9f-81b1-b198-d6bc50ad63de" class="" dir="auto">MEMBER workspace</h3><ul id="43064f7a-9a9f-81b4-85e2-c8e8bc569e06" class="bulleted-list" dir="auto"><li style="list-style-type:disc">&quot;My work&quot;: tasks created/assigned, pending clarifications, approvals needed, blocked dependencies, agent activity on own tasks.</li></ul><ul id="43064f7a-9a9f-81c2-9882-fca90395db4a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project activity: shared tasks, accepted decisions, approved docs, review queue assigned to member.</li></ul><ul id="43064f7a-9a9f-8103-a49e-d6c3a80fee89" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Task view: request, requirement versions, ACs, selected artifacts, PRE snapshot, task DAG, agent runs, tool operation summaries, POST diff, evidence, token usage for own task.</li></ul><ul id="43064f7a-9a9f-8129-abf2-f7b9d9feee7b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Member can review another person&#x27;s code if explicitly assigned and not author. Cannot see private notes of unrelated members or modify role/config.</li></ul><h3 id="43064f7a-9a9f-81a3-96af-d9c58712719f" class="" dir="auto">VIEWER dashboard</h3><ul id="43064f7a-9a9f-81ec-b1b1-e9b13d472518" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Read-only project status, approved requirements/docs, task status/outcomes, approved diffs, sanitized evaluation results and project aggregate token usage.</li></ul><ul id="43064f7a-9a9f-81aa-9403-fcb0b3e01f39" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No raw prompt/response, private task input, source files classified confidential, agent grants, member security events, export/download, task creation, comments or mutations.</li></ul><ul id="43064f7a-9a9f-811e-a2a5-f7cdf253f217" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Viewer sees redaction reason when data is hidden; not the hidden content.</li></ul><h3 id="43064f7a-9a9f-817e-8423-cc4d5b3fb5ea" class="" dir="auto">Agent runtime panel</h3><ul id="43064f7a-9a9f-8183-ab8d-f91f899a9f27" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Not a login dashboard. OWNER/ADMIN see all project agents; MEMBER sees runs for tasks they own or are assigned to; VIEWER sees aggregate status only.</li></ul><ul id="43064f7a-9a9f-81aa-bfe8-e3adb90273cc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Show agent role, run ID, assigned task, grant scope summary, state, heartbeat, lease expiry, workspace, files touched, model class, tokens/calls/tool count, retries and blocker.</li></ul><ul id="43064f7a-9a9f-8138-a09d-fa6c007f9634" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not show hidden reasoning or raw prompt body. Show concise activity events and source artifact links.</li></ul><h3 id="43064f7a-9a9f-81e1-88f3-e72a51ecb114" class="" dir="auto">Required screens and states</h3><ul id="43064f7a-9a9f-818f-b744-fe2bb05d862c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Login/invitation acceptance/password+TOTP enrollment.</li></ul><ul id="43064f7a-9a9f-812b-9930-fe6abf615456" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project selector and role-resolved landing page.</li></ul><ul id="43064f7a-9a9f-8118-82b8-fe5cef065b7a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Owner/Admin team &amp; security; Member work queue; Viewer read-only overview.</li></ul><ul id="43064f7a-9a9f-818b-87dd-cd9f52a603aa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Task intake, requirements editor, clarification, artifact decision, PRE snapshot review, execution DAG, agent monitor, diff review, evaluation, usage report, Pool claim.</li></ul><ul id="43064f7a-9a9f-81cf-8beb-df38e6e3cbd0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every screen implements LOADING, EMPTY, READY, PARTIAL, ERROR, PERMISSION_DENIED, STALE, CONFLICT and OFFLINE/PROVIDER_UNAVAILABLE as relevant.</li></ul><ul id="43064f7a-9a9f-81fa-b0f5-c10a43fbf911" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No indefinite spinner: after 15 seconds show current stage/last heartbeat; after lease expiry show recovery state and action.</li></ul><ul id="43064f7a-9a9f-8141-a849-f757dab72d6d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Destructive actions require confirmation with exact target; project purge and ownership transfer require password/TOTP step-up and typed confirmation.</li></ul><ul id="43064f7a-9a9f-81e8-ab1c-c80309c121f5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Keyboard accessible, semantic labels, focus state, status not conveyed by color alone.</li></ul><h3 id="43064f7a-9a9f-8154-894f-c414b2e3897a" class="" dir="auto">End-to-end team journeys</h3><ol type="1" id="43064f7a-9a9f-8131-99ca-c918be552fe1" class="numbered-list" start="1" dir="auto"><li>OWNER creates project and connects repo; system creates OWNER membership.</li></ol><ol type="1" id="43064f7a-9a9f-8114-bfc4-fcd0ae66d933" class="numbered-list" start="2" dir="auto"><li>OWNER invites ADMIN/MEMBER/VIEWER; invitee accepts; server binds account to invite email and role.</li></ol><ol type="1" id="43064f7a-9a9f-81f8-9a7b-cf606791325b" class="numbered-list" start="3" dir="auto"><li>MEMBER submits task with optional files/links; intake validates and creates immutable input artifacts.</li></ol><ol type="1" id="43064f7a-9a9f-8185-8208-ee1fe60f4888" class="numbered-list" start="4" dir="auto"><li>Analyst produces R0/R1/R2 contract; MEMBER answers blocking clarifications and approves exact R2 hash.</li></ol><ol type="1" id="43064f7a-9a9f-8109-a344-f977c0a15f07" class="numbered-list" start="5" dir="auto"><li>Artifact selector proposes GENERATE/SKIP; member accepts manifest.</li></ol><ol type="1" id="43064f7a-9a9f-8150-8c7d-d47a84fe13b0" class="numbered-list" start="6" dir="auto"><li>Snapshot service captures PRE; member approves exact hash.</li></ol><ol type="1" id="43064f7a-9a9f-811d-a9da-c9c80c9d63c6" class="numbered-list" start="7" dir="auto"><li>Planner creates DAG and budgets; OWNER/ADMIN reviews high-risk schema/security interfaces.</li></ol><ol type="1" id="43064f7a-9a9f-816c-8092-ce3461c69a21" class="numbered-list" start="8" dir="auto"><li>Coordinator schedules scoped agents; team monitors task progress and resolves blockers.</li></ol><ol type="1" id="43064f7a-9a9f-81fa-944b-cdc8332c8c8c" class="numbered-list" start="9" dir="auto"><li>Merge coordinator serializes work; POST snapshot captures result.</li></ol><ol type="1" id="43064f7a-9a9f-8132-9aa5-ec147da5da94" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Tester/evaluator produces evidence; independent reviewer accepts/request changes.</li></ol><ol type="1" id="43064f7a-9a9f-81de-a534-cc0e7e5eaea1" class="numbered-list numbered-list-digits-2" start="11" dir="auto"><li>Usage dashboard shows full lifecycle central/local token accounting and benchmark.</li></ol><ol type="1" id="43064f7a-9a9f-8160-af64-ead8bd60039f" class="numbered-list numbered-list-digits-2" start="12" dir="auto"><li>OWNER revokes member or agent; next API/tool call denied while audit history remains.</li></ol><ol type="1" id="43064f7a-9a9f-8171-83c3-e4036241cf27" class="numbered-list numbered-list-digits-2" start="13" dir="auto"><li>Optional simulated Pool claim from signed evidence export; no Core state mutation.</li></ol><h3 id="43064f7a-9a9f-814a-8e4c-e9983b733b80" class="" dir="auto">Feedback and collaboration</h3><ul id="43064f7a-9a9f-81d6-ab4f-f2f7c92b8ef7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Comments attach to exact task/requirement/document/diff version and store actor, visibility, timestamp and source hash.</li></ul><ul id="43064f7a-9a9f-8189-8919-d1d1971d789c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REQUEST_CHANGE/REJECT requires reason. ACCEPT requires exact hash. Feedback is not automatically sent to model; user explicitly selects &quot;Analyze feedback&quot; to create a bounded task.</li></ul><ul id="43064f7a-9a9f-8188-9677-ced88979d2d1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project-shared comments visible to project members; private reviewer notes only author, assigned reviewer, OWNER/ADMIN. Viewer cannot comment.</li></ul><ul id="43064f7a-9a9f-8160-879a-e1337df5b998" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Notifications include event type, object ID and sanitized summary only. Every notification link revalidates access.</li></ul><h2 id="43064f7a-9a9f-811c-b6cd-cf453915fb89" class="" dir="auto">UI/API CONTRACT ALIGNMENT — 2026-12-08</h2><h3 id="43064f7a-9a9f-81d9-b0be-ccb2d0ec9eaa" class="" dir="auto">UI is not an authority boundary</h3><p id="43064f7a-9a9f-81f6-aa72-de464f27083e" class="" dir="auto">All screen routes, role-based navigation and disabled controls are usability features only. API/service authorization is authoritative and re-evaluated on every operation. Deep links and realtime subscriptions require fresh authorization.</p><h3 id="43064f7a-9a9f-81b9-b6a9-f7a6413e6d4c" class="" dir="auto">Required global UI states</h3><p id="43064f7a-9a9f-814e-9006-d3744a19030a" class="" dir="auto">Every data-driven view must distinguish LOADING, EMPTY, READY, STALE, FORBIDDEN, NOT_FOUND, ERROR and PARTIAL. Never render missing usage as zero or unknown evaluation as PASS. Show source version/hash and stale status for approved objects.</p><h3 id="43064f7a-9a9f-8139-93b2-d5ad2f7b4513" class="" dir="auto">Task workspace panels</h3><p id="43064f7a-9a9f-81af-9d4e-e598e209bc03" class="" dir="auto">Requirement contract and approval hash; artifact selection manifest; PRE snapshot manifest and approval; task DAG/dependencies; agent runs/handoffs/locks; tool/model-call timeline; budget and usage; diff and test evidence; evaluator findings; independent review decision; feedback history. Each panel links to its canonical object and exact revision.</p><h3 id="43064f7a-9a9f-810d-aebd-c0218c0965d3" class="" dir="auto">Feedback lifecycle</h3><p id="43064f7a-9a9f-8108-87d4-fd3dc671287b" class="" dir="auto">Feedback is append-only and bound to exact requirement/output/model call/agent/context/evaluator revision. Disposition is explicit. Accepted correction creates a new task or successor revision; feedback never silently updates requirement, shared memory, prompt or model policy. Private reviewer notes remain restricted.</p><h3 id="43064f7a-9a9f-8142-8ea8-c1faaf8c2577" class="" dir="auto">Accessibility and operational behavior</h3><p id="43064f7a-9a9f-818f-a743-f12834109d1b" class="" dir="auto">Keyboard operation, semantic labels, visible focus, text status in addition to color, explicit destructive-action confirmation, pagination for event timelines, safe empty/error states, and clear project-switch cache reset are required. Revocation clears cached data and closes realtime streams.</p><h2 id="43064f7a-9a9f-8147-b125-c6999dde8167" class="" dir="auto">Provider dashboard and Pool UX — synchronized 2026-12-08</h2><p id="43064f7a-9a9f-8199-9eb4-dd9ae8450eb2" class="" dir="auto">Provider dashboards are a separate authenticated surface within the same demo application, not an extension of Core project-role dashboards. Provider sessions, tenant context, roles, API scopes and audit identity are independent; never infer provider permissions from Core OWNER/ADMIN/MEMBER/VIEWER membership or a shared session cookie.</p><p id="43064f7a-9a9f-8113-add3-cb5a57f07caf" class="" dir="auto">Implement provider organization, policy, claim, review, appeal, reserve, ledger, callback and audit views against the API and permission matrix in <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">Child 16 — authoritative provider and claim contract</a>. The UI is presentation only: every read/write is authorized server-side and tenant-scoped. Expose simulated credits/reserve clearly as simulation data; do not imply real insurance or real-money settlement.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

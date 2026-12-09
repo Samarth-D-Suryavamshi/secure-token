@@ -1,0 +1,164 @@
+import { useEffect, useMemo, useState } from "react";
+import { useLiveTick } from "../live";
+import { api } from "../api";
+import { labelFor } from "../rbac";
+import { DataTable, EmptyState, PageHeader, Section, StatCard } from "../ui/console";
+import { ConsoleProps, KPI_KEYS } from "./context";
+import { Metric, formatDate, formatMetric, formatNumber } from "./format";
+
+type Quality = Record<string, Metric | number | Record<string, number>>;
+type Bucket = Record<string, number>;
+type UsageReport = {
+  central?: Bucket;
+  local?: Bucket;
+  call_status_counts?: Record<string, number>;
+  usage_coverage?: { value: number | null; reported_calls: number; all_calls: number; certified: boolean };
+  breakdown?: Record<"task" | "stage" | "model" | "agent_run", Record<string, Bucket>>;
+  detail?: string;
+};
+type CallUsage = { status: string; input_tokens: number | null; output_tokens: number | null;
+  cached_input_tokens: number | null; estimated_input_tokens: number | null } | null;
+type Call = { model_call_id: string; stage: string; status: string; model_key?: string; provider_id?: string;
+  model_id?: string; provider?: string; model?: string; attempt_no: number; latency_ms: number | null; started_at: string; usage: CallUsage };
+type Dimension = "task" | "stage" | "model";
+type Row = { key: string; calls: number; tokens: number };
+
+const sum = (a?: Bucket, b?: Bucket, key = "") => (a?.[key] ?? 0) + (b?.[key] ?? 0);
+
+/** Token usage measured from provider-reported counts. Estimates exist only for calls whose provider reported
+ *  nothing (timeouts, failures); they are shown apart and never added to the totals. Every tile drills down. */
+export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
+  const [usage, setUsage] = useState<UsageReport | null>(null);
+  const [quality, setQuality] = useState<Quality | null>(null);
+  const [dimension, setDimension] = useState<Dimension>("task");
+  const [openTask, setOpenTask] = useState<string | null>(null);
+  const [loadedCalls, setLoadedCalls] = useState<{ task: string; calls: Call[] } | null>(null);
+  const calls = openTask && loadedCalls?.task === openTask ? loadedCalls.calls : null;
+  const projectId = activeProject?.project_id;
+  const tick = useLiveTick();
+
+  useEffect(() => {
+    if (!projectId || !role) return;
+    let cancelled = false;
+    Promise.all([
+      api<UsageReport>(`/api/v1/projects/${projectId}/usage`).catch(() => null),
+      api<Quality>(`/api/v1/projects/${projectId}/quality`).catch(() => null),
+    ]).then(([u, q]) => { if (!cancelled) { setUsage(u); setQuality(q); } });
+    return () => { cancelled = true; };
+  }, [projectId, role, tick]);
+
+  useEffect(() => {
+    if (!openTask) return;
+    let cancelled = false;
+    api<{ calls: Call[] }>(`/api/v1/tasks/${openTask}/usage`)
+      .then((r) => { if (!cancelled) setLoadedCalls({ task: openTask, calls: r.calls }); })
+      .catch(() => { if (!cancelled) setLoadedCalls({ task: openTask, calls: [] }); });
+    return () => { cancelled = true; };
+  }, [openTask, tick]);
+
+  const taskName = useMemo(() => Object.fromEntries(tasks.map((t) => [t.task_id, t.raw_request])), [tasks]);
+  const rows: Row[] = useMemo(() => {
+    const table = usage?.breakdown?.[dimension] ?? {};
+    return Object.entries(table).map(([key, b]) => ({
+      key, calls: b.calls ?? 0, tokens: (b.central_tokens ?? 0) + (b.local_tokens ?? 0),
+    })).sort((a, b) => b.tokens - a.tokens);
+  }, [usage, dimension]);
+
+  if (!activeProject || !role) return <EmptyState title="Select a project you belong to." />;
+  const c = usage?.central, l = usage?.local;
+  const total = sum(c, l, "total_tokens");
+  const coverage = usage?.usage_coverage;
+  const unreported = sum(c, l, "unknown_usage_calls");
+  const estimated = sum(c, l, "estimated_input_tokens");
+  const failed = Object.entries(usage?.call_status_counts ?? {}).filter(([s]) => s !== "SUCCEEDED")
+    .reduce((n, [, v]) => n + v, 0);
+
+  return (
+    <div className="copilot-container">
+      <PageHeader eyebrow={activeProject.name} title={labelFor(role, "usage")}
+                  description="Tokens as reported by each model provider (Ollama, Anthropic, OpenAI, Mistral). Nothing here is a rough estimate." />
+      {!usage ? <EmptyState title="No usage recorded yet." /> : (
+        <>
+          <div className="stat-grid" aria-label="Project usage">
+            <StatCard label="Total tokens (reported)" value={formatNumber(total)}
+                      hint={`${formatNumber(sum(c, l, "input_tokens"))} in / ${formatNumber(sum(c, l, "output_tokens"))} out`}
+                      onClick={() => setDimension("task")} active={dimension === "task"} />
+            <StatCard label="Central models" value={formatNumber(c?.total_tokens ?? 0)}
+                      hint={`${c?.reported_calls ?? 0} of ${c?.calls ?? 0} calls reported`}
+                      onClick={() => setDimension("model")} active={dimension === "model"} />
+            <StatCard label="Local models" value={formatNumber(l?.total_tokens ?? 0)}
+                      hint={`${l?.reported_calls ?? 0} of ${l?.calls ?? 0} calls reported`}
+                      onClick={() => setDimension("model")} />
+            <StatCard label="Usage coverage"
+                      value={coverage?.value == null ? "n/a" : `${Math.round(coverage.value * 100)}%`}
+                      hint={`${coverage?.reported_calls ?? 0}/${coverage?.all_calls ?? 0} calls${coverage?.certified ? " - certified" : ""}`}
+                      onClick={() => setDimension("stage")} active={dimension === "stage"} />
+            <StatCard label="Failed or timed-out calls" value={formatNumber(failed)}
+                      hint={Object.entries(usage.call_status_counts ?? {}).map(([s, n]) => `${s.toLowerCase()} ${n}`).join(" · ")}
+                      onClick={() => setDimension("stage")} />
+          </div>
+          {unreported > 0 && (
+            <p className="usage-note" role="note">
+              {unreported} call{unreported === 1 ? "" : "s"} ended without a provider usage report (usually a timeout), so
+              {" "}no tokens are counted for them. Their prompt size, about {formatNumber(estimated)} input tokens by a
+              {" "}local estimate, is shown here for reference only and is not part of any total.
+            </p>
+          )}
+
+          {usage.breakdown && (
+            <Section title="Where the tokens went" label="Usage breakdown">
+              <div className="tab-row" role="tablist" aria-label="Group usage by">
+                {(["task", "stage", "model"] as Dimension[]).map((d) => (
+                  <button key={d} type="button" role="tab" aria-selected={dimension === d}
+                          className={dimension === d ? "active" : undefined}
+                          onClick={() => { setDimension(d); setOpenTask(null); }}>
+                    By {d}
+                  </button>
+                ))}
+              </div>
+              <DataTable<Row> rows={rows} rowKey={(r) => r.key} label={`Usage by ${dimension}`}
+                              empty="No reported usage in this group yet."
+                              onRowClick={dimension === "task" ? (r) => setOpenTask(openTask === r.key ? null : r.key) : undefined}
+                              columns={[
+                                { key: "name", header: dimension === "task" ? "Task" : dimension === "stage" ? "Stage" : "Model",
+                                  primary: true,
+                                  render: (r) => dimension === "task" ? (taskName[r.key] ?? r.key.slice(0, 8)) : r.key },
+                                { key: "calls", header: "Calls", render: (r) => formatNumber(r.calls) },
+                                { key: "tokens", header: "Tokens", render: (r) => formatNumber(r.tokens) },
+                                { key: "share", header: "Share", render: (r) => total ? `${Math.round((r.tokens / total) * 100)}%` : "—" },
+                              ]} />
+              {dimension === "task" && <p className="muted-text">Select a task to see every model call it made.</p>}
+            </Section>
+          )}
+
+          {openTask && (
+            <Section title={`Model calls - ${taskName[openTask] ?? openTask.slice(0, 8)}`} label="Task model calls"
+                     actions={<button type="button" className="btn-secondary" onClick={() => setOpenTask(null)}>Close</button>}>
+              {calls === null ? <p className="muted-text">Loading calls...</p> : (
+                <DataTable<Call> rows={calls} rowKey={(r) => r.model_call_id} label="Calls" empty="No calls for this task."
+                                 columns={[
+                                   { key: "when", header: "Started", render: (r) => formatDate(r.started_at) },
+                                   { key: "stage", header: "Stage", primary: true, render: (r) => r.stage },
+                                   { key: "model", header: "Model", render: (r) => `${r.provider ?? ""}/${r.model ?? ""}` },
+                                   { key: "status", header: "Status", render: (r) => <span className={`badge ${r.status === "SUCCEEDED" ? "ok" : "err"}`}>{r.status}</span> },
+                                   { key: "in", header: "Input", render: (r) => formatNumber(r.usage?.input_tokens) },
+                                   { key: "out", header: "Output", render: (r) => formatNumber(r.usage?.output_tokens) },
+                                   { key: "lat", header: "Latency", render: (r) => r.latency_ms == null ? "—" : `${(r.latency_ms / 1000).toFixed(1)} s` },
+                                 ]} />
+              )}
+            </Section>
+          )}
+        </>
+      )}
+      {role !== "MEMBER" && quality && (
+        <Section title="Quality & delivery KPIs" label="Project KPIs">
+          <div className="stat-grid">
+            {KPI_KEYS.map((key) => (
+              <StatCard key={key} label={key.replace(/_/g, " ")} value={formatMetric(quality[key] as Metric | undefined)} />
+            ))}
+          </div>
+        </Section>
+      )}
+    </div>
+  );
+}

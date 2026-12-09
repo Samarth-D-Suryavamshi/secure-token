@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: F401
 
 from src.st_app import main
 from src.st_app.database import SessionLocal
@@ -18,8 +18,9 @@ from src.st_app.models import (
 )
 from src.st_app.providers import OllamaAdapter
 from src.st_app.services import hard_gate
+from tests.support import ActorClient, fake_infer
 
-client = TestClient(main.app)
+client = ActorClient(main.app)
 
 RUN_TESTS = {"type": "command", "tool_name": "run_tests", "arguments": {"arguments": ["-q"]}}
 
@@ -65,7 +66,7 @@ def sandbox_returns(monkeypatch, returncode, stdout="", stderr=""):
 
 
 def model_returns(monkeypatch, results):
-    async def evaluator(*_args):
+    async def evaluator(*_args, **_kwargs):
         return {"model": "stub", "usage": {"prompt_tokens": 7, "completion_tokens": 3}, "results": results}
 
     monkeypatch.setattr(main, "evaluate_task_with_ollama", evaluator)
@@ -158,7 +159,7 @@ def test_unusable_model_output_is_rejected_whole(tmp_path, monkeypatch, results)
     httpx.ReadTimeout("slow"), httpx.ConnectError("down"), ValueError("not json"),
 ])
 def test_model_failure_is_recorded_and_snapshot_kept(tmp_path, monkeypatch, error):
-    async def broken(*_args):
+    async def broken(*_args, **_kwargs):
         raise error
 
     monkeypatch.setattr(main, "evaluate_task_with_ollama", broken)
@@ -283,14 +284,15 @@ def test_unapproved_requirement_cannot_be_evaluated(tmp_path, field, value):
 
 def test_criteria_and_executions_cannot_cross_tasks(tmp_path):
     first, second = setup_task(tmp_path), setup_task(tmp_path)
-    assert manual(first, {second["criteria"]["M"]: "FAIL"}).status_code == 409
-    assert manual(first | {"execution": second["execution"]}, {}).status_code == 409
+    # Cross-task references are rejected; across projects they are non-disclosing 404 (child 02).
+    assert manual(first, {second["criteria"]["M"]: "FAIL"}).status_code in (404, 409)
+    assert manual(first | {"execution": second["execution"]}, {}).status_code in (404, 409)
 
 
 def test_secrets_are_not_sent_to_the_model(tmp_path, monkeypatch):
     seen = []
 
-    async def capture(requirement, manifest, tools):
+    async def capture(requirement, manifest, tools, **_kwargs):
         seen.append(str((requirement, manifest, tools)))
         return {"results": [opinion()]}
 
@@ -318,8 +320,7 @@ def test_malformed_checks_are_rejected_before_approval(tmp_path, checks):
 
 
 def test_legacy_handoff_reports_evidence_instead_of_assuming_success(tmp_path, monkeypatch):
-    monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=300.0: {"response": "## Review"})
+    monkeypatch.setattr(OllamaAdapter, "infer", fake_infer)
     user = client.post("/api/users", params={"display_name": "Eval"}).json()["user_id"]
     project = client.post("/api/projects", json={
         "owner_user_id": user, "name": "p", "repository_path": str(tmp_path), "is_authorized": True,

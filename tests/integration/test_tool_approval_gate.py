@@ -2,12 +2,13 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: F401
 from sqlalchemy.orm import sessionmaker
 
 from src.st_app.database import Base, get_db
 from src.st_app.main import app
 from src.st_app.models import Requirement, RequirementVersion, WorkflowExecution
+from tests.support import ActorClient
 
 
 @pytest.fixture
@@ -27,7 +28,7 @@ def api(postgres_engine):
     previous_override = app.dependency_overrides.get(get_db)
     app.dependency_overrides[get_db] = override_get_db
     try:
-        yield TestClient(app), test_sessions
+        yield ActorClient(app, test_sessions), test_sessions
     finally:
         if previous_override is None:
             app.dependency_overrides.pop(get_db, None)
@@ -339,7 +340,7 @@ def test_owner_and_workspace_traversal_checks_remain_in_force(api, tmp_path):
     create_r2_requirement(client, task_id, approve_as=user_id)
 
     foreign = execute_create_file(client, task_id, foreign_id)
-    assert foreign.status_code == 403
+    assert foreign.status_code == 404  # child 02: out-of-scope resources are non-disclosing 404
 
     traversal = client.post(
         "/api/tools/execute",

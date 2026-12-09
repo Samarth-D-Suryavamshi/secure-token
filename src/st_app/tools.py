@@ -84,7 +84,29 @@ class RunTestsArgs(ToolArguments):
     timeout_seconds: int = Field(default=300, ge=1, le=900)
 
 
-ARGUMENT_TYPES = {
+class RememberArgs(ToolArguments):
+    kind: str = Field(default="PROJECT_FACT")
+    text: str = Field(min_length=3, max_length=2000)
+    subject: str | None = Field(default=None, max_length=160)
+    source_refs: list[str] = Field(default_factory=list, max_length=10)
+
+
+class RecallArgs(ToolArguments):
+    query: str = Field(min_length=2, max_length=300)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class SymbolArgs(ToolArguments):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class IndexSearchArgs(ToolArguments):
+    query: str = Field(min_length=2, max_length=300)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+# Values differ per tool; dispatch below reads the tool-specific fields (pydantic validates them at runtime).
+ARGUMENT_TYPES: dict[str, Any] = {
     "read_file": ReadFileArgs,
     "list_directory": ListDirectoryArgs,
     "search_code": SearchCodeArgs,
@@ -94,15 +116,25 @@ ARGUMENT_TYPES = {
     "inspect_diff": InspectDiffArgs,
     "run_command": RunCommandArgs,
     "run_tests": RunTestsArgs,
+    # knowledge tools (agent_knowledge.py): shared project memory and the code index, never the workspace
+    "remember": RememberArgs,
+    "recall": RecallArgs,
+    "find_symbol": SymbolArgs,
+    "find_references": SymbolArgs,
+    "index_search": IndexSearchArgs,
 }
+KNOWLEDGE_TOOL_NAMES = {"remember", "recall", "find_symbol", "find_references", "index_search"}
+READ_TOOL_NAMES = {"read_file", "list_directory", "search_code", "inspect_diff", *KNOWLEDGE_TOOL_NAMES}
 
 TOOL_REGISTRY = {
     name: {
         "name": name,
         "input_schema": model.model_json_schema(),
-        "required_permissions": ["workspace:read"] if name in {"read_file", "list_directory", "search_code", "inspect_diff"} else ["workspace:write"],
-        "allowed_operation": "READ" if name in {"read_file", "list_directory", "search_code", "inspect_diff"} else "MUTATE",
-        "workspace_restricted": True,
+        "required_permissions": (["memory:write"] if name == "remember" else ["project:read"]
+                                 if name in KNOWLEDGE_TOOL_NAMES else ["workspace:read"]
+                                 if name in READ_TOOL_NAMES else ["workspace:write"]),
+        "allowed_operation": "READ" if name in READ_TOOL_NAMES else "MUTATE",
+        "workspace_restricted": name not in KNOWLEDGE_TOOL_NAMES,
     }
     for name, model in ARGUMENT_TYPES.items()
 }
@@ -146,9 +178,18 @@ def validate_existing_file(root: Path, requested: str, max_bytes: int = MAX_FILE
     return path, content
 
 
-def validate_parent(root: Path, requested: str) -> tuple[Path, Path]:
+def validate_parent(root: Path, requested: str, *, create_parents: bool = False) -> tuple[Path, Path]:
+    """The resolved target and its parent. With create_parents, missing directories are created, but only after the
+    target resolved inside the workspace (existing ancestors' symlinks resolved first) and never under .git."""
     path = resolve_workspace_path(root, requested)
     parent = path.parent
+    if create_parents and not parent.exists():
+        reject_git_metadata(root, path)
+        if any(part in EXCLUDED_PARTS for part in path.relative_to(root.resolve()).parts):
+            raise ToolError("Path is in an excluded directory")
+        parent.mkdir(parents=True, exist_ok=True)
+        if parent.resolve() != parent or not parent.is_relative_to(root.resolve()):
+            raise ToolError("Path is outside the authorized workspace")
     if not parent.exists() or not parent.is_dir():
         raise ToolError("Parent directory does not exist")
     if path.is_symlink():
@@ -246,14 +287,22 @@ def execute_tool(
     tool_name: str,
     arguments: dict[str, Any],
     execution_id: str | None = None,
+    *,
+    workspace_root: Path | None = None,
 ) -> dict:
+    """Run one of the nine registered tools.
+
+    ``workspace_root`` is passed only by the harness (child 08/09) after it has re-checked the agent
+    grant, path scope, lock fencing token and budget; the call then runs inside that task's isolated
+    workspace instead of the project repository, and the owner check is replaced by those checks.
+    """
     task = db.get(Task, task_id)
     if not task:
         raise ToolError("Task not found")
     project = db.get(Project, task.project_id)
     if not project:
         raise ToolError("Project not found")
-    if task.user_id != user_id or project.owner_user_id != user_id:
+    if workspace_root is None and (task.user_id != user_id or project.owner_user_id != user_id):
         raise ToolError("User does not own the task project")
     if not project.is_authorized:
         raise ToolError("Project workspace is not authorized")
@@ -275,7 +324,7 @@ def execute_tool(
     stderr: str | None = None
 
     try:
-        root = Path(project.repository_path)
+        root = Path(workspace_root or project.repository_path)
         if not root.exists() or not root.is_dir():
             raise ToolError("Authorized workspace does not exist")
         root = root.resolve(strict=True)
@@ -306,7 +355,7 @@ def execute_tool(
         elif tool_name == "search_code":
             output = {"matches": search_workspace(root, parsed)}
         elif tool_name == "create_file":
-            path, _ = validate_parent(root, parsed.path)
+            path, _ = validate_parent(root, parsed.path, create_parents=True)
             reject_git_metadata(root, path)
             if path.exists():
                 raise ToolError("create_file does not allow overwrites")

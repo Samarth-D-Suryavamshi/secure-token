@@ -1,4 +1,5 @@
 import os
+import tempfile
 from uuid import uuid4
 
 import pytest
@@ -10,6 +11,8 @@ DEFAULT_TEST_DATABASE_URL = (
     "127.0.0.1:5432/secure_token"
 )
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+# Test signing keys never land in the developer key directory.
+os.environ.setdefault("ST_KEY_DIR", tempfile.mkdtemp(prefix="st_test_keys_"))
 
 
 def _create_isolated_engine():

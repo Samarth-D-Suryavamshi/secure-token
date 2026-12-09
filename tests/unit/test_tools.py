@@ -21,6 +21,12 @@ def test_registry_contains_all_required_tools():
         "inspect_diff",
         "run_command",
         "run_tests",
+        # shared memory and code-index tools (agent_knowledge.py)
+        "remember",
+        "recall",
+        "find_symbol",
+        "find_references",
+        "index_search",
     }
 
 
@@ -30,13 +36,13 @@ def test_rejects_parent_traversal(tmp_path):
 
 
 def test_rejects_absolute_outside_workspace(tmp_path):
-    outside = tmp_path.parent / "outside.txt"
+    outside = tmp_path.parent / f"outside-{tmp_path.name}.txt"
     with pytest.raises(ToolError, match="outside"):
         resolve_workspace_path(tmp_path, str(outside))
 
 
 def test_rejects_symlink_escape(tmp_path):
-    outside = tmp_path.parent / "outside.txt"
+    outside = tmp_path.parent / f"outside-{tmp_path.name}.txt"
     outside.write_text("outside", encoding="utf-8")
     link = tmp_path / "escape.txt"
     try:

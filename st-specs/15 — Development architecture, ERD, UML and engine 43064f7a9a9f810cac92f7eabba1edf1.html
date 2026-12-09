@@ -1,0 +1,1443 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>15 — Development architecture, ERD, UML and engineering contracts</title><meta name="data-notion-page-icon" content="🏗️"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%8F%97%EF%B8%8F%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-810c-ac92-f7eabba1edf1" class="page sans" data-notion-page-icon="🏗️"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🏗️"></span></div><h1 class="page-title" dir="auto">15 — Development architecture, ERD, UML and engineering contracts</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-8150-8f5b-f628dceeedd3" class="" dir="auto"><strong>Status:</strong> Target-state development design. Derived from the current ST decision register and child specifications 01–14. This is not a statement that the repository or live database already implements these components.</p><p id="43064f7a-9a9f-81d4-b235-d534e1f9710c" class="" dir="auto"><strong>Authority:</strong> Product decisions in <code>st-specs</code>; canonical target entities and constraints in child 13; end-to-end orchestration and workflow in child 14; domain contracts in children 02–12. Where earlier content conflicts, the latest decision register and the explicit supersession notes govern.</p><h2 id="43064f7a-9a9f-81a3-9410-ef544cb493b9" class="" dir="auto">15.1 Design principles and system boundary</h2><ol type="1" id="43064f7a-9a9f-8114-9b1b-c8dee89b8bc8" class="numbered-list" start="1" dir="auto"><li>One deployable modular monolith for the demonstration. Do not split into microservices.</li></ol><ol type="1" id="43064f7a-9a9f-810c-bacd-f596ed83c878" class="numbered-list" start="2" dir="auto"><li>FastAPI owns HTTP/API, application orchestration and domain services. PostgreSQL is the source of truth for transactional state and durable work.</li></ol><ol type="1" id="43064f7a-9a9f-8182-a4d6-f4469f638c41" class="numbered-list" start="3" dir="auto"><li>React/TypeScript is an untrusted client. All authorization and state-transition rules are enforced server-side.</li></ol><ol type="1" id="43064f7a-9a9f-813b-b54a-c1b4d236c73d" class="numbered-list" start="4" dir="auto"><li>Provider adapters and the controlled tool registry are explicit outbound boundaries. No model or agent gets ambient filesystem, database or network authority.</li></ol><ol type="1" id="43064f7a-9a9f-8134-b0d2-dfa1c32eefe4" class="numbered-list" start="5" dir="auto"><li>Immutable revisions and content hashes bind requirements, snapshots, context packets, artifacts, model calls and evaluation evidence.</li></ol><ol type="1" id="43064f7a-9a9f-81de-87fc-c3862a5d29ad" class="numbered-list" start="6" dir="auto"><li>Workers execute durable tasks using PostgreSQL claims, leases, idempotency keys and an outbox. Worker memory is never the only record of progress.</li></ol><ol type="1" id="43064f7a-9a9f-8158-b8ad-eca7cae92159" class="numbered-list" start="7" dir="auto"><li>Large artifact bytes live in project-scoped immutable file storage; database rows own metadata, references, ACL, lifecycle and hashes.</li></ol><ol type="1" id="43064f7a-9a9f-813f-8640-c5ccc95f754e" class="numbered-list" start="8" dir="auto"><li>Deterministic code is authoritative for permissions, hashes, schema validation, state transitions, test outcomes, budgets, token aggregation and simulated settlement. LLM evaluators are advisory.</li></ol><ol type="1" id="43064f7a-9a9f-81b0-acd2-f2a92a52e51d" class="numbered-list" start="9" dir="auto"><li>Insurance Pool is an isolated simulation module. Its only Core integration is a bounded signed evidence export.</li></ol><ol type="1" id="43064f7a-9a9f-811b-b1db-dd6343219a73" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>All KPI targets are acceptance targets pending benchmark evidence, not achieved performance claims.</li></ol><h3 id="43064f7a-9a9f-8143-ae93-db229afcdf5f" class="" dir="auto">Out of scope for v1</h3><p id="43064f7a-9a9f-81ab-9600-d5e49b3e52ba" class="" dir="auto">Microservices, Redis/Kafka/Kubernetes, vector database, public multi-tenant SaaS, production HA, unrestricted autonomous repository writes, real payments/insurance, arbitrary tools, unrestricted IDE integrations, model-controlled authorization and model-controlled settlement.</p><h2 id="43064f7a-9a9f-81cc-8a47-ddf8be76a1c8" class="" dir="auto">15.2 Context and container architecture</h2><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" integrity="sha512-7Z9J3l1+EYfeaPKcGXu3MS/7T+w19WtKQY/n+xzmw4hZhJ9tyYmcUS+4QqAlzhicE5LAfMQSF3iFTK9bQdTxXg==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" integrity="sha512-tN7Ec6zAFaVSG3TpNAKtk4DOHNpSwKHxxrsiw4GHKESGPs5njn/0sMCUMl2svV4wo4BK/rCP7juYz+zx+l6oeQ==" crossorigin="anonymous" referrerPolicy="no-referrer"/><pre id="43064f7a-9a9f-811a-b47c-e2339c38ae77" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">flowchart TB
+  subgraph CLIENT[&quot;Client / untrusted zone&quot;]
+    UI[&quot;React + TypeScript UI&quot;]
+    HUMAN[&quot;Human member&quot;]
+  end
+  subgraph APP[&quot;FastAPI modular monolith&quot;]
+    API[&quot;API routers + session middleware&quot;]
+    AUTH[&quot;Identity / RBAC / policy&quot;]
+    PROJECT[&quot;Project &amp; membership service&quot;]
+    INTAKE[&quot;Intake / requirement understanding&quot;]
+    CONTEXT[&quot;Versioned context / retrieval&quot;]
+    SNAP[&quot;Snapshot service&quot;]
+    REVIEW[&quot;Review / approval service&quot;]
+    ART[&quot;Artifact selection / generation&quot;]
+    PLAN[&quot;Planner / DAG / coordinator&quot;]
+    HARNESS[&quot;Durable execution harness&quot;]
+    AGENT[&quot;Agent runtime / handoff&quot;]
+    ROUTER[&quot;Model router / registry&quot;]
+    PROMPT[&quot;Prompt &amp; context packet builder&quot;]
+    TOOLS[&quot;Controlled tool registry&quot;]
+    EVAL[&quot;Deterministic evaluation + advisory semantic evaluator&quot;]
+    TELEMETRY[&quot;Provider gateway / usage / KPI&quot;]
+    POOL[&quot;Simulated Pool module&quot;]
+    AUDIT[&quot;Audit / outbox / event dispatcher&quot;]
+  end
+  subgraph DATA[&quot;Persistence boundary&quot;]
+    DB[(&quot;PostgreSQL canonical state&quot;)]
+    BLOB[(&quot;Project-scoped immutable artifact store&quot;)]
+  end
+  subgraph EXEC[&quot;Execution boundary&quot;]
+    WORKER[&quot;PostgreSQL-backed workers + lease manager&quot;]
+    SANDBOX[&quot;Isolated task workspaces / Docker sandbox&quot;]
+    PROVIDERS[&quot;Central and local model providers&quot;]
+    REPO[&quot;Git repository connector&quot;]
+    TOOLTARGETS[&quot;Allowlisted tools and test processes&quot;]
+  end
+  UI --&gt; API
+  API --&gt; AUTH
+  API --&gt; PROJECT
+  API --&gt; INTAKE
+  API --&gt; REVIEW
+  API --&gt; SNAP
+  API --&gt; POOL
+  INTAKE --&gt; CONTEXT
+  INTAKE --&gt; ART
+  SNAP --&gt; DB
+  SNAP --&gt; BLOB
+  REVIEW --&gt; DB
+  ART --&gt; BLOB
+  ART --&gt; DB
+  PLAN --&gt; DB
+  HARNESS --&gt; DB
+  WORKER &lt;--&gt; DB
+  WORKER --&gt; HARNESS
+  HARNESS --&gt; AGENT
+  AGENT --&gt; ROUTER
+  ROUTER --&gt; PROMPT
+  PROMPT --&gt; CONTEXT
+  ROUTER --&gt; PROVIDERS
+  AGENT --&gt; TOOLS
+  TOOLS --&gt; SANDBOX
+  SANDBOX --&gt; REPO
+  SANDBOX --&gt; TOOLTARGETS
+  EVAL --&gt; SANDBOX
+  EVAL --&gt; DB
+  TELEMETRY --&gt; DB
+  PROVIDERS --&gt; TELEMETRY
+  AUDIT &lt;--&gt; DB
+  POOL --&gt; DB
+  POOL -. &quot;signed, bounded evidence export only&quot; .-&gt; BLOB</code></pre><h3 id="43064f7a-9a9f-815d-9343-d3f8393ea8a2" class="" dir="auto">Trust zones and allowed flows</h3><table id="43064f7a-9a9f-8101-98ed-c8c774ec0872" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-8162-a73d-da3ec0852a75" dir="ltr"><th id="Ic_b" class="simple-table-header-color simple-table-header">Zone</th><th id="Crcg" class="simple-table-header-color simple-table-header">Components</th><th id="RnEO" class="simple-table-header-color simple-table-header">Allowed data/authority</th><th id="INZL" class="simple-table-header-color simple-table-header">Explicitly denied</th></tr></thead><tbody><tr id="43064f7a-9a9f-814d-bc34-db336ec9cc72" dir="ltr"><td id="Ic_b" class="">Client</td><td id="Crcg" class="">Browser UI</td><td id="RnEO" class="">Authenticated API requests; sanitized project data</td><td id="INZL" class="">Authorization decisions, direct DB, secrets, arbitrary file access</td></tr><tr id="43064f7a-9a9f-81e3-98ae-db44c06d8a70" dir="ltr"><td id="Ic_b" class="">Application</td><td id="Crcg" class="">FastAPI services</td><td id="RnEO" class="">Domain operations after server-side policy checks</td><td id="INZL" class="">Trusting client actor/project/role claims</td></tr><tr id="43064f7a-9a9f-813c-a51a-e25feaa2b391" dir="ltr"><td id="Ic_b" class="">Persistence</td><td id="Crcg" class="">PostgreSQL + artifact store</td><td id="RnEO" class="">Canonical rows, immutable blobs, hashes, audit</td><td id="INZL" class="">Cross-project references; mutable overwrite of accepted revisions</td></tr><tr id="43064f7a-9a9f-8114-9f94-ee80e5e5ac7f" dir="ltr"><td id="Ic_b" class="">Worker</td><td id="Crcg" class="">Durable workers</td><td id="RnEO" class="">Claimed task scope, bounded context, lease, budget</td><td id="INZL" class="">Unscoped task enumeration; stale grant use</td></tr><tr id="43064f7a-9a9f-81ba-895b-f179e0498344" dir="ltr"><td id="Ic_b" class="">Sandbox</td><td id="Crcg" class="">Isolated workspace/container</td><td id="RnEO" class="">Explicit path/tool/network allowlist</td><td id="INZL" class="">Host filesystem, ambient credentials, unrestricted network</td></tr><tr id="43064f7a-9a9f-8140-9c61-e3a8bb8190c0" dir="ltr"><td id="Ic_b" class="">Provider</td><td id="Crcg" class="">Central/local models</td><td id="RnEO" class="">Minimum required context under data policy</td><td id="INZL" class="">Secrets, private memory without explicit permission, authorization authority</td></tr><tr id="43064f7a-9a9f-81c5-9b51-ce26c6096f92" dir="ltr"><td id="Ic_b" class="">Pool</td><td id="Crcg" class="">Simulation module</td><td id="RnEO" class="">Signed evidence export and simulation policy</td><td id="INZL" class="">Core writes, raw prompts/source code, real money movement</td></tr></tbody></table><h2 id="43064f7a-9a9f-8189-8a90-f2c4f9ad5e3b" class="" dir="auto">15.3 Logical module and ownership map</h2><table id="43064f7a-9a9f-8177-9adf-f0fecd70289e" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-81de-96f0-fced84c8b77a" dir="ltr"><th id="XQR@" class="simple-table-header-color simple-table-header">Module</th><th id="=jyt" class="simple-table-header-color simple-table-header">Owns</th><th id="fdhY" class="simple-table-header-color simple-table-header">Must not own</th></tr></thead><tbody><tr id="43064f7a-9a9f-81a3-bd05-c3e608f9ed00" dir="ltr"><td id="XQR@" class="">Identity &amp; Access</td><td id="=jyt" class="">Users, sessions, invitations, memberships, agent grants, policy checks</td><td id="fdhY" class="">Task semantics or model routing</td></tr><tr id="43064f7a-9a9f-819d-af0c-c5bd92d6585a" dir="ltr"><td id="XQR@" class="">Project</td><td id="=jyt" class="">Project lifecycle, settings, repository binding</td><td id="fdhY" class="">User private memory</td></tr><tr id="43064f7a-9a9f-819c-9d59-e35a876340c0" dir="ltr"><td id="XQR@" class="">Intake &amp; Requirements</td><td id="=jyt" class="">Input artifacts, requirement analyses/items, clarification, approval hashes</td><td id="fdhY" class="">Snapshot capture or execution</td></tr><tr id="43064f7a-9a9f-81d1-9235-c37971c24f47" dir="ltr"><td id="XQR@" class="">Context &amp; Retrieval</td><td id="=jyt" class="">Revisions, dependencies, memory scope, retrieval runs, context packets</td><td id="fdhY" class="">Permission grants; ACL is delegated to access service</td></tr><tr id="43064f7a-9a9f-81ee-9926-d54ef921c232" dir="ltr"><td id="XQR@" class="">Snapshot</td><td id="=jyt" class="">PRE/POST manifests, hashes, staleness and integrity</td><td id="fdhY" class="">Requirement approval</td></tr><tr id="43064f7a-9a9f-81a4-8151-c9f7fd751c2d" dir="ltr"><td id="XQR@" class="">Artifact</td><td id="=jyt" class="">Selection manifests, generated artifact versions and provenance</td><td id="fdhY" class="">Unapproved artifact acceptance</td></tr><tr id="43064f7a-9a9f-817e-a632-dc72f2ad5e84" dir="ltr"><td id="XQR@" class="">Planning &amp; Harness</td><td id="=jyt" class="">Execution plan, DAG, task states, queue claims, leases, budgets, recovery</td><td id="fdhY" class="">Agent self-approval</td></tr><tr id="43064f7a-9a9f-81a1-87d8-e26a731f7ac7" dir="ltr"><td id="XQR@" class="">Agent Runtime</td><td id="=jyt" class="">Agent identities at runtime, scoped run, handoffs, workspaces, locks</td><td id="fdhY" class="">Project membership administration</td></tr><tr id="43064f7a-9a9f-816d-bde1-fa7d6e500b09" dir="ltr"><td id="XQR@" class="">Model Gateway</td><td id="=jyt" class="">Registry, eligibility, route decisions, provider invocation, usage normalization</td><td id="fdhY" class="">Prompt content policy ownership or business approval</td></tr><tr id="43064f7a-9a9f-8115-94e7-f031c3a78442" dir="ltr"><td id="XQR@" class="">Tool Registry</td><td id="=jyt" class="">Tool schemas, capability allowlists, execution wrapper and result capture</td><td id="fdhY" class="">Arbitrary dynamic tool discovery</td></tr><tr id="43064f7a-9a9f-81b4-8ce4-d6b8c47553e5" dir="ltr"><td id="XQR@" class="">Evaluation &amp; Review</td><td id="=jyt" class="">Deterministic checks, evaluator results, evidence, independent review</td><td id="fdhY" class="">Overriding critical deterministic failure</td></tr><tr id="43064f7a-9a9f-8173-acf5-f742b963643b" dir="ltr"><td id="XQR@" class="">Telemetry</td><td id="=jyt" class="">Model calls, usage, KPI definitions/observations and benchmark runs</td><td id="fdhY" class="">Fabricating missing provider usage</td></tr><tr id="43064f7a-9a9f-8197-b41b-efa2417991fa" dir="ltr"><td id="XQR@" class="">Insurance Pool</td><td id="=jyt" class="">Claims, appeals, simulation ledger and policy versions</td><td id="fdhY" class="">Mutating Core state</td></tr></tbody></table><h2 id="43064f7a-9a9f-81c8-ad30-eb8033ae8f30" class="" dir="auto">15.4 Canonical data model and ER diagram</h2><p id="43064f7a-9a9f-81f6-8b0e-e5f6cc7e7f82" class="" dir="auto">The following is the logical target ERD. It groups the canonical entities defined in page 13; it is not a substitute for reconciling every entity/column/index against the actual ORM, Alembic head and live PostgreSQL catalog. Project-owned tables carry <code>project_id</code> directly or through a mandatory parent relationship. Use composite project-scoped foreign keys for cross-entity references.</p><pre id="43064f7a-9a9f-813a-aeed-fc7fbd9e2fff" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">erDiagram
+  USER ||--o{ SESSION : owns
+  USER ||--o{ INVITATION : creates
+  PROJECT ||--o{ MEMBERSHIP : has
+  USER ||--o{ MEMBERSHIP : joins
+  PROJECT ||--o{ AGENT_GRANT : authorizes
+  USER ||--o{ AGENT_GRANT : sponsors
+  PROJECT ||--o{ TASK : contains
+  USER ||--o{ TASK : submits
+  PROJECT ||--o{ REVISION : scopes
+  REVISION ||--o{ REVISION : parent_of
+  REVISION ||--o{ REVISION_DEPENDENCY : source
+  REVISION ||--o{ REVISION_CONFLICT : conflicts
+  TASK ||--o{ REQUIREMENT_ANALYSIS : analyzed_as
+  REQUIREMENT_ANALYSIS ||--o{ REQUIREMENT_ITEM : contains
+  REQUIREMENT_ANALYSIS ||--o{ CLARIFICATION_QUESTION : asks
+  CLARIFICATION_QUESTION ||--o{ CLARIFICATION_ANSWER : answered_by
+  REQUIREMENT_ANALYSIS ||--o{ REQUIREMENT_APPROVAL : approved_by
+  TASK ||--o{ SNAPSHOT : binds
+  SNAPSHOT ||--o{ SNAPSHOT_FILE : manifests
+  TASK ||--o{ ARTIFACT : produces
+  ARTIFACT ||--o{ ARTIFACT_REVISION : versions
+  TASK ||--o{ EXECUTION : executes
+  EXECUTION ||--o{ EXECUTION_TASK : decomposes
+  EXECUTION_TASK ||--o{ TASK_DEPENDENCY : depends
+  EXECUTION ||--o{ AGENT_RUN : spawns
+  AGENT_GRANT ||--o{ AGENT_RUN : scopes
+  AGENT_RUN ||--o{ HANDOFF : transfers
+  EXECUTION_TASK ||--o{ RESOURCE_LOCK : locks
+  EXECUTION ||--o{ MODEL_CALL : invokes
+  ROUTE_DECISION ||--o{ MODEL_CALL : selects
+  MODEL_REGISTRY ||--o{ ROUTE_DECISION : candidate
+  MODEL_CALL ||--o| MODEL_USAGE : reports
+  EXECUTION ||--o{ TOOL_CALL : invokes
+  EXECUTION ||--o{ RETRIEVAL_RUN : retrieves
+  RETRIEVAL_RUN ||--o{ RETRIEVAL_ITEM : returns
+  RETRIEVAL_RUN ||--o| CONTEXT_PACKET : assembles
+  CONTEXT_PACKET ||--o{ CONTEXT_PACKET_ITEM : includes
+  EXECUTION ||--o{ EVALUATOR_RUN : evaluates
+  EVALUATOR_RUN ||--o{ EVALUATION_RESULT : emits
+  BENCHMARK_SUITE ||--o{ BENCHMARK_CASE : defines
+  BENCHMARK_SUITE ||--o{ BENCHMARK_RUN : runs
+  BENCHMARK_RUN ||--o{ BENCHMARK_RESULT : records
+  EXECUTION ||--o{ FAILURE_EVENT : fails
+  FAILURE_EVENT ||--o{ RECOVERY_ATTEMPT : recovers
+  EXECUTION ||--o{ FEEDBACK_EVENT : receives
+  FEEDBACK_EVENT ||--o| FEEDBACK_RESOLUTION : resolves
+  PROJECT ||--o{ AUDIT_EVENT : audits
+  EXECUTION ||--o{ AUDIT_EVENT : traces
+  PROJECT ||--o{ METRIC_OBSERVATION : measures
+  METRIC_DEFINITION ||--o{ METRIC_OBSERVATION : defines
+  EXECUTION ||--o| POOL_EXPORT : exports
+  POOL_EXPORT ||--o{ POOL_CLAIM : supports
+  POOL_CLAIM ||--o{ POOL_LEDGER_ENTRY : settles</code></pre><h3 id="43064f7a-9a9f-81bb-bd34-cced49a09eb7" class="" dir="auto">Entity families and mandatory keys</h3><table id="43064f7a-9a9f-8129-a766-ec6228f267fe" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-81f2-adb1-e1e818daa5a2" dir="ltr"><th id="@uGu" class="simple-table-header-color simple-table-header">Family</th><th id="R_dI" class="simple-table-header-color simple-table-header">Entities</th><th id="Xp}U" class="simple-table-header-color simple-table-header">Required identity/relationship rules</th></tr></thead><tbody><tr id="43064f7a-9a9f-81a2-8488-d7e167fd81c6" dir="ltr"><td id="@uGu" class="">Identity</td><td id="R_dI" class="">user, session, invitation, membership, agent_grant</td><td id="Xp}U" class="">Unique user identity; session revocable; membership unique per project/user; grant has project, sponsor, scope, expiry and revocation</td></tr><tr id="43064f7a-9a9f-8187-af6b-ea90f178a3d6" dir="ltr"><td id="@uGu" class="">Project</td><td id="R_dI" class="">project, repository_binding, project_setting</td><td id="Xp}U" class="">Project is the root isolation boundary; all project resources resolve to one project</td></tr><tr id="43064f7a-9a9f-81b5-be39-c874cb3025b4" dir="ltr"><td id="@uGu" class="">Versioning</td><td id="R_dI" class="">logical_object, revision, revision_dependency, revision_conflict, approval</td><td id="Xp}U" class="">Unique (logical_object_id, revision_no); parent lineage; immutable content hash; approval binds exact revision/hash</td></tr><tr id="43064f7a-9a9f-81ea-9388-ce9b38023daf" dir="ltr"><td id="@uGu" class="">Intake</td><td id="R_dI" class="">input_artifact, requirement_analysis, requirement_item, clarification_question, clarification_answer, requirement_approval</td><td id="Xp}U" class="">Raw input preserved; derived item source-linked; R2 approval exact-hash bound</td></tr><tr id="43064f7a-9a9f-815a-aed5-fe175d88eced" dir="ltr"><td id="@uGu" class="">Context</td><td id="R_dI" class="">memory_record, retrieval_run, retrieval_item, context_packet, context_packet_item</td><td id="Xp}U" class="">Scope and ACL filter before ranking; every packet item includes source revision/hash and retrieval reason</td></tr><tr id="43064f7a-9a9f-816e-8160-df5e588d2b9a" dir="ltr"><td id="@uGu" class="">Snapshot/artifact</td><td id="R_dI" class="">snapshot, snapshot_file, artifact, artifact_revision, artifact_binding</td><td id="Xp}U" class="">Immutable manifests; blob hashes; artifact source revision/snapshot/template/model-call provenance</td></tr><tr id="43064f7a-9a9f-81ed-8336-c4ac3712f2b5" dir="ltr"><td id="@uGu" class="">Execution</td><td id="R_dI" class="">execution, execution_plan, execution_task, task_dependency, task_attempt, resource_lock, outbox_event</td><td id="Xp}U" class="">DAG acyclic; idempotency; lease/fencing token; one writer per resource; monotonic event sequence</td></tr><tr id="43064f7a-9a9f-8160-8d21-f6fde07df56a" dir="ltr"><td id="@uGu" class="">Agent</td><td id="R_dI" class="">agent_definition, agent_run, agent_handoff, agent_grant</td><td id="Xp}U" class="">Separate agent identity; exact grant/task/path/tool scope; receiver validates handoff envelope</td></tr><tr id="43064f7a-9a9f-817c-becf-ff2e6985e380" dir="ltr"><td id="@uGu" class="">Model/tool</td><td id="R_dI" class="">model_registry, routing_policy, route_decision, model_call, model_usage, tool_definition, tool_call</td><td id="Xp}U" class="">Every call attributed to route, task, execution, stage, provider/model actual identity; usage unique per call</td></tr><tr id="43064f7a-9a9f-81fd-a31c-d7dfe511a4df" dir="ltr"><td id="@uGu" class="">Evaluation</td><td id="R_dI" class="">benchmark_suite, benchmark_case, benchmark_label, benchmark_run, benchmark_result, evaluator_run, evaluation_result, review_decision</td><td id="Xp}U" class="">Labels frozen/versioned; deterministic evidence and semantic advisory result separate; reviewer independent</td></tr><tr id="43064f7a-9a9f-8114-a6c6-f5e66bc16778" dir="ltr"><td id="@uGu" class="">Reliability</td><td id="R_dI" class="">failure_event, recovery_attempt, feedback_event, feedback_resolution</td><td id="Xp}U" class="">Append-only taxonomy and attempts; feedback bound to exact target hash; no silent requirement mutation</td></tr><tr id="43064f7a-9a9f-815c-87a8-cef9f2918619" dir="ltr"><td id="@uGu" class="">Telemetry</td><td id="R_dI" class="">metric_definition, metric_observation, audit_event</td><td id="Xp}U" class="">Formula/version/cohort/denominator/time window; append-only audit</td></tr><tr id="43064f7a-9a9f-81d4-b14e-c4c2dcdb57b6" dir="ltr"><td id="@uGu" class="">Pool</td><td id="R_dI" class="">pool_export, pool_claim, pool_appeal, pool_policy_version, pool_ledger_entry</td><td id="Xp}U" class="">Export signed and immutable; idempotent settlement; simulated-only ledger</td></tr></tbody></table><h3 id="43064f7a-9a9f-81cb-aed6-fafb0daa570e" class="" dir="auto">Database invariants</h3><ul id="43064f7a-9a9f-8159-8d55-c330e678baee" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All project-owned rows are project-scoped. For cross-table references, enforce same-project ownership with composite foreign keys or equivalent transaction-safe constraints; application checks alone are insufficient.</li></ul><ul id="43064f7a-9a9f-81e6-ac0c-f2285b6c345b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never cascade-delete audit, usage, revision, snapshot, model-call, evaluation or ledger history. Use archive/tombstone semantics for project lifecycle.</li></ul><ul id="43064f7a-9a9f-81ec-8e38-febfad1e78ff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Revision content is immutable. Corrections create successor rows with <code>supersedes_revision_id</code>; never update content in place.</li></ul><ul id="43064f7a-9a9f-8105-8d5a-c74007e2e184" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Unique idempotency keys are scoped by project and operation; unique model_usage per model_call; unique benchmark result per run/case; unique membership per project/user; one active lock per project/resource key.</li></ul><ul id="43064f7a-9a9f-81ea-8a25-f6820ed19c3a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Store money-like simulation amounts as fixed-precision decimal, not floating point. Token counts are integer nullable values with explicit usage_status.</li></ul><ul id="43064f7a-9a9f-81e2-9d7a-d2a5b921693c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">JSONB is limited to variable provider payloads, tool-specific metadata and versioned extensibility fields. Queryable identifiers, states, ownership, timestamps, hashes and counts remain typed columns.</li></ul><ul id="43064f7a-9a9f-81f1-a92d-df6ab615d8ef" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Index project_id + lifecycle state + created_at for common queue and dashboard access; index content hashes, task/execution IDs, event correlation IDs, revision logical IDs, and lock resource keys.</li></ul><ul id="43064f7a-9a9f-81f1-949b-d2b8e8bf2730" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Apply Alembic migrations transactionally where supported; destructive or data-transforming migrations require backup/export, dry-run, row-count reconciliation and rollback plan.</li></ul><h2 id="43064f7a-9a9f-818f-a135-c6d87a3112fe" class="" dir="auto">15.5 UML domain class model</h2><pre id="43064f7a-9a9f-8109-8542-e9a9ec5b426e" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">classDiagram
+  class Project {
+    +UUID id
+    +string name
+    +ProjectStatus status
+    +int policy_version
+  }
+  class User {
+    +UUID id
+    +string email
+    +UserStatus status
+  }
+  class Membership {
+    +UUID project_id
+    +UUID user_id
+    +ProjectRole role
+    +bool active
+  }
+  class AgentGrant {
+    +UUID id
+    +UUID project_id
+    +UUID agent_id
+    +string[] capabilities
+    +string[] allowed_tools
+    +string[] allowed_paths
+    +datetime expires_at
+    +datetime revoked_at
+  }
+  class Task {
+    +UUID id
+    +UUID project_id
+    +TaskState state
+    +UUID requirement_revision_id
+    +string requirement_hash
+  }
+  class RequirementRevision {
+    +UUID id
+    +int revision_no
+    +string content_hash
+    +Readiness readiness
+    +datetime approved_at
+  }
+  class Snapshot {
+    +UUID id
+    +SnapshotKind kind
+    +SnapshotState state
+    +string root_hash
+    +string git_commit
+  }
+  class Execution {
+    +UUID id
+    +ExecutionState state
+    +string idempotency_key
+    +int policy_version
+    +int central_budget
+    +int local_budget
+  }
+  class ExecutionTask {
+    +UUID id
+    +TaskState state
+    +int attempt_no
+    +datetime lease_expires_at
+    +string idempotency_key
+  }
+  class AgentRun {
+    +UUID id
+    +AgentState state
+    +int attempt_no
+    +string input_hash
+    +string output_hash
+  }
+  class ModelCall {
+    +UUID id
+    +string stage
+    +string requested_model
+    +string actual_model
+    +CallStatus status
+  }
+  class ModelUsage {
+    +UUID model_call_id
+    +int? input_tokens
+    +int? output_tokens
+    +UsageStatus status
+  }
+  class ArtifactRevision {
+    +UUID id
+    +int revision_no
+    +string content_hash
+    +ArtifactState state
+  }
+  Project &quot;1&quot; --&gt; &quot;*&quot; Membership
+  User &quot;1&quot; --&gt; &quot;*&quot; Membership
+  Project &quot;1&quot; --&gt; &quot;*&quot; Task
+  Project &quot;1&quot; --&gt; &quot;*&quot; AgentGrant
+  Task &quot;1&quot; --&gt; &quot;*&quot; RequirementRevision
+  Task &quot;1&quot; --&gt; &quot;*&quot; Snapshot
+  Task &quot;1&quot; --&gt; &quot;*&quot; Execution
+  Execution &quot;1&quot; --&gt; &quot;*&quot; ExecutionTask
+  Execution &quot;1&quot; --&gt; &quot;*&quot; AgentRun
+  AgentGrant &quot;1&quot; --&gt; &quot;*&quot; AgentRun
+  Execution &quot;1&quot; --&gt; &quot;*&quot; ModelCall
+  ModelCall &quot;1&quot; --&gt; &quot;0..1&quot; ModelUsage
+  Task &quot;1&quot; --&gt; &quot;*&quot; ArtifactRevision</code></pre><h2 id="43064f7a-9a9f-81e5-859f-fd99149f403a" class="" dir="auto">15.6 End-to-end sequence: task execution</h2><pre id="43064f7a-9a9f-818f-8598-d7f1f5e3a02d" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">sequenceDiagram
+  autonumber
+  actor Member
+  participant UI
+  participant API as FastAPI
+  participant IAM as Access Service
+  participant Req as Requirement Service
+  participant Snap as Snapshot Service
+  participant Plan as Planner
+  participant DB as PostgreSQL
+  participant Worker
+  participant Router as Model Gateway
+  participant Agent
+  participant Sandbox
+  participant Eval as Evaluation Service
+  participant Reviewer
+  Member-&gt;&gt;UI: Submit task and inputs
+  UI-&gt;&gt;API: POST /projects/{p}/tasks
+  API-&gt;&gt;IAM: Authenticate + authorize project
+  IAM--&gt;&gt;API: Effective role and policy
+  API-&gt;&gt;Req: Create immutable input + analyze
+  Req-&gt;&gt;DB: Persist R0/R1 analysis and source manifest
+  Req--&gt;&gt;UI: R1 + blocking questions or R2 candidate
+  Member-&gt;&gt;UI: Answer questions and approve exact R2 hash
+  UI-&gt;&gt;API: POST requirement approval
+  API-&gt;&gt;IAM: Re-authorize approver
+  API-&gt;&gt;Req: Approve expected hash/revision
+  Req-&gt;&gt;DB: Commit approval + audit/outbox
+  API-&gt;&gt;Snap: Capture PRE
+  Snap-&gt;&gt;DB: Persist manifest/hash/state
+  Snap--&gt;&gt;UI: PRE manifest and root hash
+  Member-&gt;&gt;UI: Approve exact PRE hash
+  UI-&gt;&gt;API: POST snapshot approval
+  API-&gt;&gt;IAM: Re-authorize
+  API-&gt;&gt;Snap: Approve expected hash
+  API-&gt;&gt;Plan: Build task DAG and budgets
+  Plan-&gt;&gt;DB: Persist execution plan and tasks
+  Worker-&gt;&gt;DB: Claim READY task with lease
+  Worker-&gt;&gt;IAM: Revalidate grant and scope
+  Worker-&gt;&gt;Router: Request route for bounded call
+  Router-&gt;&gt;DB: Persist route decision
+  Router-&gt;&gt;Agent: Invoke eligible model/provider
+  Agent-&gt;&gt;Sandbox: Execute allowlisted tools in isolated workspace
+  Sandbox--&gt;&gt;Agent: Structured outputs and tool evidence
+  Agent--&gt;&gt;Worker: Output artifact + evidence refs
+  Worker-&gt;&gt;DB: Persist attempt, usage, events, task state
+  Worker-&gt;&gt;Sandbox: Merge via coordinator after lock checks
+  Sandbox--&gt;&gt;Worker: Merge result and commit
+  Worker-&gt;&gt;Snap: Capture POST
+  Snap-&gt;&gt;DB: Persist POST manifest/hash
+  Worker-&gt;&gt;Eval: Run deterministic checks + advisory evaluator
+  Eval-&gt;&gt;DB: Persist criterion-level results and evidence
+  Eval--&gt;&gt;UI: PASS/FAIL/PARTIAL/NOT_ASSESSED + metrics
+  Member-&gt;&gt;Reviewer: Submit for independent review
+  Reviewer-&gt;&gt;DB: Commit decision against exact output hash
+  Reviewer--&gt;&gt;UI: Accepted / change requested / rejected
+  UI--&gt;&gt;Member: Final state and lifecycle usage report</code></pre><h2 id="43064f7a-9a9f-815d-befd-c780bdeb242b" class="" dir="auto">15.7 Sequence: model routing and token accounting</h2><pre id="43064f7a-9a9f-81e9-b114-e319471dcf01" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">sequenceDiagram
+  participant Stage as Requirement/Planner/Agent/Evaluator
+  participant Router
+  participant Policy as Eligibility Policy
+  participant Registry as Model Registry
+  participant Prompt as Context/Prompt Builder
+  participant Provider as Provider Adapter
+  participant DB as PostgreSQL
+  Stage-&gt;&gt;Router: call purpose + task class + constraints + budget
+  Router-&gt;&gt;Registry: Load enabled candidate versions
+  Router-&gt;&gt;Policy: Apply privacy, capability, context, output, availability and budget gates
+  Policy--&gt;&gt;Router: Eligible set or explicit no-route
+  Router-&gt;&gt;Prompt: Request minimum source-linked context packet
+  Prompt--&gt;&gt;Router: Packet hash + token estimate + source manifest
+  Router-&gt;&gt;Router: Select quality-first eligible candidate
+  Router-&gt;&gt;DB: Persist route decision before invocation
+  Router-&gt;&gt;Provider: Invoke exact provider/model version
+  Provider--&gt;&gt;Router: Response + raw usage metadata or missing status
+  Router-&gt;&gt;DB: Persist model_call, raw usage, normalized usage and status
+  alt transient failure and fallback allowed
+    Router-&gt;&gt;Policy: Re-check fallback hard gates and remaining budget
+    Policy--&gt;&gt;Router: Eligible fallback or stop
+    Router-&gt;&gt;DB: Persist separate fallback route decision
+    Router-&gt;&gt;Provider: Invoke fallback as distinct call
+    Provider--&gt;&gt;Router: Response and usage
+    Router-&gt;&gt;DB: Persist second call and usage
+  else non-retryable failure
+    Router--&gt;&gt;Stage: Typed failure + evidence
+  end
+  Router--&gt;&gt;Stage: Result + call IDs + usage status</code></pre><h2 id="43064f7a-9a9f-81c2-9eb6-eee1e21987d7" class="" dir="auto">15.8 UML activity: execution orchestration</h2><pre id="43064f7a-9a9f-815e-9f5d-dc63537618fa" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">flowchart TD
+  A([Task submitted]) --&gt; B{Authenticated and authorized?}
+  B -- No --&gt; X[Reject and audit]
+  B -- Yes --&gt; C[Create immutable input revision]
+  C --&gt; D[Requirement extraction R0/R1]
+  D --&gt; E{Critical ambiguity?}
+  E -- Yes --&gt; F[Ask bounded clarification]
+  F --&gt; D
+  E -- No --&gt; G[Prepare R2 contract]
+  G --&gt; H{Human approves exact hash?}
+  H -- No --&gt; Y[Revise, reject or defer]
+  H -- Yes --&gt; I[Capture PRE snapshot]
+  I --&gt; J{Snapshot complete and current?}
+  J -- No --&gt; Z[Block and recapture]
+  J -- Yes --&gt; K{Human approves PRE hash?}
+  K -- No --&gt; Y
+  K -- Yes --&gt; L[Build DAG and budgets]
+  L --&gt; M[Claim READY tasks with leases]
+  M --&gt; N[Execute scoped agent/tool work]
+  N --&gt; O{All dependencies complete?}
+  O -- No --&gt; P[Wait or block descendants]
+  O -- Yes --&gt; Q[Coordinator merge]
+  Q --&gt; R[Capture POST snapshot]
+  R --&gt; S[Deterministic tests and evaluation]
+  S --&gt; T{Critical ACs PASS with evidence?}
+  T -- No --&gt; U[Bounded recovery or human review]
+  U --&gt; V{Retry/correction budget remains?}
+  V -- Yes --&gt; N
+  V -- No --&gt; W[BLOCKED_HUMAN or FAILED_FINAL]
+  T -- Yes --&gt; AA[Independent review]
+  AA --&gt; AB{Accepted exact output hash?}
+  AB -- No --&gt; U
+  AB -- Yes --&gt; AC([COMPLETED + usage report])</code></pre><h2 id="43064f7a-9a9f-815f-9122-df24438c5750" class="" dir="auto">15.9 State machines</h2><h3 id="43064f7a-9a9f-81b7-b402-c4c31d6c0e28" class="" dir="auto">Task lifecycle</h3><pre id="43064f7a-9a9f-81a0-bf69-cbbadfedba37" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">stateDiagram-v2
+  [*] --&gt; DRAFT
+  DRAFT --&gt; REQUIREMENT_ANALYSIS: submit
+  REQUIREMENT_ANALYSIS --&gt; NEEDS_CLARIFICATION: blocking unknown
+  NEEDS_CLARIFICATION --&gt; REQUIREMENT_ANALYSIS: answer creates successor revision
+  REQUIREMENT_ANALYSIS --&gt; AWAITING_REQUIREMENT_APPROVAL: R2 candidate
+  AWAITING_REQUIREMENT_APPROVAL --&gt; REQUIREMENT_APPROVED: exact hash accepted
+  AWAITING_REQUIREMENT_APPROVAL --&gt; DRAFT: changes requested
+  REQUIREMENT_APPROVED --&gt; AWAITING_PRE_SNAPSHOT
+  AWAITING_PRE_SNAPSHOT --&gt; AWAITING_PRE_APPROVAL: capture complete
+  AWAITING_PRE_SNAPSHOT --&gt; BLOCKED: capture failed/stale
+  AWAITING_PRE_APPROVAL --&gt; PLANNED: exact snapshot approved
+  AWAITING_PRE_APPROVAL --&gt; AWAITING_PRE_SNAPSHOT: stale/rejected
+  PLANNED --&gt; QUEUED
+  QUEUED --&gt; RUNNING: worker claim
+  RUNNING --&gt; WAITING: dependency/provider/user wait
+  WAITING --&gt; RUNNING: condition satisfied
+  RUNNING --&gt; MERGING: task outputs ready
+  MERGING --&gt; EVALUATING: merge + POST captured
+  MERGING --&gt; BLOCKED: conflict
+  EVALUATING --&gt; REVIEW: mandatory evidence passes
+  EVALUATING --&gt; RECOVERY: bounded correction eligible
+  EVALUATING --&gt; BLOCKED_HUMAN: inconclusive/disagreement
+  RECOVERY --&gt; QUEUED: successor attempt
+  RECOVERY --&gt; FAILED_FINAL: limit exhausted
+  REVIEW --&gt; COMPLETED: independent accept
+  REVIEW --&gt; RECOVERY: change requested
+  REVIEW --&gt; REJECTED: rejected
+  RUNNING --&gt; CANCELLED: user cancel
+  RUNNING --&gt; BUDGET_EXHAUSTED: budget reached
+  BLOCKED --&gt; QUEUED: owner resolves blocker
+  BLOCKED_HUMAN --&gt; REVIEW: human decision
+  COMPLETED --&gt; [*]
+  FAILED_FINAL --&gt; [*]
+  CANCELLED --&gt; [*]
+  REJECTED --&gt; [*]
+  BUDGET_EXHAUSTED --&gt; [*]</code></pre><h3 id="43064f7a-9a9f-8114-aca8-fc36b9dc6a83" class="" dir="auto">Agent run lifecycle</h3><pre id="43064f7a-9a9f-8181-a1b5-f12b4e2df3e6" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">stateDiagram-v2
+  [*] --&gt; CREATED
+  CREATED --&gt; GRANTED: valid scoped grant
+  CREATED --&gt; REVOKED: grant denied
+  GRANTED --&gt; READY: task + packet validated
+  READY --&gt; RUNNING: lease acquired
+  RUNNING --&gt; WAITING: dependency or tool wait
+  WAITING --&gt; RUNNING: resumed
+  RUNNING --&gt; HANDOFF_PENDING: handoff issued
+  HANDOFF_PENDING --&gt; RUNNING: accepted / response received
+  HANDOFF_PENDING --&gt; FAILED: rejected and no alternative
+  RUNNING --&gt; SUCCEEDED: output schema + evidence accepted by coordinator
+  RUNNING --&gt; FAILED: unrecoverable failure
+  RUNNING --&gt; TIMED_OUT: lease/timeout policy
+  RUNNING --&gt; CANCELLED: cancel or revoke checkpoint
+  READY --&gt; REVOKED: grant revoked
+  WAITING --&gt; REVOKED: grant revoked
+  FAILED --&gt; [*]
+  SUCCEEDED --&gt; [*]
+  TIMED_OUT --&gt; [*]
+  CANCELLED --&gt; [*]
+  REVOKED --&gt; [*]</code></pre><h3 id="43064f7a-9a9f-81c7-8309-fd682eee43b2" class="" dir="auto">Snapshot lifecycle</h3><pre id="43064f7a-9a9f-8160-9452-dc38f3b22552" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">stateDiagram-v2
+  [*] --&gt; REQUESTED
+  REQUESTED --&gt; CAPTURING
+  CAPTURING --&gt; CAPTURED: manifest + root hash persisted
+  CAPTURING --&gt; PARTIAL: incomplete capture
+  CAPTURING --&gt; FAILED: unrecoverable capture error
+  CAPTURED --&gt; AWAITING_APPROVAL: PRE snapshot
+  CAPTURED --&gt; COMPLETE: POST snapshot
+  AWAITING_APPROVAL --&gt; APPROVED: exact root hash accepted
+  AWAITING_APPROVAL --&gt; REJECTED: reviewer rejects
+  APPROVED --&gt; STALE: source/ACL/policy binding changed
+  CAPTURED --&gt; CORRUPT: integrity verification fails
+  APPROVED --&gt; CORRUPT: later integrity check fails
+  PARTIAL --&gt; [*]
+  FAILED --&gt; [*]
+  REJECTED --&gt; [*]
+  STALE --&gt; [*]
+  CORRUPT --&gt; [*]
+  COMPLETE --&gt; [*]</code></pre><h3 id="43064f7a-9a9f-81d2-b48f-f2198ab70f24" class="" dir="auto">Requirement readiness lifecycle</h3><pre id="43064f7a-9a9f-8115-903a-d66312d769fc" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">stateDiagram-v2
+  [*] --&gt; R0_RAW
+  R0_RAW --&gt; R1_STRUCTURED: schema extraction succeeds
+  R1_STRUCTURED --&gt; NEEDS_CLARIFICATION: material unknown/conflict
+  NEEDS_CLARIFICATION --&gt; R1_STRUCTURED: answer creates new analysis revision
+  R1_STRUCTURED --&gt; R2_READY: atomic FR + AC + source + verification complete
+  R2_READY --&gt; APPROVED: human approves exact hash
+  R2_READY --&gt; R1_STRUCTURED: requested change
+  APPROVED --&gt; SUPERSEDED: successor requirement accepted
+  APPROVED --&gt; STALE: bound source/policy invalidated
+  SUPERSEDED --&gt; [*]
+  STALE --&gt; [*]</code></pre><h3 id="43064f7a-9a9f-81f9-8dc5-db998e9a924a" class="" dir="auto">Pool claim lifecycle</h3><pre id="43064f7a-9a9f-8197-9970-cdca5ca83951" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">stateDiagram-v2
+  [*] --&gt; DRAFT
+  DRAFT --&gt; SUBMITTED: signed export + eligible window
+  SUBMITTED --&gt; VALIDATING
+  VALIDATING --&gt; INVESTIGATING: conditional or evidence review
+  VALIDATING --&gt; REJECTED: ineligible or invalid
+  INVESTIGATING --&gt; CALCULATION_READY: verified policy inputs
+  INVESTIGATING --&gt; MANUAL_REVIEW: usage/evidence uncertain
+  CALCULATION_READY --&gt; MANUAL_REVIEW
+  MANUAL_REVIEW --&gt; APPROVED
+  MANUAL_REVIEW --&gt; PARTIALLY_APPROVED
+  MANUAL_REVIEW --&gt; REJECTED
+  MANUAL_REVIEW --&gt; WITHHELD
+  APPROVED --&gt; SETTLED_SIMULATED
+  PARTIALLY_APPROVED --&gt; SETTLED_SIMULATED
+  SETTLED_SIMULATED --&gt; CLOSED
+  REJECTED --&gt; CLOSED
+  WITHHELD --&gt; CLOSED
+  SUBMITTED --&gt; APPEAL_SUBMITTED: appeal within window
+  CLOSED --&gt; [*]</code></pre><h2 id="43064f7a-9a9f-8160-9886-ef77aad7b070" class="" dir="auto">15.10 API surface and contracts</h2><p id="43064f7a-9a9f-8158-ad4d-d62922ada37b" class="" dir="auto">The API list below is a target resource map, not a claim that every route currently exists. All routes are versioned under <code>/api/v1</code>; every request derives actor identity from the server session. Project ID in the URL is a scope selector, not proof of access.</p><table id="43064f7a-9a9f-81c8-86ea-edeac10f9cd0" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-8171-9bdd-d1de8b45409b" dir="ltr"><th id="d^;X" class="simple-table-header-color simple-table-header">Domain</th><th id="@&lt;Xy" class="simple-table-header-color simple-table-header">Target endpoints</th><th id="pgxP" class="simple-table-header-color simple-table-header">Required behavior</th></tr></thead><tbody><tr id="43064f7a-9a9f-81e7-b657-f0ebc8b00b71" dir="ltr"><td id="d^;X" class="">Session</td><td id="@&lt;Xy" class="">POST /auth/login, POST /auth/logout, GET /auth/me</td><td id="pgxP" class="">Argon2id verification, server-side session create/revoke, no token in URL</td></tr><tr id="43064f7a-9a9f-8174-95a0-dc11d25ce01b" dir="ltr"><td id="d^;X" class="">Projects</td><td id="@&lt;Xy" class="">GET/POST /projects, GET/PATCH /projects/{project_id}</td><td id="pgxP" class="">membership-scoped, owner/admin mutation policy</td></tr><tr id="43064f7a-9a9f-81b1-a120-ccf130f349c1" dir="ltr"><td id="d^;X" class="">Members</td><td id="@&lt;Xy" class="">POST /projects/{project_id}/invitations, GET /members, PATCH /members/{user_id}</td><td id="pgxP" class="">invite binding, role transition audit, last-owner invariant</td></tr><tr id="43064f7a-9a9f-81c9-a405-c318c6c2e50a" dir="ltr"><td id="d^;X" class="">Agent grants</td><td id="@&lt;Xy" class="">POST/GET/DELETE /projects/{project_id}/agent-grants</td><td id="pgxP" class="">least privilege, versioned grant, immediate revocation</td></tr><tr id="43064f7a-9a9f-813f-a21f-d5cc9c1bb1ba" dir="ltr"><td id="d^;X" class="">Tasks</td><td id="@&lt;Xy" class="">POST/GET /projects/{project_id}/tasks, GET /tasks/{task_id}</td><td id="pgxP" class="">immutable input revisions, project scope</td></tr><tr id="43064f7a-9a9f-811f-928e-c565cc927bc9" dir="ltr"><td id="d^;X" class="">Requirements</td><td id="@&lt;Xy" class="">GET /tasks/{task_id}/requirements, POST /requirements/{id}/clarifications, POST /requirements/{id}/approve</td><td id="pgxP" class="">expected revision/hash, explicit R2 approval</td></tr><tr id="43064f7a-9a9f-81b0-87ac-f55f04b29c79" dir="ltr"><td id="d^;X" class="">Artifacts</td><td id="@&lt;Xy" class="">POST /tasks/{task_id}/artifact-selection, GET /artifacts/{id}/revisions</td><td id="pgxP" class="">manifest approval, immutable versions</td></tr><tr id="43064f7a-9a9f-816e-bda6-e5183b2a7eb4" dir="ltr"><td id="d^;X" class="">Snapshots</td><td id="@&lt;Xy" class="">POST /tasks/{task_id}/snapshots, POST /snapshots/{id}/approve, GET /snapshots/{id}</td><td id="pgxP" class="">immutable manifest, exact hash approval</td></tr><tr id="43064f7a-9a9f-8165-840c-ebf3b949b052" dir="ltr"><td id="d^;X" class="">Execution</td><td id="@&lt;Xy" class="">POST /tasks/{task_id}/executions, GET /executions/{id}, POST /executions/{id}/cancel</td><td id="pgxP" class="">idempotency, budgets, state machine</td></tr><tr id="43064f7a-9a9f-8167-b42d-c1ac62c7da30" dir="ltr"><td id="d^;X" class="">Agents</td><td id="@&lt;Xy" class="">GET /executions/{id}/agents, GET /agent-runs/{id}, POST /handoffs/{id}/accept</td><td id="pgxP" class="">grant validation and handoff envelope</td></tr><tr id="43064f7a-9a9f-81a0-939e-df1509c73abe" dir="ltr"><td id="d^;X" class="">Review</td><td id="@&lt;Xy" class="">GET /executions/{id}/review, POST /reviews/{id}/decision</td><td id="pgxP" class="">independent reviewer, expected row_version</td></tr><tr id="43064f7a-9a9f-81ad-99a2-fef1e912d713" dir="ltr"><td id="d^;X" class="">Telemetry</td><td id="@&lt;Xy" class="">GET /projects/{id}/metrics, GET /executions/{id}/usage</td><td id="pgxP" class="">NULL/MISSING semantics; formula/cohort/denominator</td></tr><tr id="43064f7a-9a9f-81de-9fac-d35f89588531" dir="ltr"><td id="d^;X" class="">Pool</td><td id="@&lt;Xy" class="">POST /pool/claims, GET /pool/claims/{id}, POST /pool/claims/{id}/appeals</td><td id="pgxP" class="">signed export only; simulation labels on every response</td></tr></tbody></table><h3 id="43064f7a-9a9f-8183-882d-d1109f46d57c" class="" dir="auto">Standard error envelope</h3><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js" integrity="sha512-QXFMVAusM85vUYDaNgcYeU3rzSlc+bTV4JvkfJhjxSHlQEo+ig53BtnGkvFTiNJh8D+wv6uWAQ2vJaVmxe8d3w==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><pre id="43064f7a-9a9f-8187-a3cb-f5096a93b577" class="code code-wrap" data-notion-code-syntax="json"><code class="language-json" style="white-space:pre-wrap;word-break:break-all">{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;CONFLICT&quot;,
+    &quot;message&quot;: &quot;The target revision changed; refresh and retry with the current version.&quot;,
+    &quot;correlation_id&quot;: &quot;uuid&quot;,
+    &quot;retryable&quot;: false,
+    &quot;details&quot;: {
+      &quot;resource_type&quot;: &quot;requirement&quot;,
+      &quot;expected_revision&quot;: 4,
+      &quot;current_revision&quot;: 5
+    }
+  }
+}</code></pre><p id="43064f7a-9a9f-81fe-a696-d38d9bdcf296" class="" dir="auto">Use stable machine-readable error codes. Do not leak whether a cross-project object exists; return NOT_FOUND for inaccessible resources where required to prevent ID enumeration. Include correlation_id in logs and response. Never include stack traces, secrets, raw prompts or hidden reasoning in client errors.</p><h2 id="43064f7a-9a9f-816d-9b33-f04afcd59823" class="" dir="auto">15.11 Event and outbox contract</h2><p id="43064f7a-9a9f-8179-9959-f58eb3f136be" class="" dir="auto">All consequential transitions append an event in the same transaction as the state change through an outbox row. Dispatcher delivery is at-least-once; consumers must be idempotent. Event envelope:</p><table id="43064f7a-9a9f-8111-b6de-ea6ae732de35" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-81b7-a629-e40659562cf9" dir="ltr"><th id="waHJ" class="simple-table-header-color simple-table-header">Field</th><th id="AGFh" class="simple-table-header-color simple-table-header">Meaning</th></tr></thead><tbody><tr id="43064f7a-9a9f-8134-b0b8-c663f4401860" dir="ltr"><td id="waHJ" class="">event_id</td><td id="AGFh" class="">Globally unique immutable event ID</td></tr><tr id="43064f7a-9a9f-810a-bd8a-ed693adcbae8" dir="ltr"><td id="waHJ" class="">project_id</td><td id="AGFh" class="">Isolation scope</td></tr><tr id="43064f7a-9a9f-81f2-bc13-c96fbf635992" dir="ltr"><td id="waHJ" class="">execution_id/task_id</td><td id="AGFh" class="">Optional execution correlation</td></tr><tr id="43064f7a-9a9f-8132-b4c1-e06eb31fa5ee" dir="ltr"><td id="waHJ" class="">sequence_no</td><td id="AGFh" class="">Monotonic per execution or aggregate</td></tr><tr id="43064f7a-9a9f-8122-a908-fd758441517e" dir="ltr"><td id="waHJ" class="">actor_type/actor_id</td><td id="AGFh" class="">HUMAN / AGENT / SYSTEM / TOOL / PROVIDER</td></tr><tr id="43064f7a-9a9f-811b-ac28-feb7ea914a92" dir="ltr"><td id="waHJ" class="">event_type</td><td id="AGFh" class="">Stable uppercase domain event</td></tr><tr id="43064f7a-9a9f-81d2-8cab-e26c4df92053" dir="ltr"><td id="waHJ" class="">occurred_at/recorded_at</td><td id="AGFh" class="">Source and persistence timestamps</td></tr><tr id="43064f7a-9a9f-818d-83bd-e3a3310f728c" dir="ltr"><td id="waHJ" class="">correlation_id/causation_event_id</td><td id="AGFh" class="">Trace and causal linkage</td></tr><tr id="43064f7a-9a9f-81f4-99bb-fb8b0361ef3f" dir="ltr"><td id="waHJ" class="">entity_type/entity_id</td><td id="AGFh" class="">Aggregate reference</td></tr><tr id="43064f7a-9a9f-810c-a899-f47d942e85ee" dir="ltr"><td id="waHJ" class="">payload_artifact_id/hash</td><td id="AGFh" class="">Large payload stored as immutable artifact</td></tr><tr id="43064f7a-9a9f-81f4-8973-f0fc24c27f15" dir="ltr"><td id="waHJ" class="">schema_version</td><td id="AGFh" class="">Versioned event payload schema</td></tr></tbody></table><p id="43064f7a-9a9f-8185-8987-d45641cbcd80" class="" dir="auto">Required event families: identity/session and membership; input/requirement/clarification/approval; artifact selection and generation; snapshot capture/approval/staleness; plan/task claim/start/wait/retry/recovery/cancel/fail/succeed; model route/call/fallback/usage; tool invocation; agent handoff/grant/lock; merge/conflict; POST snapshot; evaluation/review; feedback; Pool export/claim/appeal/simulated settlement. Never persist credentials, session tokens, raw secret values or chain-of-thought.</p><h2 id="43064f7a-9a9f-812a-8e7b-c1e63a90bde3" class="" dir="auto">15.12 Security and privacy design</h2><ul id="43064f7a-9a9f-8128-a76c-db2f4eee7703" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Passwords: Argon2id; server-side revocable sessions; secure, HttpOnly, SameSite cookies; CSRF protection for cookie-authenticated mutations; rate-limit login and invitation endpoints.</li></ul><ul id="43064f7a-9a9f-8159-97f9-d0f366fb67b6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Secrets: environment/secret store only; never in DB audit payloads, logs, prompts, snapshots or generated artifacts. Redact before persistence.</li></ul><ul id="43064f7a-9a9f-818c-9ab5-d5c937009af4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Authorization: project membership + role + resource scope + agent grant + tool/path capability + data-class/provider policy; deny by default.</li></ul><ul id="43064f7a-9a9f-81af-8aab-ee9b7dca9585" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Database: project_id isolation, composite foreign keys, transaction-local RLS context, reset context on pooled connection checkout/check-in, test connection reuse.</li></ul><ul id="43064f7a-9a9f-813f-84fe-e0566455ee72" class="bulleted-list" dir="auto"><li style="list-style-type:disc">File storage: opaque object keys, project namespace, no user-controlled raw paths, hash verification on read, immutable accepted objects, signed download URL short TTL and scoped to authorized actor.</li></ul><ul id="43064f7a-9a9f-8137-b0e2-f54a2732606d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Sandbox: non-root, resource limits, read-only base image, ephemeral workspace, explicit mount allowlist, network disabled by default or allowlisted, no host Docker socket, no inherited provider credentials, process timeout and cleanup.</li></ul><ul id="43064f7a-9a9f-81de-9f5f-f853815b8c77" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider: hard data-class allowlist before prompt transmission; minimum context; no fallback that weakens privacy; provider actual model identity captured.</li></ul><ul id="43064f7a-9a9f-8119-afc4-fca69767d028" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent: scoped grants and task path/tool allowlist; revocation check before every external call; independent reviewer.</li></ul><ul id="43064f7a-9a9f-81a8-8b4f-c03cd27e488b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Observability: structured logs, correlation IDs, no raw prompt/body by default; secrets and private memory redacted.</li></ul><ul id="43064f7a-9a9f-81d7-bfbd-e0064d79fbe0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool: separate service boundary and DB role; signed export; no direct Core table access; simulation labels and no external transfer.</li></ul><h2 id="43064f7a-9a9f-81ea-8070-ef4de6f35a20" class="" dir="auto">15.13 Token and KPI measurement contract</h2><p id="43064f7a-9a9f-81e5-9cfd-ff65b4479062" class="" dir="auto">Primary metric:</p><p id="43064f7a-9a9f-816b-92c8-fdc3c4682531" class="" dir="auto"><code>central_tokens_per_accepted_task = SUM(verified central billable tokens across all calls for cohort) / COUNT(tasks accepted with all mandatory/critical ACs passed)</code></p><p id="43064f7a-9a9f-8155-a74d-c9983ffb900d" class="" dir="auto">Include failed model calls where provider reports billable usage, retries, fallback, evaluation, diagnosis and correction. Do not omit failed tasks from numerator. Report attempted-task metric separately. Local tokens, estimated tokens and non-LLM compute are separate.</p><table id="43064f7a-9a9f-81f2-a0a9-eb166cc46bc3" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-810a-a653-da946c255cc8" dir="ltr"><th id="aicL" class="simple-table-header-color simple-table-header">Metric</th><th id="GIGX" class="simple-table-header-color simple-table-header">Definition / guard</th></tr></thead><tbody><tr id="43064f7a-9a9f-8188-80a8-fba976822157" dir="ltr"><td id="aicL" class="">Central tokens per accepted task</td><td id="GIGX" class="">Primary lifecycle cost; accepted-task denominator only</td></tr><tr id="43064f7a-9a9f-813e-b0c3-d8314b9e382d" dir="ltr"><td id="aicL" class="">Central tokens per attempted task</td><td id="GIGX" class="">Total actual central tokens / attempted executions</td></tr><tr id="43064f7a-9a9f-8188-b77d-f8c7e2aa636e" dir="ltr"><td id="aicL" class="">Usage coverage</td><td id="GIGX" class="">Calls with valid provider-reported usage / all model calls; missing never zero</td></tr><tr id="43064f7a-9a9f-8153-8343-fe8523f53e0f" dir="ltr"><td id="aicL" class="">Requirement extraction F1</td><td id="GIGX" class="">Human-labelled benchmark items</td></tr><tr id="43064f7a-9a9f-8189-8f5e-ef455c18fa30" dir="ltr"><td id="aicL" class="">Critical constraint recall</td><td id="GIGX" class="">Critical expected constraints extracted / all critical expected constraints</td></tr><tr id="43064f7a-9a9f-81ff-8992-c3fe140b7a45" dir="ltr"><td id="aicL" class="">Retrieval Precision@5 / Recall@10</td><td id="GIGX" class="">Against frozen labelled source set</td></tr><tr id="43064f7a-9a9f-816d-adfe-f2e2736f0d57" dir="ltr"><td id="aicL" class="">Mandatory source recall</td><td id="GIGX" class="">Mandatory expected sources retrieved / mandatory expected sources</td></tr><tr id="43064f7a-9a9f-812a-b9b5-cd4aa58eaf12" dir="ltr"><td id="aicL" class="">Stale context inclusion</td><td id="GIGX" class="">Stale returned items / all returned items; target zero</td></tr><tr id="43064f7a-9a9f-817a-a0a8-f3f66439d313" dir="ltr"><td id="aicL" class="">Unauthorized retrieval</td><td id="GIGX" class="">Unauthorized packet items; target zero</td></tr><tr id="43064f7a-9a9f-8190-b185-f4cbbf165415" dir="ltr"><td id="aicL" class="">Retry token waste</td><td id="GIGX" class="">Tokens consumed by failed/repeated attempts</td></tr><tr id="43064f7a-9a9f-8120-b984-c842c07587cd" dir="ltr"><td id="aicL" class="">Evaluator overhead</td><td id="GIGX" class="">Evaluation + diagnosis tokens / total central tokens</td></tr><tr id="43064f7a-9a9f-81ee-afad-eb849ca76547" dir="ltr"><td id="aicL" class="">Task success</td><td id="GIGX" class="">Accepted tasks / attempted tasks, with cohort and window</td></tr><tr id="43064f7a-9a9f-818a-ab12-d296d70cb402" dir="ltr"><td id="aicL" class="">Agent duplicate-work ratio</td><td id="GIGX" class="">Duplicated work units / total work units</td></tr><tr id="43064f7a-9a9f-81d7-a171-f1ea9ddd88d8" dir="ltr"><td id="aicL" class="">Handoff rejection rate</td><td id="GIGX" class="">Rejected handoffs / all handoffs</td></tr><tr id="43064f7a-9a9f-81af-83ef-eb78338eaaf9" dir="ltr"><td id="aicL" class="">Recovery success</td><td id="GIGX" class="">Recovered failures reaching accepted outcome / eligible failures</td></tr><tr id="43064f7a-9a9f-8185-83b3-f439b3f0e2ab" dir="ltr"><td id="aicL" class="">Latency p50/p90</td><td id="GIGX" class="">By task class, provider, route and stage</td></tr></tbody></table><p id="43064f7a-9a9f-81aa-9a4b-fa4910a9bf93" class="" dir="auto">Benchmark protocol: frozen 30 cases (10 simple, 10 moderate, 10 complex), human-labelled/adjudicated, pinned repo commit/input corpus/labels/prompt/model/provider/policy versions, three repetitions per case/configuration, paired comparison, mean/median/p90 and per-class results. Targets include &gt;=30% central token reduction, requirement F1 &gt;=0.90, 100% critical-constraint recall, &gt;=98% provider usage coverage, zero unauthorized retrieval/cross-project leakage and no mandatory/critical AC regression. No target is achieved until recorded evidence exists.</p><h2 id="43064f7a-9a9f-81d3-9222-f42e3c9b568c" class="" dir="auto">15.14 Implementation package and build sequence</h2><table id="43064f7a-9a9f-8163-af72-c1c6ff830e12" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-811e-98dd-f1a68e5a367d" dir="ltr"><th id="JOSA" class="simple-table-header-color simple-table-header">Order</th><th id="&gt;sR=" class="simple-table-header-color simple-table-header">Work package</th><th id="qxeZ" class="simple-table-header-color simple-table-header">Depends on</th><th id="cCBq" class="simple-table-header-color simple-table-header">Exit evidence</th></tr></thead><tbody><tr id="43064f7a-9a9f-8137-9b98-f73379b808be" dir="ltr"><td id="JOSA" class="">0</td><td id="&gt;sR=" class="">Repository, ORM, Alembic and live DB drift audit</td><td id="qxeZ" class="">None</td><td id="cCBq" class="">Current-state matrix; migration head; table/constraint/index reconciliation</td></tr><tr id="43064f7a-9a9f-81d5-8274-e82702fe8beb" dir="ltr"><td id="JOSA" class="">1</td><td id="&gt;sR=" class="">Identity, sessions, project membership and RBAC</td><td id="qxeZ" class="">0</td><td id="cCBq" class="">Auth tests, role matrix, IDOR and RLS isolation tests</td></tr><tr id="43064f7a-9a9f-813d-b321-eff18ecf7f9c" dir="ltr"><td id="JOSA" class="">2</td><td id="&gt;sR=" class="">Canonical persistence, revisions, blob adapter, audit/outbox</td><td id="qxeZ" class="">1</td><td id="cCBq" class="">Schema migration tests, immutable hash and FK constraints</td></tr><tr id="43064f7a-9a9f-8180-8ec2-df80c3b3ab10" dir="ltr"><td id="JOSA" class="">3</td><td id="&gt;sR=" class="">Requirement intake and R0/R1/R2 approval</td><td id="qxeZ" class="">2</td><td id="cCBq" class="">30-case extraction benchmark and exact-hash approval tests</td></tr><tr id="43064f7a-9a9f-81c3-bc7d-dc1f28637e7d" dir="ltr"><td id="JOSA" class="">4</td><td id="&gt;sR=" class="">Retrieval, context packets and token telemetry</td><td id="qxeZ" class="">2, 3</td><td id="cCBq" class="">ACL/staleness benchmark; usage reconciliation</td></tr><tr id="43064f7a-9a9f-81e3-b50e-eeaf2404f610" dir="ltr"><td id="JOSA" class="">5</td><td id="&gt;sR=" class="">PRE/POST snapshot and review</td><td id="qxeZ" class="">2, 3</td><td id="cCBq" class="">Snapshot reproducibility, staleness and reviewer independence tests</td></tr><tr id="43064f7a-9a9f-819c-8ece-d2d4516d7f42" dir="ltr"><td id="JOSA" class="">6</td><td id="&gt;sR=" class="">Artifact selection/generation/provenance</td><td id="qxeZ" class="">3, 4, 5</td><td id="cCBq" class="">Artifact binding and invalidation tests</td></tr><tr id="43064f7a-9a9f-8197-a8fe-db247ba7f388" dir="ltr"><td id="JOSA" class="">7</td><td id="&gt;sR=" class="">DAG planner, PostgreSQL queue, leases, budgets and recovery</td><td id="qxeZ" class="">1–6</td><td id="cCBq" class="">Crash/restart, duplicate claim, idempotency and budget tests</td></tr><tr id="43064f7a-9a9f-810e-b8c2-d54751bb5f85" dir="ltr"><td id="JOSA" class="">8</td><td id="&gt;sR=" class="">Agent grants, isolated workspaces, locks and merge coordinator</td><td id="qxeZ" class="">7</td><td id="cCBq" class="">Concurrent agent, path-lock, revocation and conflict tests</td></tr><tr id="43064f7a-9a9f-814a-9ecb-eab043e53cf9" dir="ltr"><td id="JOSA" class="">9</td><td id="&gt;sR=" class="">Provider gateway, model router, tool registry</td><td id="qxeZ" class="">4, 7, 8</td><td id="cCBq" class="">Route eligibility, provider identity and token accounting tests</td></tr><tr id="43064f7a-9a9f-815c-8fa1-c5d18cc7ecaa" dir="ltr"><td id="JOSA" class="">10</td><td id="&gt;sR=" class="">Deterministic evaluation, semantic advisory, benchmark</td><td id="qxeZ" class="">5–9</td><td id="cCBq" class="">Critical false-pass seeded cases = zero</td></tr><tr id="43064f7a-9a9f-81ef-833e-c1fded2f877f" dir="ltr"><td id="JOSA" class="">11</td><td id="&gt;sR=" class="">Simulated Pool evidence export and ledger</td><td id="qxeZ" class="">10</td><td id="cCBq" class="">Isolation, signature, idempotency and reserve tests</td></tr><tr id="43064f7a-9a9f-811e-9782-f292f58ab20f" dir="ltr"><td id="JOSA" class="">12</td><td id="&gt;sR=" class="">UI journeys, telemetry dashboards, demo reset/runbook</td><td id="qxeZ" class="">1–11</td><td id="cCBq" class="">Complete multi-member multi-agent demo and operator checklist</td></tr></tbody></table><h3 id="43064f7a-9a9f-8104-8afd-f985e977e328" class="" dir="auto">Required repository artifacts</h3><ul id="43064f7a-9a9f-8132-97d5-f7eff789773f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Architecture decision records (ADRs) for module boundaries, persistence/blob storage, worker/lease design, sandbox policy, provider gateway and event/outbox semantics.</li></ul><ul id="43064f7a-9a9f-818b-bd28-d2361f1ef285" class="bulleted-list" dir="auto"><li style="list-style-type:disc">OpenAPI specification generated from FastAPI routes and validated against endpoint acceptance criteria.</li></ul><ul id="43064f7a-9a9f-816f-a2a9-f20e640e96d7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Database ERD plus migration inventory and data dictionary.</li></ul><ul id="43064f7a-9a9f-811b-babc-c56f2d751b31" class="bulleted-list" dir="auto"><li style="list-style-type:disc">State transition tables with allowed actor/guard/effect for task, requirement, snapshot, agent, lock, review and Pool claim.</li></ul><ul id="43064f7a-9a9f-8198-8dfb-e7c3ccb792f1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Sequence diagrams for login/invitation, requirement approval, snapshot approval, execution, model routing, handoff/merge, recovery and Pool export.</li></ul><ul id="43064f7a-9a9f-81c5-a1ca-c57eea20b8ee" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Threat model and abuse-case matrix; RBAC matrix; data classification/retention matrix.</li></ul><ul id="43064f7a-9a9f-81de-a341-f7bf988c3674" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Test strategy: unit, integration, contract, migration, property-based, security/IDOR, concurrency/race, fault-injection, benchmark and end-to-end.</li></ul><ul id="43064f7a-9a9f-8161-8ffb-f73b4c5f33f3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Local development setup, environment variable reference, seed/reset scripts, Docker sandbox setup, demo walkthrough, backup/restore and troubleshooting runbook.</li></ul><ul id="43064f7a-9a9f-81ad-8982-d329f58e46f3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Traceability matrix mapping each requirement ID → AC → module/API/schema/event → test ID → evidence location.</li></ul><h2 id="43064f7a-9a9f-81c0-a0c4-ebc89f60d48d" class="" dir="auto">15.15 Required verification matrix</h2><table id="43064f7a-9a9f-812a-b5a9-f49654e488c9" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-8136-80e4-ed21a100c51b" dir="ltr"><th id="xH&gt;c" class="simple-table-header-color simple-table-header">Area</th><th id="TUYD" class="simple-table-header-color simple-table-header">Minimum negative/edge cases</th><th id="W:;?" class="simple-table-header-color simple-table-header">Release gate</th></tr></thead><tbody><tr id="43064f7a-9a9f-817f-bfd7-e285acc0c0c5" dir="ltr"><td id="xH&gt;c" class="">Identity/RBAC</td><td id="TUYD" class="">revoked session, role downgrade, cross-project IDOR, agent grant revocation</td><td id="W:;?" class="">zero unauthorized access</td></tr><tr id="43064f7a-9a9f-8120-8c86-e15b7659c6b2" dir="ltr"><td id="xH&gt;c" class="">Revisions</td><td id="TUYD" class="">stale write, branch conflict, hash mismatch, concurrent approval</td><td id="W:;?" class="">no silent overwrite</td></tr><tr id="43064f7a-9a9f-81b9-9e81-f746a2bf5e10" dir="ltr"><td id="xH&gt;c" class="">Retrieval</td><td id="TUYD" class="">ACL-filtered candidate, stale source, private memory, missing source version</td><td id="W:;?" class="">zero unauthorized/stale mandatory leakage</td></tr><tr id="43064f7a-9a9f-81e6-a363-ea14aa209326" dir="ltr"><td id="xH&gt;c" class="">Requirements</td><td id="TUYD" class="">contradictory input, unsupported inference, missing AC, invalid schema</td><td id="W:;?" class="">no R2 without full traceability</td></tr><tr id="43064f7a-9a9f-81ed-852e-c1d9169e4d9b" dir="ltr"><td id="xH&gt;c" class="">Snapshot</td><td id="TUYD" class="">changed commit, dirty file, symlink escape, partial capture, corruption</td><td id="W:;?" class="">no execution from invalid PRE</td></tr><tr id="43064f7a-9a9f-8145-a1ec-da0a9bbd060c" dir="ltr"><td id="xH&gt;c" class="">Queue/leases</td><td id="TUYD" class="">worker crash, duplicate claim, expired lease, stale fencing token</td><td id="W:;?" class="">no duplicate side effect</td></tr><tr id="43064f7a-9a9f-81d0-9682-ea0a334baa79" dir="ltr"><td id="xH&gt;c" class="">Agent</td><td id="TUYD" class="">overlapping path, duplicate work, malformed handoff, revoked grant</td><td id="W:;?" class="">no unauthorized write</td></tr><tr id="43064f7a-9a9f-8141-a227-fade8af6c04c" dir="ltr"><td id="xH&gt;c" class="">Model gateway</td><td id="TUYD" class="">timeout, 429, missing usage, wrong actual model, no eligible candidate</td><td id="W:;?" class="">exact attribution; no unsafe fallback</td></tr><tr id="43064f7a-9a9f-81e7-9e64-f892af53f0cb" dir="ltr"><td id="xH&gt;c" class="">Tools/sandbox</td><td id="TUYD" class="">path traversal, host mount escape, network attempt, timeout, secret read</td><td id="W:;?" class="">sandbox boundary holds</td></tr><tr id="43064f7a-9a9f-8118-92a6-d443fc8e0b22" dir="ltr"><td id="xH&gt;c" class="">Evaluation</td><td id="TUYD" class="">missing evidence, evaluator disagreement, false semantic pass</td><td id="W:;?" class="">deterministic critical gate wins</td></tr><tr id="43064f7a-9a9f-810a-bab5-efdff1cbee13" dir="ltr"><td id="xH&gt;c" class="">Recovery</td><td id="TUYD" class="">transient/nontransient failures, repeated failure, budget exhausted, cancellation</td><td id="W:;?" class="">bounded idempotent recovery</td></tr><tr id="43064f7a-9a9f-81c1-8078-fa1be4f21f00" dir="ltr"><td id="xH&gt;c" class="">Pool</td><td id="TUYD" class="">invalid signature, duplicate claim, expired window, reserve exhausted</td><td id="W:;?" class="">no Core mutation; no real transfer</td></tr></tbody></table><h2 id="43064f7a-9a9f-81b3-9a17-c6fed68e4e2b" class="" dir="auto">15.16 Open implementation verification gates (not product decisions)</h2><ol type="1" id="43064f7a-9a9f-8134-8574-d5fc4ffa98d2" class="numbered-list" start="1" dir="auto"><li>Inspect the exact current repository commit and map every target module to existing files/classes/routes.</li></ol><ol type="1" id="43064f7a-9a9f-8108-828d-d31298de63b3" class="numbered-list" start="2" dir="auto"><li>Reconcile the reported 51 ORM mapped classes, Alembic head, live PostgreSQL tables, indexes, constraints, RLS policies and migration history. The schema page&#x27;s logical target entity list is not proof that these objects exist.</li></ol><ol type="1" id="43064f7a-9a9f-81fd-aa6c-c0f13aa4e3bc" class="numbered-list" start="3" dir="auto"><li>Confirm actual database engine/version, filesystem/object storage behavior, worker startup lifecycle and Docker sandbox feasibility in the current environment.</li></ol><ol type="1" id="43064f7a-9a9f-81c2-a8dd-e14e177480d9" class="numbered-list" start="4" dir="auto"><li>Verify existing nine-tool registry and provider adapters against the required allowlist, logging, timeout and usage contracts.</li></ol><ol type="1" id="43064f7a-9a9f-813d-9c7d-e1ec61a8d30e" class="numbered-list" start="5" dir="auto"><li>Validate all route names against actual OpenAPI; the endpoint table above is a proposed resource design.</li></ol><ol type="1" id="43064f7a-9a9f-8156-b999-e9a0055d6158" class="numbered-list" start="6" dir="auto"><li>Resolve any mismatch between existing code and target spec through a logged implementation decision before destructive migration or broad refactor.</li></ol><p id="43064f7a-9a9f-8127-aa99-e070f5cd181c" class="" dir="auto"><strong>Definition of design completion:</strong> each diagram and contract is traceable to a source spec; all entities and state transitions have owners; every boundary has an authorization rule; every external call is budgeted and observable; failure/recovery behavior is specified; acceptance tests exist. <strong>Definition of implementation completion is separate:</strong> code, migrations, tests and runtime evidence must pass.</p><h2 id="43064f7a-9a9f-8174-b041-dc309a34696d" class="" dir="auto">ARCHITECTURE ADDENDUM — EXTERNAL INSURANCE PROVIDER BOUNDARY (2026-12-08)</h2><p id="43064f7a-9a9f-8162-a46f-c546531fab15" class="" dir="auto">The previous generic Pool box is insufficient to represent an independent insurer/provider. Model it as a separate tenant/security domain. In the demo it may be deployed as a separate logical module/process, but it must use its own identity namespace, authorization checks and provider_org_id isolation. No shared human session or direct Core DB access.</p><pre id="43064f7a-9a9f-810a-b6eb-ceeee44b9d7f" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">flowchart LR
+  subgraph CORE[&quot;ST Core — project security domain&quot;]
+    OWNER[&quot;ST Project Owner&quot;]
+    TASK[&quot;Task / requirements / snapshots&quot;]
+    EXPORT[&quot;Evidence Export Service&quot;]
+    COREDB[(&quot;Core PostgreSQL&quot;)]
+    OWNER --&gt; TASK
+    TASK --&gt; COREDB
+    TASK --&gt; EXPORT
+  end
+  subgraph EDGE[&quot;Integration trust boundary&quot;]
+    SIGN[&quot;Signed immutable export&quot;]
+    VERIFY[&quot;Audience / signature / expiry / replay validation&quot;]
+    CALLBACK[&quot;Signed status callback&quot;]
+    EXPORT --&gt; SIGN --&gt; VERIFY
+  end
+  subgraph PROVIDER[&quot;External Pool Provider — independent tenant domain&quot;]
+    PIDENT[&quot;Provider identity / sessions&quot;]
+    RBAC[&quot;Provider RBAC + claim assignment&quot;]
+    POLICY[&quot;Policy authoring + independent approval&quot;]
+    ENGINE[&quot;Deterministic eligibility / calculation / auto-approval&quot;]
+    REVIEW[&quot;Manual review / senior review / appeal&quot;]
+    LEDGER[(&quot;Simulated append-only ledger&quot;)]
+    PAUDIT[(&quot;Provider audit / outbox&quot;)]
+    PIDENT --&gt; RBAC
+    RBAC --&gt; POLICY
+    RBAC --&gt; ENGINE
+    RBAC --&gt; REVIEW
+    ENGINE --&gt; LEDGER
+    REVIEW --&gt; LEDGER
+    ENGINE --&gt; PAUDIT
+    REVIEW --&gt; PAUDIT
+    LEDGER --&gt; PAUDIT
+  end
+  VERIFY --&gt; ENGINE
+  PROVIDER -. &quot;claim status only&quot; .-&gt; CALLBACK
+  CALLBACK --&gt; COREDB</code></pre><h3 id="43064f7a-9a9f-81b1-a5cd-c62ee21cac5e" class="" dir="auto">Sequence: signed export and claim decision</h3><pre id="43064f7a-9a9f-818a-8bf2-e80fde04fa8a" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">sequenceDiagram
+  actor Claimant
+  participant Core as ST Core
+  participant Export as Export Service
+  participant Provider as External Provider API
+  participant Policy as Policy Engine
+  participant Reviewer as Assigned Reviewer
+  participant Ledger as Simulated Ledger
+  Claimant-&gt;&gt;Core: Request claim export (authorized task)
+  Core-&gt;&gt;Export: Build minimum evidence manifest
+  Export-&gt;&gt;Export: Hash, sign, bind audience and expiry
+  Export--&gt;&gt;Claimant: Opaque signed export reference
+  Claimant-&gt;&gt;Provider: Submit claim + idempotency key
+  Provider-&gt;&gt;Provider: Verify signature, tenant, expiry, nonce, replay
+  Provider-&gt;&gt;Policy: Evaluate active policy + evidence
+  alt all auto-approval gates pass
+    Policy-&gt;&gt;Policy: Deterministic calculation and final gate recheck
+    Policy-&gt;&gt;Provider: AUTO_APPROVED + policy/evidence/calculation hashes
+  else exception, unknown or missing evidence
+    Policy-&gt;&gt;Reviewer: Assign MANUAL_REVIEW
+    Reviewer-&gt;&gt;Provider: Record evidence-backed decision
+  else hard exclusion
+    Policy-&gt;&gt;Provider: REJECTED + rule ID and reason
+  end
+  Provider-&gt;&gt;Ledger: Post only approved simulated decision, idempotently
+  Ledger--&gt;&gt;Provider: Ledger transaction reference
+  Provider--&gt;&gt;Core: Signed status-only callback
+  Provider--&gt;&gt;Claimant: Claim status and simulated outcome</code></pre><h3 id="43064f7a-9a9f-8102-97fd-e4ea334a29c4" class="" dir="auto">Architecture invariants</h3><ul id="43064f7a-9a9f-813c-b818-c1797f0183fd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Core owns source facts; provider owns claim disposition; no shared write authority.</li></ul><ul id="43064f7a-9a9f-8103-910f-d1c3ab4ccb58" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider does not query Core DB or fetch arbitrary project resources.</li></ul><ul id="43064f7a-9a9f-815a-88b7-dbb5ddb27ddf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Evidence export is the sole data ingress; callback is status-only egress.</li></ul><ul id="43064f7a-9a9f-81c6-add3-d06b9016f2cc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider RBAC and provider tenant RLS are independent of ST RBAC/RLS.</li></ul><ul id="43064f7a-9a9f-81bb-ba9f-da5d6c0a6c92" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Policy engine may auto-approve only under active immutable policy and all deterministic gates.</li></ul><ul id="43064f7a-9a9f-8146-b829-fd8a73fe4f04" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Manual review is exception-driven, not mandatory for every eligible claim.</li></ul><ul id="43064f7a-9a9f-811f-9210-d713a88224ab" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Settlement is a separate simulated ledger action after decision, never a side effect of model output.</li></ul><ul id="43064f7a-9a9f-81c2-bf12-f644238b2cca" class="bulleted-list" dir="auto"><li style="list-style-type:disc">The AI assistant is advisory; it cannot decide eligibility, payout, policy or ledger.</li></ul><h2 id="43064f7a-9a9f-816b-bf5c-c36c6c8a8a99" class="" dir="auto">Pool architecture diagrams — canonical addendum (2026-12-08)</h2><h3 id="43064f7a-9a9f-816b-9e92-ffa6d7be46fb" class="" dir="auto">Provider tenancy and claim ERD extension</h3><pre id="43064f7a-9a9f-814c-be52-febe0e15f611" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">erDiagram
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_USER : employs
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_MEMBERSHIP : contains
+  PROVIDER_USER ||--o{ PROVIDER_MEMBERSHIP : joins
+  PROVIDER_USER ||--o{ PROVIDER_ROLE_GRANT : receives
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_ROLE_GRANT : scopes
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_INTEGRATION : configures
+  PROVIDER_INTEGRATION ||--o{ EVIDENCE_EXPORT : receives
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_POLICY : owns
+  PROVIDER_POLICY ||--o{ PROVIDER_POLICY_VERSION : versions
+  PROVIDER_POLICY_VERSION ||--o{ POLICY_RULE : defines
+  PROVIDER_ORGANIZATION ||--o{ CLAIM : receives
+  EVIDENCE_EXPORT ||--o{ CLAIM : supports
+  PROVIDER_POLICY_VERSION ||--o{ CLAIM : governs
+  CLAIM ||--o{ CLAIM_ASSIGNMENT : assigned
+  PROVIDER_USER ||--o{ CLAIM_ASSIGNMENT : assigned_to
+  CLAIM ||--o{ CLAIM_EVIDENCE : contains
+  CLAIM ||--o{ CLAIM_INVESTIGATION : investigates
+  CLAIM_INVESTIGATION ||--o{ CLAIM_FINDING : records
+  CLAIM ||--o{ CLAIM_CALCULATION : calculates
+  CLAIM_CALCULATION ||--o{ CLAIM_CALCULATION_LINE : itemizes
+  CLAIM ||--o{ CLAIM_DECISION : decides
+  CLAIM ||--o{ CLAIM_APPEAL : appealed
+  CLAIM_APPEAL ||--o{ APPEAL_DECISION : resolved_by
+  PROVIDER_ORGANIZATION ||--o{ POOL_RESERVE : owns
+  CLAIM ||--o{ SIMULATED_LEDGER_ENTRY : posts
+  POOL_RESERVE ||--o{ SIMULATED_LEDGER_ENTRY : balances
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_AUDIT_EVENT : audits
+  PROVIDER_ORGANIZATION ||--o{ PROVIDER_OUTBOX_EVENT : publishes</code></pre><h3 id="43064f7a-9a9f-8171-9a6b-e9986e7df855" class="" dir="auto">Authorization sequence</h3><pre id="43064f7a-9a9f-814d-9497-e024d609d846" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">sequenceDiagram
+  actor User as Provider User
+  participant API as Provider API
+  participant IAM as Provider Identity/RBAC
+  participant Scope as Claim Assignment/Policy Guard
+  participant DB as Provider DB/RLS
+  User-&gt;&gt;API: Request claim action
+  API-&gt;&gt;IAM: Authenticate provider session
+  IAM--&gt;&gt;API: provider_user_id + provider_org_id + grants
+  API-&gt;&gt;Scope: Check role, assignment, SoD, state_version
+  Scope--&gt;&gt;API: ALLOW or DENY
+  API-&gt;&gt;DB: Transaction with provider_org_id context
+  DB-&gt;&gt;DB: RLS + composite tenant constraints
+  DB--&gt;&gt;API: Scoped result / conflict
+  API--&gt;&gt;User: Minimal authorized response</code></pre><h3 id="43064f7a-9a9f-8122-9945-d5b35f249d6a" class="" dir="auto">Claim decision activity</h3><pre id="43064f7a-9a9f-818b-975e-e41d37168bb0" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">flowchart TD
+  A[Signed export received] --&gt; B{Signature, audience, expiry, nonce valid?}
+  B -- No --&gt; X[Reject import and audit]
+  B -- Yes --&gt; C{Active approved policy?}
+  C -- No --&gt; EO[Evidence-only; no calculation]
+  C -- Yes --&gt; D[Evaluate hard eligibility rules]
+  D --&gt; E{Hard exclusion?}
+  E -- Yes --&gt; R[Reject with rule ID]
+  E -- No --&gt; F[Validate evidence and usage provenance]
+  F --&gt; G{All auto-approval gates verified?}
+  G -- Yes --&gt; H[Deterministic calculation]
+  H --&gt; I{Final gate/hash/reserve recheck passes?}
+  I -- Yes --&gt; J[Auto-approve]
+  I -- No --&gt; M[Manual review or block]
+  G -- No --&gt; M
+  M --&gt; N[Assigned reviewer + evidence-backed decision]
+  N --&gt; O{Decision approved/partial?}
+  O -- Yes --&gt; P[Settlement ready]
+  O -- No --&gt; Q[Reject/withhold/close]
+  J --&gt; P
+  P --&gt; S[Atomic idempotent simulated ledger posting]
+  S --&gt; T[Status callback + audit]
+  Q --&gt; T
+  EO --&gt; T</code></pre><h3 id="43064f7a-9a9f-8149-baf5-dc088cfcf973" class="" dir="auto">Component ownership and failure boundaries</h3><table id="43064f7a-9a9f-81c2-a679-e56cb3ada557" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-817d-8c65-d8695647961e" dir="ltr"><th id="QUda" class="simple-table-header-color simple-table-header">Component</th><th id="~DfW" class="simple-table-header-color simple-table-header">Owns</th><th id="&lt;BBy" class="simple-table-header-color simple-table-header">Failure behavior</th></tr></thead><tbody><tr id="43064f7a-9a9f-8112-ad95-f23ebc604e1b" dir="ltr"><td id="QUda" class="">Provider Identity/RBAC</td><td id="~DfW" class="">Provider session, tenant, grants, SoD</td><td id="&lt;BBy" class="">Fail closed; no claim access</td></tr><tr id="43064f7a-9a9f-81fa-9663-fe876f701f05" dir="ltr"><td id="QUda" class="">Export Verifier</td><td id="~DfW" class="">Signature, audience, expiry, replay, schema</td><td id="&lt;BBy" class="">Reject and security-audit</td></tr><tr id="43064f7a-9a9f-8124-ab04-d929eda179ea" dir="ltr"><td id="QUda" class="">Policy Registry</td><td id="~DfW" class="">Immutable version, author/approver, activation</td><td id="&lt;BBy" class="">No active rubric -&gt; evidence-only</td></tr><tr id="43064f7a-9a9f-81a8-a3f7-ef59bc7ee787" dir="ltr"><td id="QUda" class="">Eligibility Engine</td><td id="~DfW" class="">Deterministic predicates and rule IDs</td><td id="&lt;BBy" class="">Unknown -&gt; review/block; never infer pass</td></tr><tr id="43064f7a-9a9f-8149-bf16-da5b30fac9cc" dir="ltr"><td id="QUda" class="">Calculation Engine</td><td id="~DfW" class="">Formula, line items, caps, hash</td><td id="&lt;BBy" class="">Invalid/missing inputs -&gt; no calculation</td></tr><tr id="43064f7a-9a9f-8151-9dee-e7a0b8c3a528" dir="ltr"><td id="QUda" class="">Review Queue</td><td id="~DfW" class="">Claim assignment, reviewer state, decision</td><td id="&lt;BBy" class="">Assignment revoked -&gt; deny next mutation</td></tr><tr id="43064f7a-9a9f-81d8-ba46-e829d71dbca3" dir="ltr"><td id="QUda" class="">Settlement Ledger</td><td id="~DfW" class="">Paired simulated entries, idempotency, reserve</td><td id="&lt;BBy" class="">Atomic rollback and bounded safe retry</td></tr><tr id="43064f7a-9a9f-81f8-ba75-db790d0a1e85" dir="ltr"><td id="QUda" class="">Callback Outbox</td><td id="~DfW" class="">Signed status-only delivery</td><td id="&lt;BBy" class="">Retry delivery without repeating decision</td></tr><tr id="43064f7a-9a9f-8182-bca5-fca14b2bdbcb" dir="ltr"><td id="QUda" class="">Audit</td><td id="~DfW" class="">Append-only actor/action/state evidence</td><td id="&lt;BBy" class="">Fail closed for high-risk decision if audit cannot persist</td></tr></tbody></table><p id="43064f7a-9a9f-81f0-a3fa-ebbbea67a1d5" class="" dir="auto">The detailed functional requirements, API catalog, full data entity list, state machine and acceptance tests are in child 16. This architecture addendum is the visual/structural companion, not a substitute for its contracts.</p><h2 id="43064f7a-9a9f-81bb-96ff-efd6a69ed38b" class="" dir="auto">15.20 External Insurance Provider boundary — corrected target architecture</h2><p id="43064f7a-9a9f-81ce-8fa0-f1301d5693b9" class="" dir="auto">The earlier architecture drawing must not be interpreted as placing the external provider inside the ST Core modular monolith. The Pool is a separately authenticated provider application/tenant boundary. It may be represented as a bounded integration module in the demo deployment only if identity, database schema/roles, tenant isolation and API credentials remain independently isolated; it must not share Core authority.</p><pre id="43064f7a-9a9f-8152-88b8-e9b7eb1698d5" class="code code-wrap" data-notion-code-syntax="mermaid"><code class="language-mermaid" style="white-space:pre-wrap;word-break:break-all">flowchart LR
+  subgraph CORE[&quot;ST Core — project security boundary&quot;]
+    TASK[&quot;Task / execution&quot;]
+    REQ[&quot;Approved requirement + snapshots&quot;]
+    USAGE[&quot;Central model-call usage&quot;]
+    EVID[&quot;Evidence assembly&quot;]
+    SIGN[&quot;Core export signer&quot;]
+    OUTBOX[&quot;Core callback receiver&quot;]
+    TASK --&gt; EVID
+    REQ --&gt; EVID
+    USAGE --&gt; EVID
+    EVID --&gt; SIGN
+    OUTBOX --&gt; STATUS[&quot;Status projection only&quot;]
+  end
+  subgraph EDGE[&quot;Authenticated integration boundary&quot;]
+    GATE[&quot;Export gateway&quot;]
+    VERIFY[&quot;Signature / audience / expiry / nonce / hash verifier&quot;]
+    CONSENT[&quot;Consent + purpose + recipient check&quot;]
+    CALLBACK[&quot;Signed status callback&quot;]
+  end
+  subgraph PROVIDER[&quot;Independent external provider tenant&quot;]
+    IDP[&quot;Provider identity + provider RBAC&quot;]
+    POLICY[&quot;Policy registry / independent approval&quot;]
+    ELIG[&quot;Deterministic eligibility + evidence score&quot;]
+    AUTO[&quot;Auto-approval &gt;= 0.80 + hard gates&quot;]
+    REVIEW[&quot;Assigned manual review + quorum&quot;]
+    APPEAL[&quot;Independent appeal review&quot;]
+    RESERVE[&quot;Monthly reserve service&quot;]
+    LEDGER[&quot;Simulated append-only ledger&quot;]
+    AUDIT[&quot;Provider audit + outbox&quot;]
+    IDP --&gt; POLICY
+    POLICY --&gt; ELIG
+    ELIG --&gt; AUTO
+    ELIG --&gt; REVIEW
+    AUTO --&gt; RESERVE
+    REVIEW --&gt; RESERVE
+    REVIEW --&gt; APPEAL
+    APPEAL --&gt; RESERVE
+    RESERVE --&gt; LEDGER
+    LEDGER --&gt; AUDIT
+  end
+  SIGN --&gt;|&quot;signed bounded export&quot;| GATE
+  GATE --&gt; VERIFY --&gt; CONSENT --&gt; ELIG
+  AUDIT --&gt; CALLBACK --&gt; OUTBOX</code></pre><p id="43064f7a-9a9f-818c-bb60-faf00b8d868c" class="" dir="auto">Trust rules:</p><ul id="43064f7a-9a9f-8125-8b7c-ce49d2e1863b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No shared database, database credentials, human session, role namespace or implicit identity federation.</li></ul><ul id="43064f7a-9a9f-8122-af87-c37b201d536e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider identity is tenant-scoped by provider_org_id. Every provider-owned row and API resource is scoped and checked server-side; RLS and composite tenant foreign keys reinforce application authorization.</li></ul><ul id="43064f7a-9a9f-81a9-9ba1-cd8dceed689f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ST Core sends only signed bounded evidence exports after separate project-owner and claimant consent. Provider cannot query arbitrary Core records.</li></ul><ul id="43064f7a-9a9f-8167-a65d-f78e43095d98" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider sends only signed status/decision references back. Callback cannot mutate Core task outcome, requirement, model usage or evaluation.</li></ul><ul id="43064f7a-9a9f-81a3-b5c7-f5f9b0a91d49" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider&#x27;s own staff administer provider roles and policies. ST OWNER/ADMIN/MEMBER/VIEWER cannot grant provider roles.</li></ul><ul id="43064f7a-9a9f-81de-ba44-e82481c3b381" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Auto-approval and reserve/ledger rules follow child 16. This architecture page is target design, not evidence of deployed isolation.</li></ul><h2 id="43064f7a-9a9f-815e-9b84-eac872488f2a" class="" dir="auto">15.21 Provider data model additions</h2><p id="43064f7a-9a9f-8106-88d9-cfa60ec10138" class="" dir="auto">Add provider-scoped entities to the canonical schema, distinct from Core project membership:<br/>provider_organization, provider_user, provider_membership, provider_role_grant, provider_integration, provider_signing_key, provider_consent, evidence_export, provider_policy, provider_policy_version, policy_rule, provider_rate_card_version, claim, claim_assignment, claim_evidence, claim_investigation, claim_finding, claim_decision, claim_calculation, claim_calculation_line, claim_appeal, appeal_decision, client_monthly_reserve, simulated_ledger_entry, provider_audit_event, provider_outbox_event, callback_delivery, retention_job, deletion_request and legal_hold.</p><p id="43064f7a-9a9f-817e-a952-fef50482aecf" class="" dir="auto">Mandatory constraints:</p><ul id="43064f7a-9a9f-8181-be2f-e64f3bb6fdca" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provider_org_id on every provider-owned row; composite FKs enforce same-tenant references.</li></ul><ul id="43064f7a-9a9f-81b0-96ef-c50d7fd5fdb3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No FK or SQL grant from provider schema/role to Core tables; opaque export IDs and signed evidence refs only.</li></ul><ul id="43064f7a-9a9f-8195-bdc1-f59bfc2e643a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider membership unique per provider/user; role grant scoped and time-bounded; policy version unique per policy/version; author != approver; claim and callback idempotency unique; export nonce unique per issuer/audience; ledger idempotency unique.</li></ul><ul id="43064f7a-9a9f-8134-82c9-e4a2d7bddda9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claims pin policy_version_id, evidence_hash, rate_card_version IDs and calculation_hash. Append-only decision, appeal and ledger histories.</li></ul><ul id="43064f7a-9a9f-81f7-9ca2-c24bac8f6b1b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All Pool financial simulation records carry is_simulated=true; NUMERIC/Decimal amounts; integer token/credit quantities; monthly reserve ledger is source of truth.</li></ul><ul id="43064f7a-9a9f-814c-ac95-cf0b6e5c586b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Consent records bind actor, project, claimant, provider tenant, purpose, evidence categories, expiry and withdrawal state.</li></ul><ul id="43064f7a-9a9f-81e6-a18a-f86280806b7c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Retention metadata includes retention_due_at, legal_hold_id, deletion_state, deletion_attempts and provider deletion acknowledgement.</li></ul><h2 id="43064f7a-9a9f-81d9-a122-fe54672b31ef" class="" dir="auto">15.22 State and sequence corrections</h2><p id="43064f7a-9a9f-8163-98ce-e43d1ee886d3" class="" dir="auto">The claim state machine must branch after deterministic eligibility and calculation:</p><ul id="43064f7a-9a9f-8195-a444-f817e43e58cc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Hard exclusion -&gt; REJECTED.</li></ul><ul id="43064f7a-9a9f-818d-b94b-fd4a29201a58" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No active approved policy -&gt; EVIDENCE_ONLY.</li></ul><ul id="43064f7a-9a9f-81be-b0de-d4c6f0009d64" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All deterministic gates pass and evidence score &gt;=0.80 and reserve debit &lt;=10% monthly cap -&gt; AUTO_APPROVED -&gt; SETTLEMENT_READY.</li></ul><ul id="43064f7a-9a9f-813e-b7f3-d2f2ebe6882c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Any unknown/partial/mixed evidence, score &lt;0.80 or amount &gt;10% monthly cap -&gt; MANUAL_REVIEW.</li></ul><ul id="43064f7a-9a9f-8116-85c2-e8cf2ce1bc03" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Manual review quorum: one reviewer normally; two reviewers including one senior for &gt;10% reserve, override, suspicion or contested attribution.</li></ul><ul id="43064f7a-9a9f-8170-b2ba-f72e5dd8d1fd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Appeal: 72-hour deadline; two independent reviewers including one senior; original reviewer cannot be sole reviewer.</li></ul><ul id="43064f7a-9a9f-81a4-a3a9-e5cfa045c872" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Insufficient reserve -&gt; SETTLEMENT_BLOCKED. Partial settlement is disabled in policy v1.</li></ul><p id="43064f7a-9a9f-81c5-b6e4-c12b61a74017" class="" dir="auto">The 24-hour initial claim and 72-hour appeal deadlines are evaluated using server UTC timestamps. Final gate recheck and ledger post occur transactionally with state_version, policy/evidence/calculation hashes and idempotency key.</p><h2 id="43064f7a-9a9f-8125-a82a-ce7fb63243ec" class="" dir="auto">15.23 Development acceptance additions</h2><ul id="43064f7a-9a9f-81e3-a95f-d74d87806b4b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Auto-approved deterministic fixture bypasses manual queue at score &gt;=0.80 with all hard gates passing.</li></ul><ul id="43064f7a-9a9f-818a-a795-ee32e6506341" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Score 0.79, unknown usage, unknown attribution or any failed mandatory gate cannot auto-approve.</li></ul><ul id="43064f7a-9a9f-8189-bbe3-e056e9464e6f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Claim submitted after 24 hours and appeal after 72 hours are rejected with stable reason codes.</li></ul><ul id="43064f7a-9a9f-81c9-9fab-ee2e24ee154d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reserve debit &gt;10% of monthly cap routes to manual review and enforces two-person quorum.</li></ul><ul id="43064f7a-9a9f-81ad-a2d0-c58a818d522a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Insufficient reserve blocks full settlement; no partial credit or negative balance.</li></ul><ul id="43064f7a-9a9f-81a4-937f-dba53ecb200c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider A cannot read Provider B; provider cannot access Core; ST role cannot grant provider role.</li></ul><ul id="43064f7a-9a9f-81b9-a68d-daed926b786e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project-owner and claimant consent required before export; wrong recipient/purpose/expired consent blocks transfer.</li></ul><ul id="43064f7a-9a9f-8137-baa0-c65696dc52e5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Evidence payload purge at 90 days and audit metadata retention at 365 days; legal hold prevents purge.</li></ul><ul id="43064f7a-9a9f-8123-8ab8-de96493ce9af" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No live data/pilot until DPA and provider legal entity/jurisdiction/region are approved.</li></ul><h1 id="43064f7a-9a9f-810b-9c8b-d586062fd21a" class="" dir="auto">Engineering specification integration — Pool implementation contract</h1><p id="43064f7a-9a9f-8165-bcf3-d5d3e3fb7aae" class="" dir="auto">The canonical algorithm, formula, API, state machine, security, concurrency, retention and test contract is in child 16, “IMPLEMENTATION CONTRACT v1.0”. This architecture page adopts it as binding. The architecture must represent distinct Core and Provider trust boundaries, provider-only identity, RLS tenant isolation, signed bounded exports, deterministic policy engine, auto/manual decision branch, reserve/ledger transaction, provider outbox and status-only callback. Remove any legal/DPA/jurisdiction node or live-insurance assumption. The Pool is an internal simulation only.</p><h2 id="43064f7a-9a9f-81c2-8f16-eee135c09f74" class="" dir="auto">Required component boundaries</h2><ul id="43064f7a-9a9f-8111-ab97-f2c7a90f99d5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Core domain: task lifecycle, approved requirements, snapshots, model-call usage, deterministic test evidence, export signer, Core callback inbox and Pool status projection.</li></ul><ul id="43064f7a-9a9f-819d-8657-c4a2ef2446c8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Integration edge: consent verification, export gateway, signature/audience/nonce/expiry/hash verifier, callback signing/verification and outbox delivery.</li></ul><ul id="43064f7a-9a9f-8198-9d7c-c52d174692ac" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider domain: provider identity/session, tenant/RBAC, policy registry, evidence scoring, claim lifecycle, manual assignment/quorum, appeals, reserve, simulated ledger, audit, retention and dashboards.</li></ul><ul id="43064f7a-9a9f-81a5-8a58-d1e818d9e66b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Workers: callback delivery, deletion/retention, reserve reconciliation and outbox recovery. Workers use dedicated service identities and least privilege.</li></ul><h2 id="43064f7a-9a9f-8145-8a79-dd6dca1c0a2e" class="" dir="auto">Component interaction invariants</h2><p id="43064f7a-9a9f-8142-ae50-ceec156c3740" class="" dir="auto">Provider cannot query Core storage. Core cannot mutate provider claim decisions or ledger. Signed exports are bounded and immutable. Provider callback is status-only. Claim decision is separate from settlement. Ledger is append-only. No model is authoritative for policy, score, approval, reserve or ledger.</p><h2 id="43064f7a-9a9f-8159-a37f-da2109afc3bb" class="" dir="auto">Implementation contract</h2><p id="43064f7a-9a9f-816e-8750-d30cc13dae85" class="" dir="auto">Apply all equations, state machines, API endpoints, RLS rules, retry policies, concurrency controls and acceptance tests from child 16. Any architecture diagram inconsistent with that contract is invalid and must be corrected before implementation.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

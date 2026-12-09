@@ -1,0 +1,132 @@
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { api } from "../api";
+import { capabilities, labelFor, Role } from "../rbac";
+import { DataTable, EmptyState, PageHeader, Section, StatusBadge } from "../ui/console";
+import { ConsoleProps } from "./context";
+
+type Agent = { agent_id: string; agent_name: string; agent_type: string; status: string };
+type Grant = {
+  grant_id: string; agent_id: string; allowed_tools: string[]; model_classes: string[];
+  max_calls: number | null; expires_at: string; revoked_at: string | null; grant_version: number;
+};
+
+const AGENT_TYPES = ["CONTEXT_CURATOR", "PLANNER", "IMPLEMENTER", "TESTER", "REVIEWER", "DOC_GENERATOR"];
+
+/** Agents and their least-privilege grants (spec 02/09). Grants are short-lived; the server enforces every rule. */
+export function AgentsSection({ projectId, role, onNotify }: { projectId: string; role: Role; onNotify: ConsoleProps["onNotify"] }) {
+  const can = capabilities(role);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [grants, setGrants] = useState<Grant[]>([]);
+
+  const load = useCallback(async () => {
+    if (!can.viewAgents) return;
+    try {
+      setAgents(await api<Agent[]>(`/api/v1/projects/${projectId}/agents`));
+      setGrants(can.manageAgents ? await api<Grant[]>(`/api/v1/projects/${projectId}/agent-grants`) : []);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Unable to load agents", true);
+    }
+  }, [projectId, can.viewAgents, can.manageAgents, onNotify]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  const createAgent = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      await api(`/api/v1/projects/${projectId}/agents`, {
+        method: "POST", body: JSON.stringify({ agent_name: form.get("agent_name"), agent_type: form.get("agent_type") }),
+      });
+      onNotify("Agent created");
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Agent creation failed", true);
+    }
+  };
+
+  const grant = async (agentId: string) => {
+    try {
+      await api(`/api/v1/projects/${projectId}/agent-grants`, {
+        method: "POST", body: JSON.stringify({ agent_id: agentId, model_classes: ["LOCAL"], expires_in_minutes: 120 }),
+      });
+      onNotify("Grant issued for 120 minutes (local models only)");
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Grant failed", true);
+    }
+  };
+
+  const revoke = async (grantId: string) => {
+    try {
+      await api(`/api/v1/projects/${projectId}/agent-grants/${grantId}/revoke`, { method: "POST" });
+      onNotify("Grant revoked");
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Revoke failed", true);
+    }
+  };
+
+  if (!can.viewAgents) {
+    return (
+      <Section title="Agents">
+        <p className="muted-text">Agent identities are visible to project members.</p>
+      </Section>
+    );
+  }
+
+  const liveGrants = (agentId: string) => grants.filter((g) => g.agent_id === agentId && !g.revoked_at);
+  return (
+    <Section title="Agents" badge={agents.length} label="Agents">
+      <DataTable label="Agent list" rows={agents} rowKey={(a) => a.agent_id}
+                 empty="No agents. Plans assign work to members until agents exist."
+                 columns={[
+                   { key: "name", header: "Agent", primary: true, render: (a) => a.agent_name },
+                   { key: "type", header: "Role", render: (a) => <span className="badge">{a.agent_type.replace(/_/g, " ")}</span> },
+                   { key: "status", header: "Status", render: (a) => <StatusBadge status={a.status} /> },
+                   ...(can.manageAgents ? [{
+                     key: "grant", header: "Access grant", render: (a: Agent) => {
+                       const live = liveGrants(a.agent_id);
+                       return live.length === 0 ? (
+                         <button type="button" className="btn-secondary" onClick={() => void grant(a.agent_id)}>Issue grant</button>
+                       ) : live.map((g) => (
+                         <div key={g.grant_id} className="btn-row">
+                           <span className="muted-text">
+                             v{g.grant_version} · {g.model_classes.join("/") || "no models"} · until {new Date(g.expires_at).toLocaleTimeString()}
+                           </span>
+                           <button type="button" className="btn-danger" onClick={() => void revoke(g.grant_id)}>Revoke</button>
+                         </div>
+                       ));
+                     },
+                   }] : []),
+                 ]} />
+      {can.manageAgents && (
+        <form className="inline-form" onSubmit={createAgent}>
+          <div className="field-row">
+            <input className="field" name="agent_name" placeholder="Agent name" aria-label="Agent name" required />
+            <select className="field" name="agent_type" aria-label="Agent type" defaultValue="IMPLEMENTER">
+              {AGENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+            <button type="submit" className="btn-primary">Create agent</button>
+          </div>
+        </form>
+      )}
+    </Section>
+  );
+}
+
+/** Agents and their least-privilege grants (spec 02/09). Owners/admins manage them; members see who is working. */
+export function AgentsPage({ role, activeProject, onNotify }: ConsoleProps) {
+  if (!activeProject || !role) return <EmptyState title="Select a project you belong to." />;
+  return (
+    <div className="copilot-container">
+      <PageHeader eyebrow={activeProject.name} title={labelFor(role, "agents")}
+                  description={capabilities(role).manageAgents
+                    ? "Create agent identities and issue short-lived, local-model grants. Revoke at any time."
+                    : "The agents that can be assigned work in this project."} />
+      <AgentsSection projectId={activeProject.project_id} role={role} onNotify={onNotify} />
+    </div>
+  );
+}

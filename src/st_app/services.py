@@ -17,10 +17,10 @@ from .models import (
     Project,
     ProjectSnapshot,
     Requirement,
+    RequirementSourceSnapshot,
     RequirementVersion,
     Task,
     WorkflowExecution,
-    RequirementSourceSnapshot,
 )
 
 SECRET_PATTERN = re.compile(

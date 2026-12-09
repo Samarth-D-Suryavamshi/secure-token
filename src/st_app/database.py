@@ -9,16 +9,20 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token",
-)
+from . import dotenv
+
+dotenv.load()  # before any os.getenv below; every entry point imports this module first
+
+# Host-side default (the published Compose port). Containers set DATABASE_URL to the "postgres" service host.
+DEFAULT_DATABASE_URL = "postgresql+psycopg://secure_token:secure_token_dev_only@127.0.0.1:5432/secure_token"
+DATABASE_URL = os.getenv("DATABASE_URL") or DEFAULT_DATABASE_URL
 database_url = make_url(DATABASE_URL)
 if database_url.drivername != "postgresql+psycopg":
     raise RuntimeError("DATABASE_URL must use PostgreSQL with the psycopg driver.")
 
+_url_options = database_url.query.get("options", "")
 connection_options = [
-    database_url.query.get("options", ""),
+    _url_options if isinstance(_url_options, str) else " ".join(_url_options),
     f"-c statement_timeout={int(os.getenv('DATABASE_STATEMENT_TIMEOUT_MS', '30000'))}",
 ]
 engine = create_engine(

@@ -147,7 +147,7 @@ export type ProjectDocument = {
   state: "DRAFT" | "ACCEPTED" | string;
 };
 
-export type ActiveDrawer = "none" | "claim" | "settings";
+export type ActiveDrawer = "none" | "settings";
 
 export type Policy = {
   policy_name: string;

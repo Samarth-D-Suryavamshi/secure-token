@@ -8,7 +8,9 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -32,8 +34,14 @@ class UserAccount(Base):
     __tablename__ = "user_account"
     user_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Deprecated: never an authorization source (child 02/13). Kept for history only.
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="USER")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    email: Mapped[str | None] = mapped_column(String(320), unique=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    account_status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Project(Base):
@@ -66,6 +74,10 @@ class Task(Base):
     correction_budget_total: Mapped[int] = mapped_column(Integer, default=3)
     correction_budget_used: Mapped[int] = mapped_column(Integer, default=0)
     max_task_tokens: Mapped[int] = mapped_column(BigInteger, default=100000)
+    # Intake intent (intent.py): decides which spec bundle the task gets (FIX/CHANGE spec vs PRD/SDD...).
+    task_kind: Mapped[str | None] = mapped_column(String(16))
+    intent_confidence: Mapped[float | None] = mapped_column(Float)
+    intent_evidence: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -279,14 +291,25 @@ class ContextSnapshotItem(Base):
 class MemoryEntry(Base):
     __tablename__ = "memory_entry"
     memory_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
-    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    project_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("project.project_id"))
+    content: Mapped[str] = mapped_column(Text, nullable=False)  # legacy/current text; versions hold history
     selection_status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
+    scope: Mapped[str] = mapped_column(String(8), nullable=False, default="PROJECT")
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    memory_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="PROJECT_FACT")
+    subject_key: Mapped[str | None] = mapped_column(String(160))
+    current_version_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("memory_version.memory_version_id", use_alter=True, name="fk_memory_current_version", deferrable=True, initially="DEFERRED"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     conflict_status: Mapped[str] = mapped_column(String(16), default="NONE")
     conflict_reason: Mapped[str | None] = mapped_column(Text)
     superseded_by_memory_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("memory_entry.memory_id"))
-    __table_args__ = (CheckConstraint("conflict_status IN ('NONE','CONFLICTING','REJECTED_CONFLICT')"),)
+    __table_args__ = (
+        CheckConstraint("conflict_status IN ('NONE','CONFLICTING','REJECTED_CONFLICT')"),
+        CheckConstraint("scope IN ('PROJECT','PRIVATE')", name="ck_memory_scope"),
+        CheckConstraint("(scope = 'PRIVATE' AND project_id IS NULL AND owner_user_id IS NOT NULL) "
+                        "OR (scope = 'PROJECT' AND project_id IS NOT NULL)", name="ck_memory_scope_shape"),
+    )
 
 
 class ProjectSnapshot(Base):
@@ -300,6 +323,20 @@ class ProjectSnapshot(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     git_head: Mapped[str | None] = mapped_column(String(64))
     git_dirty: Mapped[bool | None] = mapped_column(Boolean)
+    # child 05 lifecycle: only an APPROVED, still-current PRE snapshot authorizes protected execution
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="CAPTURED")
+    status_reason: Mapped[str | None] = mapped_column(String(255))
+    manifest_hash: Mapped[str | None] = mapped_column(String(64))
+    baseline_health: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    approved_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("status IN ('CAPTURED','AWAITING_APPROVAL','APPROVED','STALE','REJECTED','FAILED','CORRUPT',"
+                        "'PARTIAL')", name="ck_project_snapshot_status"),
+        CheckConstraint("status <> 'APPROVED' OR (snapshot_kind = 'PRE' AND approved_by_user_id IS NOT NULL "
+                        "AND approved_at IS NOT NULL AND manifest_hash IS NOT NULL)",
+                        name="ck_project_snapshot_approval"),
+    )
 
 
 class ChangeManifest(Base):
@@ -383,31 +420,89 @@ class ExecutionEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+MODEL_CALL_STATUSES = ("IN_PROGRESS", "SUCCEEDED", "FAILED", "TIMEOUT", "CANCELLED", "INVALID_RESPONSE", "UNKNOWN")
+CALL_STAGES = ("INTAKE", "REQUIREMENT_ANALYSIS", "CLARIFICATION", "RECOMMENDATION", "RESEARCH", "ARTIFACT_GENERATION",
+               "CONTEXT", "PLANNING", "IMPLEMENTATION", "TOOL_REASONING", "HANDOFF", "EVALUATION", "DIAGNOSIS",
+               "CORRECTION", "REPORTING", "LEGACY_UNSPECIFIED")
+
+
 class ModelCall(Base):
+    """Exactly one immutable row per provider/local attempt, inserted before the network call (child 13/10).
+
+    Only an IN_PROGRESS row may be finalized once; a database trigger rejects any later update or delete.
+    """
     __tablename__ = "model_call"
     model_call_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
-    execution_id: Mapped[str] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("task.task_id"))
+    execution_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workflow_execution.execution_id"))
+    agent_run_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("agent_run.agent_run_id", use_alter=True, name="fk_model_call_agent_run"))
+    stage: Mapped[str] = mapped_column(String(32), nullable=False, default="LEGACY_UNSPECIFIED")
+    call_role: Mapped[str | None] = mapped_column(String(32))
+    route_decision_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("route_decision.route_decision_id"))
     provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
     model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    model_version: Mapped[str | None] = mapped_column(String(128))
     execution_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    prompt_hash: Mapped[str | None] = mapped_column(String(64))
+    prompt_template_version: Mapped[str | None] = mapped_column(String(64))
+    context_packet_id: Mapped[str | None] = mapped_column(String(36))
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    parent_call_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("model_call.model_call_id"))
+    idempotency_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     response_hash: Mapped[str | None] = mapped_column(String(64))
+    provider_request_id: Mapped[str | None] = mapped_column(String(128))
     raw_usage_json: Mapped[dict | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="UNKNOWN")
+    error_class: Mapped[str | None] = mapped_column(String(48))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     latency_ms: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        CheckConstraint("execution_class IN ('CENTRAL','LOCAL')", name="ck_model_call_execution_class"),
+        CheckConstraint("status IN ('IN_PROGRESS','SUCCEEDED','FAILED','TIMEOUT','CANCELLED','INVALID_RESPONSE','UNKNOWN')",
+                        name="ck_model_call_status"),
+        CheckConstraint("attempt_no >= 1", name="ck_model_call_attempt"),
+        CheckConstraint("(attempt_no = 1) OR (parent_call_id IS NOT NULL)", name="ck_model_call_retry_lineage"),
+        Index("ix_model_call_execution_started", "execution_id", "started_at"),
+        Index("ix_model_call_project_started", "project_id", "started_at"),
+        Index("ix_model_call_task_stage", "task_id", "stage"),
+    )
 
 
 class TokenUsageSnapshot(Base):
+    """One normalized usage row per model_call. NULL is unknown, never zero (child 10 accounting contract).
+
+    input/output are inclusive; cached_input is a subset of input and reasoning a subset of output.
+    """
     __tablename__ = "token_usage_snapshot"
     usage_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
-    model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False)
+    model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False, unique=True)
     usage_status: Mapped[str] = mapped_column(String(16), nullable=False)
     usage_provenance: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_schema_version: Mapped[str | None] = mapped_column(String(32))
     input_tokens: Mapped[int | None] = mapped_column(BigInteger)
     output_tokens: Mapped[int | None] = mapped_column(BigInteger)
     total_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    reasoning_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    total_reported_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    billable_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    tokenizer_id: Mapped[str | None] = mapped_column(String(64))
+    reconciliation_status: Mapped[str | None] = mapped_column(String(24))
     breakdown_json: Mapped[dict] = mapped_column(JSON, default=dict)
     normalization_version: Mapped[str] = mapped_column(String(32), default="norm-v1.2")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        CheckConstraint("cached_input_tokens IS NULL OR input_tokens IS NULL OR cached_input_tokens <= input_tokens",
+                        name="ck_usage_cached_subset"),
+        CheckConstraint("reasoning_tokens IS NULL OR output_tokens IS NULL OR reasoning_tokens <= output_tokens",
+                        name="ck_usage_reasoning_subset"),
+        CheckConstraint("usage_status <> 'ZERO' OR (input_tokens = 0 AND output_tokens = 0)", name="ck_usage_zero_is_real"),
+    )
 
 
 class EvaluationRun(Base):
@@ -557,6 +652,13 @@ class Investigation(Base):
     status: Mapped[str] = mapped_column(String(32), default="OPEN")
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Legacy enrichment columns (revision 8c4f6a2d1e90); mapped so the ORM reconciles with the catalog.
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, server_default="INITIAL_REVIEW")
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    summary: Mapped[str | None] = mapped_column(Text)
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_to: Mapped[str | None] = mapped_column(String(36))
 
 
 class Finding(Base):
@@ -568,6 +670,14 @@ class Finding(Base):
     evidence_hashes_json: Mapped[list] = mapped_column(JSON, default=list)
     confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Legacy enrichment columns (revision 8c4f6a2d1e90).
+    scope_type: Mapped[str] = mapped_column(String(24), nullable=False, server_default="INTERACTION")
+    scope_id: Mapped[str | None] = mapped_column(String(36))
+    responsible_party: Mapped[str] = mapped_column(String(24), nullable=False, server_default="UNKNOWN")
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, server_default="MEDIUM")
+    finding_status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="PROPOSED")
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    reviewer_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class PricingSchedule(Base):
@@ -654,3 +764,15 @@ class WalletLedgerEntry(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+from .artifact_models import *
+from .context_models import *
+from .core_pool_models import *
+from .feedback_models import *
+from .harness_models import *
+from .identity_models import *
+from .pool.models import *
+from .quality_models import *
+from .review_models import *
+from .telemetry_models import *

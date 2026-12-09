@@ -1,21 +1,24 @@
-import os
+import sys
+from logging.config import fileConfig
+from pathlib import Path
+
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from src.st_app import models  # noqa: F401
-from src.st_app.database import Base
-
-import sys
-from pathlib import Path
-
+# Make the repository root importable no matter where alembic is launched from.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.st_app import models  # noqa: F401
-
+from src.st_app import models  # noqa: F401  (registers every table on Base.metadata)
+from src.st_app.database import DATABASE_URL as APP_DATABASE_URL
+from src.st_app.database import Base
 
 config = context.config
+if config.config_file_name and config.file_config.has_section("formatters"):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
+
 target_metadata = Base.metadata
-DATABASE_URL = config.get_main_option("sqlalchemy.url") or os.getenv("DATABASE_URL") or "postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token"
+# Precedence: an explicitly configured URL (tests, initialize_database) > the application's DATABASE_URL.
+DATABASE_URL = config.get_main_option("sqlalchemy.url") or APP_DATABASE_URL
 config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 

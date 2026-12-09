@@ -1,3 +1,4 @@
+param([switch]$Seed)
 
 $ErrorActionPreference = "Stop"
 
@@ -14,11 +15,25 @@ if (-not $env:DATABASE_URL) {
 Write-Host "ST project root: $projectRoot"
 Write-Host "ST database: $($env:DATABASE_URL -replace ':[^:@/]+@', ':***@')"
 
+# Make sure the database is up before migrating (starts the Compose service when it is used locally).
+if ($env:DATABASE_URL -match '@(127\.0\.0\.1|localhost):5432/' -and (Get-Command docker -ErrorAction SilentlyContinue)) {
+    docker compose up -d --wait postgres
+    if ($LASTEXITCODE -ne 0) {
+        throw "PostgreSQL did not become healthy. Is Docker Desktop running?"
+    }
+}
+
 # Apply migrations using the same DATABASE_URL as the application.
 & .\.venv\Scripts\python.exe -m alembic upgrade head
 
 if ($LASTEXITCODE -ne 0) {
     throw "Alembic migration failed."
+}
+
+# Optional demo data (development only): users for every role, credentials in docs/USERS_INFO.md.
+if ($Seed) {
+    & .\.venv\Scripts\python.exe scripts\seed_demo.py
+    if ($LASTEXITCODE -ne 0) { throw "Demo seeding failed." }
 }
 
 # Verify the configured database and migration revision.

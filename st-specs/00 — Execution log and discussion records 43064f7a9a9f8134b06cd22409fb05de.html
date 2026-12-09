@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>00 — Execution log and discussion records</title><meta name="data-notion-page-icon" content="🗒️"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%97%92%EF%B8%8F%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-8134-b06c-d22409fb05de" class="page sans" data-notion-page-icon="🗒️"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🗒️"></span></div><h1 class="page-title" dir="auto">00 — Execution log and discussion records</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-8103-b190-d98201e52ed0" class="" dir="auto">Single durable log for ST implementation, discussions, decisions, tests and incidents. Store all future ST logs under this parent; do not create parallel documentation spaces.</p><h2 id="43064f7a-9a9f-818c-b916-d488532d743f" class="" dir="auto">Rules</h2><ul id="43064f7a-9a9f-815c-867b-ef557306ca24" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Discussion is not a decision. Only a recorded ACCEPTED decision in the relevant specification is binding.</li></ul><ul id="43064f7a-9a9f-814b-a61f-ddf0ffe053b9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every entry links to spec number, requirement/AC IDs, implementation task and commit/PR when applicable.</li></ul><ul id="43064f7a-9a9f-81bf-874f-c8539686ebd6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Append history; never overwrite an old decision. Corrections create a superseding entry.</li></ul><ul id="43064f7a-9a9f-8162-9f28-cb2b039d89b9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not store secrets, credentials, API keys, private keys or raw access tokens.</li></ul><ul id="43064f7a-9a9f-81b2-8030-e3bdd00d4468" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Keep raw conversation excerpts only when they preserve a decision, requirement, failure evidence or unresolved issue.</li></ul><h2 id="43064f7a-9a9f-8113-a682-ec705d301733" class="" dir="auto">Entry template</h2><table id="43064f7a-9a9f-8102-b5c7-e1abca6cee57" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-8179-9f7a-d9acaa48ca37" dir="ltr"><th id="N[Mj" class="simple-table-header-color simple-table-header">Field</th><th id=":qEt" class="simple-table-header-color simple-table-header">Required content</th></tr></thead><tbody><tr id="43064f7a-9a9f-81c7-84f5-d0fd0c1b29dc" dir="ltr"><td id="N[Mj" class="">Log ID</td><td id=":qEt" class="">LOG-YYYYMMDD-NNN</td></tr><tr id="43064f7a-9a9f-8177-94da-ca76178d1896" dir="ltr"><td id="N[Mj" class="">Timestamp</td><td id=":qEt" class="">UTC</td></tr><tr id="43064f7a-9a9f-8101-9053-ca27b606a979" dir="ltr"><td id="N[Mj" class="">Type</td><td id=":qEt" class="">DISCUSSION / DECISION / IMPLEMENTATION / TEST / INCIDENT / CHANGE</td></tr><tr id="43064f7a-9a9f-816a-b3fc-ff1e55993073" dir="ltr"><td id="N[Mj" class="">Spec links</td><td id=":qEt" class="">Child page + requirement and AC IDs</td></tr><tr id="43064f7a-9a9f-81c8-b333-d57bf5679fb0" dir="ltr"><td id="N[Mj" class="">Summary</td><td id=":qEt" class="">What changed</td></tr><tr id="43064f7a-9a9f-81f5-a934-c9c786804355" dir="ltr"><td id="N[Mj" class="">Status</td><td id=":qEt" class="">PROPOSED / ACCEPTED / REJECTED / BLOCKED / VERIFIED</td></tr><tr id="43064f7a-9a9f-81f8-8502-ec122135dc63" dir="ltr"><td id="N[Mj" class="">Actor</td><td id=":qEt" class="">Human or agent identity</td></tr><tr id="43064f7a-9a9f-8138-8ebd-ff1814362036" dir="ltr"><td id="N[Mj" class="">Evidence</td><td id=":qEt" class="">Commit, diff, test output, artifact reference</td></tr><tr id="43064f7a-9a9f-81eb-bd09-cae260a7de30" dir="ltr"><td id="N[Mj" class="">Token usage</td><td id=":qEt" class="">Central input/output/other; local separate; missing = NULL</td></tr><tr id="43064f7a-9a9f-81fe-a4ff-e52e61661729" dir="ltr"><td id="N[Mj" class="">Impact</td><td id=":qEt" class="">Modules, data, dependencies and decisions</td></tr><tr id="43064f7a-9a9f-81ec-9ffd-eb72695cc908" dir="ltr"><td id="N[Mj" class="">Next action</td><td id=":qEt" class="">One concrete action or NONE</td></tr></tbody></table><h2 id="43064f7a-9a9f-817c-ba49-c005b1255eff" class="" dir="auto">Decision lifecycle</h2><p id="43064f7a-9a9f-81bf-8bf1-db38761a81c7" class="" dir="auto">PROPOSED → REVIEWED → ACCEPTED or REJECTED → IMPLEMENTED → VERIFIED. Reopening requires new evidence and a superseding decision record.</p><h2 id="43064f7a-9a9f-818c-bb82-cc165776f605" class="" dir="auto">Corrected repository reference</h2><p id="43064f7a-9a9f-8109-b230-d62e26264e9e" class="" dir="auto">The previous <code>Secure-Token/insurance-pool</code> reference was incorrect and is superseded. The authoritative repository is <a href="https://github.com/Samarth-D-Suryavamshi/secure-token">Samarth-D-Suryavamshi/secure-token</a>, default branch <code>main</code>, latest observed commit at the 2026-12-08 audit: <code><a href="https://github.com/Samarth-D-Suryavamshi/secure-token/commit/2e7018ad689f731a26cc9d143830a559d5a03e16">2e7018ad689f731a26cc9d143830a559d5a03e16</a></code>.</p><p id="43064f7a-9a9f-81cc-b498-f177fa31a301" class="" dir="auto">The earlier repository assessment and its SQLite/pool-only findings must not be used as the current ST baseline. See child page 01 for the corrected evidence-based audit. The repository documentation contains later work beyond its older Phase 0 audit, so current status must be reconciled against later commits and source code. Runtime tests were not independently run in this audit.</p><h2 id="43064f7a-9a9f-81d3-8190-c912c64d4d4a" class="" dir="auto">LOG-20261208-001 — Final product and engineering decisions</h2><p id="43064f7a-9a9f-81ab-ab63-ce7de151a37b" class="" dir="auto"><strong>Timestamp:</strong> 2026-12-08 UTC<br/><strong>Type:</strong> DECISION<br/><strong>Status:</strong> ACCEPTED — BUILD BASELINE<br/><strong>Actor:</strong> Product owner delegation; specification decisions prepared by assistant<br/><strong>Repository:</strong> <a href="https://github.com/Samarth-D-Suryavamshi/secure-token">Samarth-D-Suryavamshi/secure-token</a>, main; latest observed audit commit <a href="https://github.com/Samarth-D-Suryavamshi/secure-token/commit/2e7018ad689f731a26cc9d143830a559d5a03e16">2e7018ad689f731a26cc9d143830a559d5a03e16</a></p><h3 id="43064f7a-9a9f-815b-ada1-ffc819970ce4" class="" dir="auto">Decision</h3><p id="43064f7a-9a9f-81ff-b443-ef27de0346d3" class="" dir="auto">Completed the product and engineering decision baseline across children 01–12. The product is a team-based software execution workspace whose primary objective is reducing central LLM token consumption across the complete task lifecycle without sacrificing verified correctness. Team authentication, project-level authorization and multi-agent collaboration are core product requirements. Insurance Pool is secondary and simulated.</p><h3 id="43064f7a-9a9f-81a5-8441-dd3455c5f0e9" class="" dir="auto">Major decisions</h3><ul id="43064f7a-9a9f-819c-969e-e35fff4f9d53" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Keep existing FastAPI modular monolith, PostgreSQL-only DB, SQLAlchemy/Alembic, React/TypeScript, provider adapters and existing nine-tool registry.</li></ul><ul id="43064f7a-9a9f-81fc-9cdb-edb542021f80" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Add local human authentication, revocable sessions, OWNER/ADMIN/MEMBER/VIEWER roles, explicit project membership and separate least-privilege agent grants.</li></ul><ul id="43064f7a-9a9f-8197-9e6c-e8e319a071ed" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Store large immutable artifacts in project-scoped filesystem storage; PostgreSQL stores metadata, hashes, lineage, ACL, state and audit.</li></ul><ul id="43064f7a-9a9f-81dc-a33b-cd25dac04a0e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Build permission-filtered, version-pinned retrieval and compact task packets; do not send full repo or chat history by default.</li></ul><ul id="43064f7a-9a9f-81d6-b355-f108003fdafb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Instrument every central/local model call including failed calls/retries; actual, estimated and unavailable usage remain distinct.</li></ul><ul id="43064f7a-9a9f-81d7-8ca1-c7ee57c3559b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use PostgreSQL-backed task workers with leases, isolated task workspaces, max three concurrent agents/project by default, one writer per file and serialized merge.</li></ul><ul id="43064f7a-9a9f-81ad-b441-c8d40ba2ea5e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic evidence governs mandatory/critical acceptance; semantic model review is advisory.</li></ul><ul id="43064f7a-9a9f-81eb-9c11-ed4203f89622" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Target &gt;=30% central token reduction per successful task against fixed full-context baseline with no critical AC regression.</li></ul><ul id="43064f7a-9a9f-8118-8d2c-d609533df166" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Pool receives bounded immutable evidence only; simulated ledger is append-only and human-approved.</li></ul><h3 id="43064f7a-9a9f-8102-8249-e428a81e3ffe" class="" dir="auto">Specification updates</h3><p id="43064f7a-9a9f-81c0-a51d-e8d87806b041" class="" dir="auto">Children 01–12 now contain binding implementation decisions, rationale, data contracts, lifecycle rules, edge cases, API direction, acceptance tests and release criteria. Root page includes summary and build order. Earlier OPEN/RECOMMENDED notes are superseded where explicitly stated by the final decision baseline.</p><h3 id="43064f7a-9a9f-8170-9c58-e05ff7418115" class="" dir="auto">Verification status</h3><p id="43064f7a-9a9f-815d-a11b-e01d41c0aa57" class="" dir="auto">Notion writes completed. Repository documentation and selected source searches were reviewed. No repository code was modified. Current-HEAD test suite was not executed as part of this specification pass; runtime behavior remains NOT VERIFIED until the build baseline test run.</p><h3 id="43064f7a-9a9f-817b-8e28-fdde356738f0" class="" dir="auto">Next action</h3><p id="43064f7a-9a9f-81a9-85f0-e77abef921d7" class="" dir="auto">Begin implementation with repository regression capture and Phase 02 authentication/project authorization. Link every code change to the relevant child specification and AC IDs.</p><h2 id="43064f7a-9a9f-8167-a861-c17c29ebe546" class="" dir="auto">LOG-20261208-002 — Atomic specification expansion</h2><p id="43064f7a-9a9f-8192-ba00-de496fe61cfd" class="" dir="auto"><strong>Type:</strong> DECISION / SPECIFICATION CHANGE<br/><strong>Status:</strong> ACCEPTED BUILD BASELINE; implementation not started<br/><strong>Source commit:</strong> <code>2e7018ad689f731a26cc9d143830a559d5a03e16</code><br/><strong>New canonical schema page:</strong> 13 — Canonical data schema and migration contract</p><h3 id="43064f7a-9a9f-81b2-ad0d-fc9940416f92" class="" dir="auto">Findings reconciled</h3><ul id="43064f7a-9a9f-817b-8622-ddf1c7df6968" class="bulleted-list" dir="auto"><li style="list-style-type:disc">v2.0 DDL cover table counts are inconsistent with its named DDL tables.</li></ul><ul id="43064f7a-9a9f-8177-8112-edfca4c0b12a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Current repository <code>src/st_app/models.py</code> contains 51 mapped ORM tables at cited commit; repository documentation&#x27;s earlier 37-model count is stale.</li></ul><ul id="43064f7a-9a9f-8128-b6c1-f059d21f1a65" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Current ORM, v2.0 historical DDL and target team/multi-agent additions are now separated in canonical schema page 13.</li></ul><ul id="43064f7a-9a9f-81c5-8405-f9f284a99440" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Existing authentication is not a valid team security boundary; user_account.role cannot be trusted for project authorization.</li></ul><ul id="43064f7a-9a9f-81ae-a445-d2d0e6345c3b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Existing project/task/agent flows require explicit project membership, agent grants, row-level project isolation and server-resolved role dashboards.</li></ul><h3 id="43064f7a-9a9f-81aa-9d6e-db0e0a1722ac" class="" dir="auto">Decisions added</h3><p id="43064f7a-9a9f-8173-b9bc-dd5ba3bf614d" class="" dir="auto">Invite-only accounts; Argon2id; opaque revocable sessions; OWNER/ADMIN TOTP; strict project role matrix; role-specific dashboard routes; PostgreSQL RLS plus service authorization; separate private/project/task/agent/secret/simulation data classes; lexical bounded retrieval and hash-keyed cache; full input/requirement contracts; immutable PRE/POST; review action semantics; deterministic artifact selection; PostgreSQL durable scheduler; scoped agent grants; independent tester/reviewer; bounded retries and central/local telemetry; read-only signed Pool export.</p><h3 id="43064f7a-9a9f-819b-9e40-c8b41d5ec451" class="" dir="auto">Verification</h3><p id="43064f7a-9a9f-8142-ac1a-d955940153e2" class="" dir="auto">Notion specification writes are being completed and read back. Repository source files were inspected through GitHub connector. No source code, database or migrations were modified. Runtime tests and live PostgreSQL drift checks remain pending.</p><h3 id="43064f7a-9a9f-810d-afdc-db56764ed6d7" class="" dir="auto">Next gate</h3><p id="43064f7a-9a9f-8161-935f-cf56f34e0a33" class="" dir="auto">Complete cross-page atomic specs and integrated routing contract. Only then produce design system, architecture diagram, ERD and API sequence diagrams from the approved schema and workflows.</p><h2 id="43064f7a-9a9f-8140-ae14-df8ab1f663ed" class="" dir="auto">LOG-20261208-003 — Closed v1 policy values and integrated routing</h2><p id="43064f7a-9a9f-81c2-aaec-d13c814dcb57" class="" dir="auto"><strong>Type:</strong> DECISION<br/><strong>Status:</strong> ACCEPTED — FINAL DESIGN BASELINE<br/><strong>Affected specs:</strong> 01, 02–14, especially 10, 11, 13 and 14.</p><p id="43064f7a-9a9f-8104-a163-facd3a11624b" class="" dir="auto">Closed previously experimental defaults for model routing weights, local-model eligibility, fallback hysteresis, clarification ranking, semantic evaluator rubric/thresholds, retry/correction caps, simulated Pool conversion/multiplier/cap/windows/reserve. Added the canonical data schema and end-to-end platform routing contract. These values are versioned policy defaults; they are not hardcoded in application logic.</p><p id="43064f7a-9a9f-81e0-910e-e31440e99933" class="" dir="auto"><strong>Important unresolved implementation verification:</strong> live PostgreSQL table/constraint/index drift versus 51 current ORM classes and Alembic head must be measured before migration work. This is an implementation audit, not an open product decision.</p><p id="43064f7a-9a9f-815c-bcdf-cd70c93e3f29" class="" dir="auto"><strong>Next gate:</strong> complete spec review; then create role-specific UI journeys/wireframes, architecture diagrams, ERD and sequence diagrams from pages 13–14. No code changes have been made in this specification pass.</p><h2 id="43064f7a-9a9f-81fb-abc1-cd120da4efb4" class="" dir="auto">LOG-20261208-004 — Cross-page integration contract and design package</h2><p id="43064f7a-9a9f-8152-a805-e44569e6a961" class="" dir="auto"><strong>Type:</strong> DECISION / DESIGN BASELINE<br/><strong>Status:</strong> ACCEPTED FOR DOCUMENTATION; implementation pending<br/><strong>Affected pages:</strong> 01–14 and architecture package page 15.</p><p id="43064f7a-9a9f-8118-84c5-f426df858268" class="" dir="auto">Cross-page integration contracts were appended to the relevant child specifications: authorization, snapshots, review, artifact provenance, durable harness, agent handoffs/concurrency, Core–Pool isolation, and UI/API behavior. The current architecture is a modular monolith with PostgreSQL-backed durable workers, project-scoped immutable artifact storage, explicit human/agent identities, and deterministic quality/security gates.</p><p id="43064f7a-9a9f-8124-90f5-f24003a06d91" class="" dir="auto">The design package must use page 13 as canonical target schema and page 14 as the workflow source, with the latest product decision register taking precedence where an earlier paragraph conflicts. Routing weights are not authoritative; use the quality-first lexicographic policy and preserve unresolved empirical calibration as measurement work.</p><p id="43064f7a-9a9f-819d-a269-c1f83892f529" class="" dir="auto">No repository code, database, migration or runtime configuration was changed by this documentation update. Live PostgreSQL/Alembic reconciliation remains a mandatory pre-implementation gate.</p><h2 id="43064f7a-9a9f-81f1-b06d-c633c473a8a7" class="" dir="auto">2026-12-08 — External Insurance Provider / Pool RBAC specification completed</h2><p id="43064f7a-9a9f-81c6-aeb0-d7b3b67f63d7" class="" dir="auto">Created child 16: <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">16 — External Insurance Provider integration, RBAC and claim operations</a>.</p><p id="43064f7a-9a9f-81d1-bbd0-c2d04a0fe7f6" class="" dir="auto">Updated the authoritative Pool workflow (11), ST Core RBAC (02), canonical schema (13), architecture diagrams (15), product decision register (01), verification/release checklist (12), older insurance policy page (09) and legacy Insurance Pool FRD with explicit supersession/authority notes. Added the canonical child 16 index under st-specs.</p><p id="43064f7a-9a9f-815b-95ad-fea1d8a25977" class="" dir="auto">Decision: the Pool operator is an independent external provider organization, not an ST project member. Provider identity, tenant, role grants, policy governance, claim assignment, review, appeal, audit and simulated ledger are separate. Automatic approval is allowed only under an explicitly activated simulation policy and after all deterministic hard gates pass. Manual review is exception-driven. No active approved rubric means evidence-only and no calculation. No real insurance, payment, premium, refund or transferable value.</p><p id="43064f7a-9a9f-8177-8f4c-c6aa5f3d09d1" class="" dir="auto">Status: documentation design updated. Provider policy values, external provider onboarding, data-processing/retention decisions, implementation, migrations, endpoint verification and test evidence remain pending. No implementation or benchmark pass is claimed.</p><h2 id="43064f7a-9a9f-81cb-af16-f4582b92b033" class="" dir="auto">Decision log — External Insurance Provider policy v1 finalized — 2026-12-08</h2><p id="43064f7a-9a9f-8119-9672-f0205f874e46" class="" dir="auto">User-confirmed values: initial claim window 24 hours; appeal window 3 days; automatic approval threshold 0.80.</p><p id="43064f7a-9a9f-8107-90d2-d9fabcf8282a" class="" dir="auto">Finalized policy decisions: covered failure taxonomy and exclusions; central-only verified billable usage; 1 simulated internal ST credit per eligible central token; model-priced reserve debit from immutable call-time provider rate-card snapshot; Decimal rounding; monthly reserve hard cap with no rollover; 10% auto-approval reserve-debit ceiling; no partial settlement; deterministic evidence score weights; manual-review triggers and reviewer quorum; provider-owned RBAC and tenant isolation; consent, same-region/no-cross-border rule, 90-day evidence retention, 365-day audit metadata retention and legal hold; DPA/jurisdiction release gate.</p><p id="43064f7a-9a9f-81f5-9063-e4dc360471a2" class="" dir="auto">Implementation backlog priorities are fixed: Critical—ORM/Alembic reconciliation, provider tenant/RBAC, signed export, policy versioning/independent approval, deterministic auto-approval, manual review/assignment, appeals/simulated ledger. High—signed callbacks/outbox, provider dashboards, security/concurrency/failure tests, retention/deletion.</p><p id="43064f7a-9a9f-81a4-a712-e40e8839d23f" class="" dir="auto">Canonical policy is child 16. Child 11 is the Core–Pool workflow summary; child 02 defines the ST/provider authority boundary; child 13 defines schema; child 15 defines architecture; child 12 defines verification/release gates; child 01 records product decisions. Older 7-day/0.5-multiplier/1-credit-per-1,000-token/seeded-reserve experimental values are superseded.</p><p id="43064f7a-9a9f-819d-b5a6-d2229786161c" class="" dir="auto">Status: specification decisions finalized and documented. No claim that implementation, migration, security verification, DPA execution, provider onboarding or legal approval has occurred.</p><h2 id="43064f7a-9a9f-81ff-9a05-db7f3557cd9d" class="" dir="auto">Decision log — Pool engineering contract finalized — 2026-12-08</h2><p id="43064f7a-9a9f-8181-af9a-ccdc2e5d4630" class="" dir="auto">Finalized engineering decisions: ORM/Alembic/catalog reconciliation before schema mutation; independent provider auth/session/tenant boundary; PostgreSQL FORCE RLS plus composite tenant FKs; canonical JSON + SHA-256 + Ed25519 signed bounded exports; nonce/audience/expiry/revocation/consent verification; immutable policy hashes and author/approver separation; deterministic evidence score S=0.30I+0.30C+0.20D+0.20U with threshold 0.800 and non-overridable hard gates; verified central billable token attribution; one internal simulated ST credit per eligible token; call-time provider/model/category rate-card pricing; Decimal cost formula and ceiling to 6 decimal places; reserve auto threshold &lt;=10% of monthly cap; no partial settlement; UTC 24h claim and 72h appeal windows; one-reviewer ordinary quorum, two incl senior for high-impact/override/suspicion/contested, two independent incl senior for appeal; atomic idempotent paired ledger entries; compensating reversals; signed outbox callbacks; exact retry/backoff; role-separated dashboards; 90-day evidence payload and 365-day decision/audit/ledger metadata retention; active appeal pauses deletion; synthetic fixtures only.</p><p id="43064f7a-9a9f-8167-9cc2-df74ca529fbc" class="" dir="auto">Explicitly out of scope: real insurance, premiums, payments, refunds, cash, DPA, jurisdiction, legal review, legal hold and production personal data. Remove these from backlog and release criteria.</p><p id="43064f7a-9a9f-81ea-9e33-e9332fa6568e" class="" dir="auto">Backlog status is SPECIFIED / READY FOR IMPLEMENTATION, not IMPLEMENTED. Completion still requires repository/schema reconciliation, implementation, automated tests, adversarial tests, evidence linked to AC IDs and commit SHA, and decision-log update.</p><h2 id="43064f7a-9a9f-815d-9cde-c426b0dbebf4" class="" dir="auto">Execution log — Pool specification synchronization (2026-12-08)</h2><p id="43064f7a-9a9f-811f-9cc1-fefdf75e71e6" class="" dir="auto">Updated the remaining Core specification pages with explicit integration boundaries and cross-links to Child 16. Child 16 is now the sole Pool implementation authority; Child 15 and Child 13 remain supporting architecture/schema authorities. Core state machines, memory, requirements, snapshots, evaluation, harness and agents remain independently authoritative in their respective pages. This was a documentation synchronization pass only. No repository changes, migrations, code execution or runtime verification were performed as part of this update.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

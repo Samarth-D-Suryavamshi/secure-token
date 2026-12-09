@@ -1,6 +1,7 @@
-import { FormEvent, KeyboardEvent } from "react";
+import { ChangeEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { api } from "../api";
 import { Project, Task } from "../types";
-import { PlusIcon, SendIcon, TerminalIcon } from "./Icons";
+import { PlusIcon, SendIcon, StopIcon, TerminalIcon } from "./Icons";
 
 type ComposerProps = {
   promptText: string;
@@ -14,97 +15,185 @@ type ComposerProps = {
   onToggleRoutingPolicy: () => void;
   onOpenSettings: () => void;
   submitting: boolean;
+  /** Stop the model call or agent steps this screen is waiting on. */
+  onStop: () => Promise<void>;
+  attachments: File[];
+  onAttach: (files: File[]) => void;
+  onRemoveAttachment: (index: number) => void;
 };
 
+type Suggestion = { label: string; insert: string; hint: string };
+
+export const AGENT_ROLES = ["CONTEXT_CURATOR", "REVIEWER", "TESTER", "IMPLEMENTER", "PLANNER", "DOC_GENERATOR"];
+export const COMMANDS: Suggestion[] = [
+  { label: "/help", insert: "/help", hint: "List what you can type here" },
+  { label: "/tool", insert: "/tool ", hint: "Run one tool on the active task: /tool read_file {\"path\": \"src/app.py\"}" },
+  ...AGENT_ROLES.map((role) => ({ label: `@agent:${role}`, insert: `@agent:${role} `,
+                                  hint: `Ask the ${role.toLowerCase().replace("_", " ")} to do one thing on the active task` })),
+];
+
+const ACCEPT = ".txt,.md,.json,.yaml,.yml,.csv,.toml,.py,.js,.jsx,.ts,.tsx,.java,.go,.rs,.rb,.php,.cs,.c,.h,.cpp,"
+  + ".sql,.sh,.html,.css,.xml,.pdf,.docx,.png,.jpg,.jpeg,.webp,.zip";
+
+/** The token being typed at the caret: "@pa" or "/to", or null. */
+function activeToken(text: string, caret: number): { token: string; start: number } | null {
+  const before = text.slice(0, caret);
+  const match = /(^|\s)([@/][^\s]*)$/.exec(before);
+  return match ? { token: match[2], start: caret - match[2].length } : null;
+}
+
 export function Composer({
-  promptText,
-  onChangePrompt,
-  onSubmitPrompt,
-  activeProject,
-  activeTask,
-  routingPolicy,
-  showToolRunner,
-  onToggleToolRunner,
-  onToggleRoutingPolicy,
-  onOpenSettings,
-  submitting,
+  promptText, onChangePrompt, onSubmitPrompt, activeProject, activeTask, routingPolicy, showToolRunner,
+  onToggleToolRunner, onToggleRoutingPolicy, onOpenSettings, submitting, onStop, attachments, onAttach, onRemoveAttachment,
 }: ComposerProps) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [token, setToken] = useState<{ token: string; start: number } | null>(null);
+  const [fileHits, setFileHits] = useState<Suggestion[]>([]);
+  const [highlight, setHighlight] = useState(0);
+
+  // @ autocomplete: repository files and symbols from the project's code index.
+  const fileQuery = token && token.token.startsWith("@") && !token.token.startsWith("@agent") ? token.token.slice(1) : null;
+  useEffect(() => {
+    if (fileQuery === null || !activeProject) return;
+    const handle = window.setTimeout(() => {
+      api<{ files: string[]; symbols: { name: string; kind: string; path: string }[] }>(
+        `/api/v1/projects/${activeProject.project_id}/files?q=${encodeURIComponent(fileQuery)}&limit=8`)
+        .then((found) => setFileHits([
+          ...found.files.map((path) => ({ label: `@${path}`, insert: `@${path} `, hint: "file" })),
+          ...found.symbols.slice(0, 5).map((s) => ({ label: `@${s.path}`, insert: `@${s.path} `,
+                                                      hint: `${s.kind.toLowerCase()} ${s.name}` })),
+        ]))
+        .catch(() => setFileHits([]));
+    }, 150);
+    return () => window.clearTimeout(handle);
+  }, [fileQuery, activeProject]);
+
+  const suggestions: Suggestion[] = !token ? [] : token.token.startsWith("/") || token.token.startsWith("@agent")
+    ? COMMANDS.filter((c) => c.label.toLowerCase().startsWith(token.token.toLowerCase()))
+    : fileQuery !== null ? [...COMMANDS.filter((c) => c.label.startsWith("@agent") && token.token.length <= 1)
+                                .slice(0, 2), ...fileHits]
+    : [];
+
+  const pick = (choice: Suggestion) => {
+    if (!token) return;
+    const next = promptText.slice(0, token.start) + choice.insert + promptText.slice(token.start + token.token.length);
+    onChangePrompt(next);
+    setToken(null);
+    setHighlight(0);
+    window.setTimeout(() => input.current?.focus(), 0);
+  };
+
+  const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    onChangePrompt(event.target.value);
+    setToken(activeToken(event.target.value, event.target.selectionStart ?? event.target.value.length));
+    setHighlight(0);
+  };
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     void onSubmitPrompt();
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (suggestions.length > 0) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setHighlight((h) => (h + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        pick(suggestions[Math.min(highlight, suggestions.length - 1)]);
+        return;
+      }
+      if (event.key === "Escape") { setToken(null); return; }
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void onSubmitPrompt();
     }
   };
 
-  const canSend = promptText.trim().length > 0 && !submitting;
+  const canSend = (promptText.trim().length > 0 || attachments.length > 0) && !submitting;
 
   return (
     <div className="composer-dock">
       <form className="composer-pill" onSubmit={handleSubmit}>
+        {suggestions.length > 0 && (
+          <ul className="composer-suggest" role="listbox" aria-label="Suggestions">
+            {suggestions.map((s, i) => (
+              <li key={`${s.label}-${i}`} role="option" aria-selected={i === highlight}
+                  className={i === highlight ? "active" : ""}
+                  onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
+                <code>{s.label}</code><span className="muted-text">{s.hint}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {attachments.length > 0 && (
+          <div className="composer-attachments" aria-label="Attached files">
+            {attachments.map((file, i) => (
+              <span key={`${file.name}-${i}`} className="chip-btn attachment">
+                📎 {file.name} <span className="muted-text">{Math.max(1, Math.round(file.size / 1024))} KB</span>
+                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveAttachment(i)}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
+          ref={input}
           className="composer-input"
           rows={1}
           value={promptText}
-          onChange={(event) => onChangePrompt(event.target.value)}
+          onChange={handleChange}
           onKeyDown={handleKeyDown}
-          placeholder={
-            activeTask
-              ? "Describe a follow-up requirement draft or new task for Secure Token..."
-              : "Ask Secure Token to create a verified development task..."
-          }
+          onBlur={() => window.setTimeout(() => setToken(null), 100)}
+          placeholder={activeTask
+            ? "Ask a question, describe follow-up work, @file to point at code, /help for commands..."
+            : "Ask anything, or describe work to plan, build or fix. @file to point at code, /help for commands..."}
           aria-label="Copilot prompt input"
         />
         <div className="composer-footer">
           <div className="composer-chips">
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={onOpenSettings}
-              title="Configure or switch workspace project"
-            >
+            <button type="button" className="chip-btn" onClick={onOpenSettings}
+                    title="Configure or switch workspace project">
               <PlusIcon size={13} />
               <span>{activeProject ? activeProject.name : "Add workspace"}</span>
             </button>
-
+            <button type="button" className="chip-btn" onClick={() => fileInput.current?.click()}
+                    title="Attach files (25 MB each, up to 20)">
+              <span aria-hidden>📎</span><span>Attach</span>
+            </button>
+            <input ref={fileInput} type="file" multiple hidden accept={ACCEPT}
+                   onChange={(e) => { onAttach(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             {activeTask && (
-              <button
-                type="button"
-                className={`chip-btn${showToolRunner ? " active" : ""}`}
-                onClick={onToggleToolRunner}
-              >
+              <button type="button" className={`chip-btn${showToolRunner ? " active" : ""}`}
+                      onClick={onToggleToolRunner}>
                 <TerminalIcon size={13} />
                 <span>Tools</span>
               </button>
             )}
-
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={onToggleRoutingPolicy}
-              title="Toggle experimental routing policy"
-            >
+            <button type="button" className="chip-btn" onClick={onToggleRoutingPolicy}
+                    title="Toggle experimental routing policy">
               <span>Policy: {routingPolicy}</span>
             </button>
           </div>
-
-          <button
-            type="submit"
-            className={`send-btn${canSend ? " ready" : ""}`}
-            disabled={!canSend}
-            aria-label="Send prompt"
-            title="Send"
-          >
-            <SendIcon />
-          </button>
+          {submitting ? (
+            <button type="button" className="send-btn ready stop-btn" onClick={() => void onStop()}
+                    aria-label="Stop" title="Stop: abandon the model call now">
+              <StopIcon />
+            </button>
+          ) : (
+            <button type="submit" className={`send-btn${canSend ? " ready" : ""}`} disabled={!canSend}
+                    aria-label="Send prompt" title="Send">
+              <SendIcon />
+            </button>
+          )}
         </div>
       </form>
       <p className="composer-disclaimer">
-        Secure Token enforces R2 requirement approval, sandbox boundaries, and authoritative evaluation gates.
+        Questions get a chat reply; work requests get a spec you approve before any agent runs.
       </p>
     </div>
   );

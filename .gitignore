@@ -21,3 +21,10 @@ data/
 pytest-result.txt
 
 .kilo/
+.st_blobs/
+.st_workspaces/
+e2e/.seed.json
+test-results/
+playwright-report/
+e2e/.totp.json
+.st_mail/

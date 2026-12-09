@@ -1,24 +1,20 @@
 import hashlib
 import subprocess
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import select
+from fastapi.testclient import TestClient  # noqa: F401
 
 from src.st_app.database import SessionLocal
 from src.st_app.main import app
 from src.st_app.models import (
     ProjectContextItem,
-    ProjectSnapshot,
-    Requirement,
     RequirementVersion,
-    Task,
 )
-from src.st_app.services import core_evidence_hash, manifest_hash
+from src.st_app.services import manifest_hash
+from tests.support import ActorClient
 
-client = TestClient(app)
+client = ActorClient(app)
 
 
 def approve_r2_for_tools(task_id: str, user_id: str) -> None:
@@ -45,29 +41,6 @@ def approve_r2_for_tools(task_id: str, user_id: str) -> None:
         json={"approved_by": user_id},
     )
     assert approval.status_code == 200
-
-
-def make_evidence_hash(task_id: str) -> str:
-    db = SessionLocal()
-    task = db.get(Task, task_id)
-    requirement = db.scalar(select(Requirement).where(Requirement.task_id == task_id))
-    version = None
-    if requirement:
-        version = db.scalar(
-            select(RequirementVersion).where(
-                RequirementVersion.requirement_id == requirement.requirement_id,
-                RequirementVersion.approved_at.is_not(None),
-            )
-        )
-    pre_snapshot = db.scalar(
-        select(ProjectSnapshot).where(
-            ProjectSnapshot.task_id == task_id,
-            ProjectSnapshot.snapshot_kind == "PRE",
-        )
-    )
-    result = core_evidence_hash(task, version, pre_snapshot)
-    db.close()
-    return result
 
 
 def test_health_and_readiness_gate(tmp_path):
@@ -136,110 +109,6 @@ def test_health_and_readiness_gate(tmp_path):
     assert len(snapshot.json()["root_hash"]) == 64
 
 
-def test_claim_idempotency(tmp_path):
-    user = client.post("/api/users", params={"display_name": "Claim User"})
-    user_id = user.json()["user_id"]
-    project = client.post(
-        "/api/projects",
-        json={
-            "owner_user_id": user_id,
-            "name": "Claim Project",
-            "repository_path": str(tmp_path),
-            "is_authorized": True,
-        },
-    )
-    project_id = project.json()["project_id"]
-    task = client.post(
-        "/api/tasks",
-        json={"project_id": project_id, "user_id": user_id, "raw_request": "Create claim"},
-    )
-    task_id = task.json()["task_id"]
-    requirement = client.post(
-        f"/api/tasks/{task_id}/requirements",
-        json={
-            "title": "Claim requirement",
-            "description": "Claim is tied to an approved execution.",
-            "readiness_state": "R2",
-            "formal_spec_json": {},
-            "assumptions_json": [],
-            "acceptance_criteria": [],
-        },
-    )
-    version_id = requirement.json()["requirement_version_id"]
-    client.post(
-        f"/api/requirements/{version_id}/approve",
-        json={"approved_by": user_id},
-    )
-    client.post(f"/api/tasks/{task_id}/snapshot")
-    payload = {
-        "user_id": user_id,
-        "task_id": task_id,
-        "idempotency_key": f"claim-key-{uuid4()}",
-        "evidence_hash": make_evidence_hash(task_id),
-    }
-    first = client.post("/api/claims", json=payload)
-    second = client.post("/api/claims", json=payload)
-    assert first.status_code == 201
-    assert second.status_code == 200
-    assert first.json()["claim_id"] == second.json()["claim_id"]
-
-
-def test_simulated_settlement_is_transactional_and_idempotent(tmp_path):
-    user = client.post("/api/users", params={"display_name": "Settlement User"})
-    user_id = user.json()["user_id"]
-    project = client.post(
-        "/api/projects",
-        json={
-            "owner_user_id": user_id,
-            "name": "Settlement Project",
-            "repository_path": str(tmp_path),
-            "is_authorized": True,
-        },
-    )
-    task = client.post(
-        "/api/tasks",
-        json={
-            "project_id": project.json()["project_id"],
-            "user_id": user_id,
-            "raw_request": "Create settlement claim",
-        },
-    )
-    task_id = task.json()["task_id"]
-    requirement = client.post(
-        f"/api/tasks/{task_id}/requirements",
-        json={
-            "title": "Settlement requirement",
-            "description": "Settlement is tied to approved evidence.",
-            "readiness_state": "R2",
-            "formal_spec_json": {},
-            "assumptions_json": [],
-            "acceptance_criteria": [],
-        },
-    )
-    version_id = requirement.json()["requirement_version_id"]
-    client.post(
-        f"/api/requirements/{version_id}/approve",
-        json={"approved_by": user_id},
-    )
-    client.post(f"/api/tasks/{task_id}/snapshot")
-    claim = client.post(
-        "/api/claims",
-        json={
-            "user_id": user_id,
-            "task_id": task_id,
-            "idempotency_key": f"settlement-{uuid4()}",
-            "evidence_hash": make_evidence_hash(task_id),
-        },
-    )
-    claim_id = claim.json()["claim_id"]
-    first = client.post(f"/api/claims/{claim_id}/simulate-settlement", params={"amount": "25.50"})
-    second = client.post(f"/api/claims/{claim_id}/simulate-settlement", params={"amount": "25.50"})
-    assert first.status_code == 200
-    assert second.status_code == 200
-    assert first.json()["simulated"] is True
-    assert second.json()["status"] == "SETTLED"
-
-
 def test_task_cannot_cross_project_owner(tmp_path):
     owner = client.post("/api/users", params={"display_name": "Project Owner"})
     other = client.post("/api/users", params={"display_name": "Other User"})
@@ -260,7 +129,7 @@ def test_task_cannot_cross_project_owner(tmp_path):
             "raw_request": "Cross-owner access",
         },
     )
-    assert response.status_code == 403
+    assert response.status_code == 404  # child 02: out-of-scope resources are non-disclosing 404
 
 
 def test_evaluation_rejects_unrelated_execution(tmp_path):
@@ -340,39 +209,6 @@ def test_approval_requires_r2_and_persists_approver(tmp_path):
         json={"approved_by": user_id},
     )
     assert rejected.status_code == 409
-
-
-def test_claim_rejects_wrong_evidence_hash(tmp_path):
-    user = client.post("/api/users", params={"display_name": "Evidence User"})
-    user_id = user.json()["user_id"]
-    project = client.post(
-        "/api/projects",
-        json={
-            "owner_user_id": user_id,
-            "name": "Evidence Project",
-            "repository_path": str(tmp_path),
-            "is_authorized": True,
-        },
-    )
-    task = client.post(
-        "/api/tasks",
-        json={
-            "project_id": project.json()["project_id"],
-            "user_id": user_id,
-            "raw_request": "Evidence claim",
-        },
-    )
-    task_id = task.json()["task_id"]
-    response = client.post(
-        "/api/claims",
-        json={
-            "user_id": user_id,
-            "task_id": task_id,
-            "idempotency_key": f"wrong-evidence-{uuid4()}",
-            "evidence_hash": "0" * 64,
-        },
-    )
-    assert response.status_code in {409}
 
 
 def test_clarification_question_and_answer_history(tmp_path):
@@ -1178,15 +1014,20 @@ def test_coding_agent_blocks_traversal_disallowed_command_and_foreign_user(tmp_p
             "arguments": {"path": "README.md"},
         },
     )
-    assert foreign.status_code == 403
+    assert foreign.status_code == 404  # child 02: out-of-scope resources are non-disclosing 404
 
 
 def test_coding_agent_unregistered_tool_is_rejected(tmp_path):
+    user_id = client.post("/api/users", params={"display_name": "Unregistered Tool User"}).json()["user_id"]
+    project = client.post("/api/projects", json={"owner_user_id": user_id, "name": "Tools",
+                                                 "repository_path": str(tmp_path), "is_authorized": True})
+    task = client.post("/api/tasks", json={"project_id": project.json()["project_id"], "user_id": user_id,
+                                           "raw_request": "Use an unregistered tool."})
     response = client.post(
         "/api/tools/execute",
         json={
-            "task_id": "00000000-0000-0000-0000-000000000000",
-            "user_id": "00000000-0000-0000-0000-000000000000",
+            "task_id": task.json()["task_id"],
+            "user_id": user_id,
             "tool_name": "delete_host",
             "arguments": {},
         },

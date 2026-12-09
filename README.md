@@ -1,59 +1,61 @@
 # Secure Token (ST) v2.0
 
-Implementation of the Secure Token lifecycle. The backend is a modular FastAPI monolith using PostgreSQL through SQLAlchemy, provider-neutral model adapters, a restricted/Docker sandbox fallback, a hard evaluation gate, and an explicitly simulated insurance-pool boundary.
-A working model of reducing coding agent token consumption.
+A team platform for doing software work with AI agents safely, verifiably and with as few model tokens as
+possible. A request becomes an approved, versioned requirement; the repository state is frozen in a snapshot; the
+work is planned as small steps that harness-chosen agents execute under least-privilege grants and token budgets;
+test evidence decides success; a person reviews every change; and the result is committed to a branch in the
+project's local Git clone. Every model call is metered with provider-reported tokens, and a simulated insurance
+provider can adjudicate claims about failed tasks using signed evidence.
 
-## Prerequisites
+**New here? Read [`docs/README.md`](docs/README.md)** — it gives a reading order from overview to operations.
 
-- Windows PowerShell
-- Python 3.11+
-- Node.js 20+
-- Docker Desktop
+## Quick start (Windows PowerShell)
 
-## Start
+Prerequisites: Python 3.11+, Node.js 20+, Docker Desktop, Git; optionally Ollama with `qwen3:4b`.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-docker compose up -d postgres
-$env:DATABASE_URL = "postgresql+psycopg://secure_token:secure_token_dev_only@127.0.0.1:5432/secure_token"
-.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 npm install
-.\scripts\start.ps1
+Copy-Item .env.example .env              # add model / Tavily / SMTP keys if you have them
+.\scripts\start.ps1 -Seed                # PostgreSQL + migrations + demo users and data + API on :8000
 ```
 
-PostgreSQL is the only supported database. For containerized operation, `docker compose up --build` uses the internal PostgreSQL URL (`postgres` hostname) and the persistent PostgreSQL volume. The existing project data has already been migrated to PostgreSQL.
-
-In a second terminal:
+In two more terminals:
 
 ```powershell
-npm run dev
+npm run dev                                                      # web app on http://127.0.0.1:5173
+.\.venv\Scripts\python.exe -m src.st_app.worker --worker-id w1   # runs the agents
 ```
 
-Open `http://127.0.0.1:5173`.
+Sign in with an account from [`docs/USERS_INFO.md`](docs/USERS_INFO.md) (development only). The provider portal is
+at `http://127.0.0.1:5173/provider`. Or run everything in containers: `docker compose up --build`.
 
-Commands run through the tools need Docker. To run them without isolation, set `$env:ST_ALLOW_UNSANDBOXED="true"` before starting the API; they can then reach any file your user can.
+Full guide: [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md). Settings: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
-## API
-
-- OpenAPI documentation: `http://127.0.0.1:8000/docs`
-- Health: `GET /api/health`
-- Projects, tasks, requirements, snapshots, routing, evaluation, claims
-
-## Verification
+## Verify
 
 ```powershell
-.\scripts\test.ps1
+.\scripts\check.ps1                            # ruff, mypy, pytest, tsc, eslint, vitest, build
+$env:ST_RUN_E2E = "1"; .\scripts\check.ps1     # plus Playwright browser journeys
+.\.venv\Scripts\python.exe scripts\capability_run.py --scenario all --model qwen3:4b   # live run; appends docs/CAPABILITY_RESULTS.md
 ```
 
-Provider credentials are environment-only. Never place credentials in `.env`, source control, or provider request payloads.
+## Database
 
-## Database migration
-
-The current Alembic head is `aa12c34d5678`. It allows post-change snapshots to exist when no requirements-review handoff is present, while preserving the handoff foreign key for workflows that use it.
-
-PostgreSQL connection defaults and pooling are controlled by `DATABASE_URL`, `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, `DATABASE_CONNECT_TIMEOUT`, and `DATABASE_STATEMENT_TIMEOUT_MS`.
+PostgreSQL is the only supported database; Alembic owns the schema (head `f3b8c1d9e472`). `scripts/start.ps1`
+migrates before starting the API. Revision `c7a1e5d2f903` creates the `st_pool_rls` role, so the first upgrade
+must run as a role allowed to `CREATE ROLE`. To rebuild a broken local database (deletes local data):
+`pwsh scripts/reset_dev_db.ps1 -Confirm`.
 
 ## Documentation
 
-Project documentation is maintained under [`docs/`](docs/README.md), including the Phase 0 repository audit, module status, limitations, architecture, database design, API, security, testing, and development log.
+| | |
+|---|---|
+| [Overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Workflow](docs/WORKFLOW.md) | What it is and how it works |
+| [Agents](docs/AGENTS.md) · [Model routing](docs/MODEL_ROUTING.md) · [Data](docs/DATA.md) | Agents, models and tokens, data management |
+| [Security](docs/SECURITY.md) · [Insurance](docs/INSURANCE.md) · [UI guide](docs/UI_GUIDE.md) | Access control, the Pool, the web app |
+| [API](docs/API_REFERENCE.md) · [Project structure](docs/PROJECT_STRUCTURE.md) · [Testing](docs/TESTING.md) | Reference |
+| [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) | Spec status, limitations, design decisions |
+
+The original design specifications are in [`st-specs/`](st-specs).
