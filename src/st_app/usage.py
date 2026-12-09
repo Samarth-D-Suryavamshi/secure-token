@@ -35,7 +35,7 @@ def estimate_tokens(text: str) -> int:
 def _extract(provider: str, payload: dict | None) -> tuple[dict | None, dict]:
     """Return (raw usage block, fields) for the provider's documented response schema."""
     payload = payload or {}
-    if provider in ("openai", "vllm", "openai_compatible"):
+    if provider in ("openai", "mistral", "deepseek", "vllm", "openai_compatible"):
         usage = payload.get("usage")
         if not isinstance(usage, dict):
             return None, {}
@@ -151,7 +151,7 @@ def normalize(provider: str, payload: dict | None, *, estimated_input: int | Non
 def response_text(provider: str, payload: dict) -> str:
     """Extract the generated text for each provider's response schema (empty string if absent)."""
     provider = provider.lower()
-    if provider in ("openai", "vllm", "openai_compatible"):
+    if provider in ("openai", "mistral", "deepseek", "vllm", "openai_compatible"):
         choices = payload.get("choices") or []
         return ((choices[0].get("message") or {}).get("content") or "") if choices else ""
     if provider == "anthropic":

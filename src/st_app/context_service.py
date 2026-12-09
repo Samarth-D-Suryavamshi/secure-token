@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from . import code_index
 from .context_models import (
     ArtifactAccessEvent,
     ArtifactBlob,
@@ -296,6 +297,7 @@ def index_repository(db: Session, project_id: str, *, actor_type: str, actor_id:
                                          dependency_refs=_dependency_refs(content), index_version=INDEX_VERSION)
             db.add(record)
             db.flush()
+            code_index.record_file(db, record, content)
             for position, chunk in enumerate(chunks):
                 db.add(ContextChunk(project_id=project_id, index_file_id=record.index_file_id, source_revision=digest,
                                     chunk_index=position, content_hash=chunk["hash"], token_estimate=chunk["tokens"],

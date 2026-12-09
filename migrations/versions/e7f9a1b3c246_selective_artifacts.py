@@ -3,7 +3,8 @@
 Revision ID: e7f9a1b3c246
 Revises: d4e6f8a0b135
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "e7f9a1b3c246"
 down_revision = "d4e6f8a0b135"
@@ -19,11 +20,11 @@ DDL = [
 
 def upgrade() -> None:
     for statement in DDL:
-        op.execute(statement)
-    op.execute("CREATE INDEX ix_generated_artifact_task ON generated_artifact (task_id, artifact_type, status)")
-    op.execute("CREATE UNIQUE INDEX uq_generated_artifact_live ON generated_artifact (task_id, artifact_type) "
+        execute(statement)
+    execute("CREATE INDEX ix_generated_artifact_task ON generated_artifact (task_id, artifact_type, status)")
+    execute("CREATE UNIQUE INDEX uq_generated_artifact_live ON generated_artifact (task_id, artifact_type) "
                "WHERE status IN ('DRAFT', 'ACCEPTED')")
-    op.execute("""CREATE FUNCTION st_generated_artifact_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+    execute("""CREATE FUNCTION st_generated_artifact_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         IF TG_OP = 'DELETE' THEN
             RAISE EXCEPTION 'generated_artifact is never deleted' USING ERRCODE = 'restrict_violation';
@@ -43,11 +44,11 @@ def upgrade() -> None:
         END IF;
         RETURN NEW;
     END $$""")
-    op.execute("CREATE TRIGGER trg_generated_artifact_immutable BEFORE UPDATE OR DELETE ON generated_artifact "
+    execute("CREATE TRIGGER trg_generated_artifact_immutable BEFORE UPDATE OR DELETE ON generated_artifact "
                "FOR EACH ROW EXECUTE FUNCTION st_generated_artifact_immutable()")
 
 
 def downgrade() -> None:
     for table in ("generated_artifact", "artifact_decision_item", "artifact_decision_manifest"):
-        op.execute(f"DROP TABLE IF EXISTS {table}")
-    op.execute("DROP FUNCTION IF EXISTS st_generated_artifact_immutable()")
+        execute(f"DROP TABLE IF EXISTS {table}")
+    execute("DROP FUNCTION IF EXISTS st_generated_artifact_immutable()")

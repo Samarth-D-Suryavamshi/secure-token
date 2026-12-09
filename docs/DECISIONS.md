@@ -62,3 +62,54 @@
 - **D-AGENT-03** `ST_AGENT_MODEL` pins agent calls to an operator-chosen model (`PINNED_BY_CONFIG`). Grants (now including model class, checked against the routed locality on every call), budgets and preflight still apply.
 - **D-UI-02** Pages are switched from the sidebar (Workspace, Projects, Team, Governance, Insurance) and ordered per role. `rbac.capabilities(role)` is the one map of which actions the UI offers. It mirrors the server guards; the server remains the enforcement point.
 - **D-UI-03** Privileged actions answered `REAUTHENTICATION_REQUIRED` open a step-up prompt and are retried once. MFA enrollment is in Settings. `ST_REAUTH_WINDOW_SECONDS` can only shorten the 5-minute window.
+
+## 2026-12-09 — intake, agents, routing, data
+
+- **D-INT-01** Workspace messages are routed before any task exists: conversational input (greetings, status
+  questions, short questions) gets a chat reply grounded in project status and the code index; planning, build,
+  fix and debug requests start a task. Rule-based (`intent.is_conversational`), so routing costs no tokens.
+- **D-INT-02** Intent kinds FIX, CHANGE, BUILD, RESEARCH, QUESTION (`intent.classify_intake`) choose the spec a
+  user relies on: a fix spec or change spec instead of a PRD for code changes (wired into intake; see D-INT-02 update).
+- **D-RES-01 (spec 14 amendment)** Web research runs *when it helps* (BUILD, new dependencies, research questions,
+  low-confidence intake) rather than never by default. Sources are untrusted, citation-checked and stored in
+  `research_run`.
+- **D-AGENT-04** Users never choose agents. Each project has one agent per role; the harness assigns plan tasks to
+  the least-busy agent of the role and issues a task-scoped grant (≤ 2 h, renewed per claim, never after
+  revocation), authorised by the plan approver and audited.
+- **D-AGENT-05** Agents share versioned project memory through `remember`/`recall`, restricted to the kinds each
+  role may write; each run's summary is saved as EPISODIC memory.
+- **D-GIT-01** Reviewed merges are committed on `st/task-<id>` in the project's local clone and never pushed. The
+  user's uncommitted work is never carried across a checkout. `ST_GIT_AUTOCOMMIT=false` disables commits.
+- **D-ROUTE-01** Providers are tried in the operator's order (`ST_LLM_PROVIDER`, `ST_LLM_FALLBACKS`); central
+  providers receive PUBLIC and PROJECT_SHARED data only.
+- **D-USAGE-01** Spend totals use provider-reported tokens only; calls without reported usage are counted and shown
+  separately, never estimated into totals.
+- **D-DOC-01** PRD/Architecture/SDD at handoff come from deterministic templates over the approved requirement, so
+  the step cannot fail on a model timeout and never invents decisions.
+- **D-SNAP-03** PRE capture is idempotent for an unchanged tree; a new capture marks older pending captures STALE,
+  so there is only ever one snapshot decision to make.
+- **D-MAIL-01** Email goes through any SMTP server; without one, messages are written to `.st_mail/` and the link is
+  logged (development only). Password reset tokens are stateless HMACs bound to the current password hash.
+- **D-CLAIM-01** A claim is filed by picking a task; Core captures claimant, task, outcome, claim type, failure
+  and token evidence automatically, and the user writes only the reason (recorded in the audit log).
+
+## 2026-12-09 — roles, claims, routing score, intake by kind
+
+- **D-INT-02 (update)** Intake now uses the request's kind: FIX and CHANGE get a fix or change spec with an agent
+  workflow, only BUILD gets PRD/Architecture/SDD, and RESEARCH/QUESTION are answered directly (state `ANSWERED`).
+  The duplicate legacy review pipeline was removed.
+- **D-CLAIM-02** Claims are filed by a project OWNER or ADMIN on behalf of the project; filing records their consent
+  (the task user's separate consent is no longer needed: DEV-POOL-05). The filer sees the exact payload before
+  signing, chooses the optional evidence, and their reason, claim type and note are signed into `claim_context`.
+  Provider callbacks carry approved and settled credits so both sides show amounts.
+- **D-ROUTE-02** Among models that pass every hard gate, the router picks by
+  `0.40·Q + 0.25·E + 0.20·L + 0.10·A + 0.05·F` plus a small bonus for the operator's provider order (which is now a
+  preference, not a fixed sequence). Evaluation outcomes update Q, L and E. Every component is stored with the
+  decision (DEV-ROUTE-01).
+- **D-RBAC-02** `authz.CAPABILITIES` is the single role contract, served per project by `/api/v1/me`. Anyone signed
+  in can create a project. Owners and admins add existing accounts directly; others are invited.
+- **D-FB-01** Every member, viewers included, can mark any agent output "Not satisfied" with a reason. Owners and
+  admins resolve it; it can be attached to a claim as evidence (reason hashed).
+- **D-MAIL-02** Mail never raises; the action succeeds and reports delivery `FAILED`. MFA notices are sent after
+  the enrolment is committed.
+

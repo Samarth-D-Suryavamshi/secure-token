@@ -3,7 +3,8 @@
 Revision ID: d4e6f8a0b135
 Revises: c9d1e3f5a702
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "d4e6f8a0b135"
 down_revision = "c9d1e3f5a702"
@@ -14,16 +15,16 @@ DDL = "CREATE TABLE review_decision (\n\tdecision_id VARCHAR(36) NOT NULL, \n\tp
 
 
 def upgrade() -> None:
-    op.execute(DDL)
-    op.execute("CREATE INDEX ix_review_decision_task ON review_decision (task_id, created_at)")
-    op.execute("""CREATE FUNCTION st_review_decision_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+    execute(DDL)
+    execute("CREATE INDEX ix_review_decision_task ON review_decision (task_id, created_at)")
+    execute("""CREATE FUNCTION st_review_decision_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         RAISE EXCEPTION 'review_decision is append-only' USING ERRCODE = 'restrict_violation';
     END $$""")
-    op.execute("CREATE TRIGGER trg_review_decision_append_only BEFORE UPDATE OR DELETE ON review_decision "
+    execute("CREATE TRIGGER trg_review_decision_append_only BEFORE UPDATE OR DELETE ON review_decision "
                "FOR EACH ROW EXECUTE FUNCTION st_review_decision_append_only()")
 
 
 def downgrade() -> None:
-    op.execute("DROP TABLE IF EXISTS review_decision")
-    op.execute("DROP FUNCTION IF EXISTS st_review_decision_append_only()")
+    execute("DROP TABLE IF EXISTS review_decision")
+    execute("DROP FUNCTION IF EXISTS st_review_decision_append_only()")

@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>04 — User intake and requirement contract</title><meta name="data-notion-page-icon" content="📝"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%93%9D%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-81d4-912d-e18e5122ad7c" class="page sans" data-notion-page-icon="📝"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="📝"></span></div><h1 class="page-title" dir="auto">04 — User intake and requirement contract</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-81ea-8185-f706de180feb" class="" dir="auto">Collect sufficient structured information without forcing every request through a long form or unnecessary model calls.</p><h2 id="43064f7a-9a9f-8167-ae67-d18ca19fbb9f" class="" dir="auto">FINALIZED behavior</h2><p id="43064f7a-9a9f-81cc-adb6-cd4654ec0509" class="" dir="auto">Preserve original request verbatim with author/time/task. Extract facts, constraints, dependencies, ambiguity, contradictions, assumptions and missing information separately. Use stable IDs and immutable versions. R0 = insufficient; R1 = conditionally ready with visible low-risk assumptions; R2 = execution ready. Protected execution requires user-approved R2. Post-approval edits create a successor version.</p><h2 id="43064f7a-9a9f-81b7-bf2c-f93f089c8091" class="" dir="auto">Supported input types</h2><p id="43064f7a-9a9f-8186-8fff-c0758b83e948" class="" dir="auto">Natural language; structured fields; repository/branch selection; files (text/code/docs/PDF/images/archives); external links/API docs; existing project artifacts/issues/tasks; clarification answers; screenshots/diagrams with user context.</p><h2 id="43064f7a-9a9f-814a-b40d-f127bf162377" class="" dir="auto">Requirement contract</h2><p id="43064f7a-9a9f-81c8-afb6-cb71673793b9" class="" dir="auto">Identity: requirement_id, task_id, version, author, source, timestamps, supersedes.<br/>Intent: title, objective, expected outcome, task category.<br/>Boundary: in-scope, out-of-scope, project/repo/branch, affected area.<br/>Functional: atomic FR IDs and priority.<br/>Quality: NFRs for security, correctness, latency, reliability, maintainability, accessibility where relevant.<br/>Constraints: stack/versions, budget/time, environment, allowed tools/models, privacy/data rules.<br/>Deliverables: output type, format, destination, API/UI/data/code changes.<br/>Acceptance: measurable criteria, criticality, verification family and expected evidence.<br/>Dependencies: files, services, APIs, external systems and secret references (never secret values).<br/>Context: source refs and relevant project facts, not copied chat.<br/>Uncertainty: ambiguity, contradictions, missing fields, assumptions, confidence/risk.<br/>Validation: tests/build/static/security/semantic/human methods.<br/>Approval: readiness, approval state, approver/time and requirement hash.</p><h2 id="43064f7a-9a9f-8194-8492-ef8ed79ec91a" class="" dir="auto">Clarification rules</h2><p id="43064f7a-9a9f-816a-90d2-e15288c2d134" class="" dir="auto">Ask only questions that materially affect architecture, permissions, scope, acceptance, safety, data handling or cost. Rank by expected failure/token-waste impact. Do not ask for information already in authorized project sources. Low-risk assumptions may be proposed in R1 but must be visible/editable. If uncertainty blocks execution, stay R0. Meter any model used for intake.</p><h2 id="43064f7a-9a9f-8150-a84f-d261f666646e" class="" dir="auto">Input validation</h2><p id="43064f7a-9a9f-8181-8d4a-cfb751799f02" class="" dir="auto">Validate file type/size; hash-detect duplicates; protect against archive traversal/bombs; redact secrets before model exposure; preserve raw input separately from extracted fields; treat link contents as untrusted data.</p><h2 id="43064f7a-9a9f-811e-963e-ec4458a8cfa7" class="" dir="auto">Acceptance criteria</h2><ul id="43064f7a-9a9f-813c-975d-dda555322674" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Verbatim request and normalized contract stored separately.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-816f-bbc4-c713df19e5a4" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Inferred fields carry source_kind=INFERRED and rationale/confidence.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8134-a918-d3f654c1b3e2" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Missing required fields produce specific messages.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-811f-9502-e58dd8933fcd" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">R0 cannot execute; R1 requires visible assumption confirmation; R2 requires approval.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8184-bc42-ef0d586be5cd" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">User correction creates a new version.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-811f-b52f-db6e5f1847a9" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Acceptance criteria are measurable or explicitly human-reviewed.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8177-ac86-ee824fce5705" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Intake model/token cost is recorded.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-81ca-b9e4-d890acf9f967" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-816f-9f91-d2149f1af58f" class="" dir="auto">REQ-01 task categories; REQ-02 required fields per category; REQ-03 file size/type caps; REQ-04 local vs central extraction; REQ-05 clarification budget; REQ-06 risk rubric.</p><h2 id="43064f7a-9a9f-81c5-afac-e5b93f9d301b" class="" dir="auto">FINAL INTAKE AND REQUIREMENT CONTRACT DECISIONS — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-81d9-bef8-cbffc2d7d39f" class="" dir="auto">Input modes</h3><p id="43064f7a-9a9f-81f8-970e-c7d3ff322730" class="" dir="auto">Use one flexible intake composer, not a mandatory long questionnaire. Accept:</p><ol type="1" id="43064f7a-9a9f-8159-8418-f4c1a24f2a87" class="numbered-list" start="1" dir="auto"><li>Natural-language request (required).</li></ol><ol type="1" id="43064f7a-9a9f-8195-a0f7-f5f9f8345b43" class="numbered-list" start="2" dir="auto"><li>Optional repository/project target and branch.</li></ol><ol type="1" id="43064f7a-9a9f-8184-b691-eb1fa0d02681" class="numbered-list" start="3" dir="auto"><li>Optional attachments: text, source code, Markdown, PDF, DOCX, images/diagrams, CSV/JSON, ZIP within configured size limits.</li></ol><ol type="1" id="43064f7a-9a9f-810b-a139-d2ecad3e08ee" class="numbered-list" start="4" dir="auto"><li>Optional links: repository, issue, API docs, design/spec page. Fetch only explicitly authorized/public sources; connector credentials never enter model context.</li></ol><ol type="1" id="43064f7a-9a9f-81d3-b184-f8493ab2ddce" class="numbered-list" start="5" dir="auto"><li>Optional structured constraints: desired outcome, deadline, stack constraints, affected area, non-goals, acceptance examples, data/security sensitivity.</li></ol><ol type="1" id="43064f7a-9a9f-815e-b379-d1d91398b734" class="numbered-list" start="6" dir="auto"><li>Follow-up clarification answers and user-provided corrections.</li></ol><h3 id="43064f7a-9a9f-81a5-b704-d14a5a3038d9" class="" dir="auto">Intake rules</h3><ul id="43064f7a-9a9f-8162-b6bc-faae4b6e2513" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Preserve exact original request and attachment/link hashes privately in source snapshot.</li></ul><ul id="43064f7a-9a9f-8197-806f-f82de71dfa21" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Parse deterministically first: request type, repository target, file types, explicit constraints, likely affected modules.</li></ul><ul id="43064f7a-9a9f-81a0-964f-e0eac278146b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use bounded local model for extraction if configured; central model only if needed. No web research by default; external research must be explicitly requested or required by a named acceptance criterion.</li></ul><ul id="43064f7a-9a9f-8119-9b40-c78cb074a319" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Ask only blocking questions. Maximum three clarification questions per round; combine closely related unknowns. Low-risk assumptions are shown and can be accepted, edited or rejected.</li></ul><ul id="43064f7a-9a9f-817a-9bb2-ff1f8f172c5f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not ask for facts already present in project settings, accepted requirements or authorized repository metadata.</li></ul><ul id="43064f7a-9a9f-8112-8e52-ec298124f39c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not accept a blank request. If task is vague, create R0 and ask for outcome/expected behavior.</li></ul><h3 id="43064f7a-9a9f-8138-9ed1-ca1ac04dbea5" class="" dir="auto">Readiness contract</h3><ul id="43064f7a-9a9f-815a-afa2-d91c39f6d36b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R0 INCOMPLETE: missing outcome, target, or safety-critical detail. No artifact generation or execution.</li></ul><ul id="43064f7a-9a9f-8124-9c90-c4e5d1d7f92b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R1 CONDITIONAL: goal understood; only low-risk assumptions remain. User may approve a discovery-only task, not protected mutation.</li></ul><ul id="43064f7a-9a9f-816c-9a93-feee3144d506" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R2 EXECUTION_READY: objective, boundary, relevant constraints, atomic requirements and measurable ACs exist. User explicitly approves exact version hash.</li></ul><ul id="43064f7a-9a9f-81d5-a705-d1cde5fd53ba" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Approval applies to immutable version ID + SHA-256. Any edit creates a successor version, resets approval and invalidates downstream artifact/handoff/snapshot approvals.</li></ul><ul id="43064f7a-9a9f-8131-b6d2-e49de3e7465a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Approval actor must be authenticated and authorized; store approved_by, approved_at, version/hash and request ID.</li></ul><h3 id="43064f7a-9a9f-81f8-b88b-ed5fab06e371" class="" dir="auto">Canonical requirement fields</h3><p id="43064f7a-9a9f-81ff-8902-c2bda904df84" class="" dir="auto"><code>requirement_id</code> stable across versions; <code>requirement_version_id</code>; task/project; parent/supersedes version; original_request_artifact; normalized_title; objective; expected_outcome; task_type; in_scope[]; out_of_scope[]; affected_modules[]; functional_requirements[] (FR-ID, description, priority, source); quality_requirements[] (NFR-ID, dimension, threshold/observable condition); constraints[]; assumptions[] (owner, risk, approval state); dependencies[]; data classification; target repo/branch/commit; deliverables[]; acceptance_criteria[] (AC-ID, testable statement, method, criticality, evidence expected); open_questions[]; readiness; status; author; timestamps; content_hash.<br/>Each fact/assumption/constraint includes source locator and confidence. Do not invent acceptance criteria silently; label generated suggestions for user approval.</p><h3 id="43064f7a-9a9f-81c0-aa81-c4eff90e65cb" class="" dir="auto">Requirement decomposition rules</h3><p id="43064f7a-9a9f-81e8-be14-fbd134caa31c" class="" dir="auto">Atomic requirement expresses one independently testable behavior. Avoid implementation details unless user specifies them or architecture decision is accepted. AC must be observable, pass/fail or explicitly qualitative with rubric. Every FR must map to one or more ACs; every critical NFR must map to deterministic or human verification. Non-goals are explicit.</p><h3 id="43064f7a-9a9f-8123-8844-c9f7b3f08767" class="" dir="auto">User review interactions</h3><p id="43064f7a-9a9f-81c9-a538-f29bf35ba721" class="" dir="auto">Show original request, normalized objective, included/excluded scope, facts vs assumptions vs unknowns, FR/NFR, constraints, dependencies, ACs, risk and readiness. User actions: EDIT (new version), ANSWER (resolve finding and re-evaluate), ACCEPT EXACT VERSION, REJECT (reason required), SAVE DRAFT. No accept-all action across changed versions.</p><h3 id="43064f7a-9a9f-8189-871e-d41ae1044a4e" class="" dir="auto">Validation and limits</h3><p id="43064f7a-9a9f-81ed-aa4f-ced0edc46038" class="" dir="auto">Reject unsupported/oversized files with a clear reason; archive original bytes and safe metadata. Malware scanning is not production-grade in demo: do not execute uploaded files. ZIP extraction must block path traversal, symlinks and zip bombs; enforce per-file and aggregate limits. Link fetch has timeout, domain allowlist/deny private IPs, content-size limit and stores fetched hash/time. No credentials in URLs.<br/>Default demo limits: 25 MB per file, 100 MB total per task, 20 attachments, 10 links. Configurable centrally.</p><h3 id="43064f7a-9a9f-81ce-b073-c2e728adca5f" class="" dir="auto">Acceptance tests</h3><ul id="43064f7a-9a9f-81f3-b1b6-ee83567e8c4d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Exact original request and input hashes are recoverable.</li></ul><ul id="43064f7a-9a9f-819c-a197-e70127ad4a28" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R0/R1/R2 transitions are deterministic and approval is hash-bound.</li></ul><ul id="43064f7a-9a9f-81ee-ab07-fb31e09958b7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every edit creates a successor; approved version cannot mutate.</li></ul><ul id="43064f7a-9a9f-8135-b012-cf47e08a65f1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Clarification answer updates findings and reruns deterministic readiness; semantic re-analysis is advisory and cannot auto-approve.</li></ul><ul id="43064f7a-9a9f-815b-ba8e-e2affc36df8b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every AC has stable ID, criticality and verification method.</li></ul><ul id="43064f7a-9a9f-81bd-bb11-ea87dae406c0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Oversized/malicious archives and private-network URLs are rejected safely.</li></ul><ul id="43064f7a-9a9f-81a8-99e9-f26d1b081f37" class="bulleted-list" dir="auto"><li style="list-style-type:disc">User sees and can correct assumptions before R2 approval.</li></ul><h2 id="43064f7a-9a9f-81b9-abc8-fa7abeb7c11e" class="" dir="auto">FINAL INTAKE AND REQUIREMENT CONTRACT — ATOMIC RULES</h2><h3 id="43064f7a-9a9f-8138-94a2-d216f52d0962" class="" dir="auto">Intake entry points</h3><ul id="43064f7a-9a9f-811b-a4e5-e438baca022c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">New task from natural language.</li></ul><ul id="43064f7a-9a9f-8173-89d9-c84ecba8652a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Structured task form for users who already know requirements.</li></ul><ul id="43064f7a-9a9f-8125-9cc0-d6896e820d9d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Attach files, screenshots, diagrams, PDFs, archives or code samples.</li></ul><ul id="43064f7a-9a9f-8109-9f08-f630551d5a26" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Link repository, branch, commit, issue, API docs or external specification.</li></ul><ul id="43064f7a-9a9f-8133-aca8-d2cce4abdd01" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Import existing task/document only after user chooses source and project.</li></ul><ul id="43064f7a-9a9f-8136-b334-ec71e3d891dd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Continue an existing task by referencing task ID; do not silently create duplicate task.</li></ul><h3 id="43064f7a-9a9f-81de-a1a1-ca23c2c9d5a2" class="" dir="auto">Required fields before any task record can enter analysis</h3><ul id="43064f7a-9a9f-816b-ba29-fc5326f8102e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">project_id from authenticated route and active membership (never client role).</li></ul><ul id="43064f7a-9a9f-8169-b64c-d86789d7b4f7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">submitted_by_user_id from session.</li></ul><ul id="43064f7a-9a9f-812c-ac08-e99a67ecbabb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">raw_request text or at least one valid input attachment/link.</li></ul><ul id="43064f7a-9a9f-8134-9c6f-f46819025fa1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">input timestamp and input source type.</li></ul><ul id="43064f7a-9a9f-817d-8294-f8d940fb288b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">repository/workspace selection only if task requires code execution; non-code analysis tasks may omit it.<br/>Optional: title, desired outcome, priority, due date, stack constraints, output format, relevant files, excluded paths, privacy classification. Do not block intake on optional fields.</li></ul><h3 id="43064f7a-9a9f-8164-ad1c-eeade7b3371e" class="" dir="auto">File/link validation</h3><ul id="43064f7a-9a9f-81c0-b0d2-fdb78f104086" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Allowed: UTF-8 text, Markdown, JSON, YAML, CSV, source code, PDF, DOCX, PNG/JPEG/WebP, ZIP within configured limits.</li></ul><ul id="43064f7a-9a9f-81b2-a4c5-d07e87f1a6ba" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Default max upload 20 MB/file and 100 MB/task total; archive extraction max 100 MB expanded, 2,000 entries, depth 5. Reject path traversal, symlinks escaping extraction root, encrypted archives without explicit password handling, executable installers and unsupported binaries.</li></ul><ul id="43064f7a-9a9f-81a3-9d59-c182dce94a8b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Links are metadata only until fetched. Fetch only user-provided URL/domain; no arbitrary internal/private network address, <a href="http://localhost">localhost</a>, link-local or cloud metadata access. Store URL, fetch timestamp, response hash, MIME and retrieval status. If fetch blocked, ask user to upload the source.</li></ul><ul id="43064f7a-9a9f-8110-9510-eaa2dc437c05" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never execute uploaded content during intake. Malware/secret scan occurs before indexing; archive contents are extracted in isolated temporary directory.</li></ul><ul id="43064f7a-9a9f-810c-bd90-e7f9024a81e3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Image understanding is optional and only when image materially affects requirement; preserve original image and derived observations separately.</li></ul><h3 id="43064f7a-9a9f-81bf-a89f-fafb7cc7ef90" class="" dir="auto">Requirement extraction schema</h3><p id="43064f7a-9a9f-817b-a735-f22cf576c70d" class="" dir="auto">For each request create a versioned Requirement Contract with:</p><ul id="43064f7a-9a9f-81b0-b1a2-c826e88e62fb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">intent: objective, expected outcome, user problem, actors.</li></ul><ul id="43064f7a-9a9f-811e-b405-c9728c998093" class="bulleted-list" dir="auto"><li style="list-style-type:disc">scope: in_scope, out_of_scope, affected modules, repository/branch.</li></ul><ul id="43064f7a-9a9f-81cf-bf6e-df3ded8ac7ef" class="bulleted-list" dir="auto"><li style="list-style-type:disc">functional requirements: stable FR IDs, actor, trigger, preconditions, behavior, postconditions.</li></ul><ul id="43064f7a-9a9f-81c3-bb14-e7c3351e87d6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">nonfunctional requirements: security, privacy, correctness, performance, reliability, accessibility, maintainability, observability as relevant.</li></ul><ul id="43064f7a-9a9f-81a5-9d8f-fff59ac28deb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">constraints: stack/version, environment, time/budget, model/tool permissions, data classification, compatibility.</li></ul><ul id="43064f7a-9a9f-81d3-9606-f7099aa1ab64" class="bulleted-list" dir="auto"><li style="list-style-type:disc">data: entities, inputs, outputs, ownership, retention, migration.</li></ul><ul id="43064f7a-9a9f-8102-ad81-e732e5579f5f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">interfaces: API, events, UI screens, file formats and external systems.</li></ul><ul id="43064f7a-9a9f-8132-b86c-dc443b19822a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">failure behavior: invalid input, timeout, provider error, conflict, cancellation, partial result, rollback.</li></ul><ul id="43064f7a-9a9f-816e-a67c-d0fceffe2c06" class="bulleted-list" dir="auto"><li style="list-style-type:disc">acceptance criteria: stable AC IDs, observable condition, expected result, test method, evidence type, criticality.</li></ul><ul id="43064f7a-9a9f-81b9-994a-fe3f167a903b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">assumptions, facts, unknowns, contradictions and risks kept in separate arrays with source refs.</li></ul><ul id="43064f7a-9a9f-81aa-b43b-c01db5e10b6c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">deliverables and explicit exclusions.</li></ul><ul id="43064f7a-9a9f-811d-8871-d4c5e1b1d4ec" class="bulleted-list" dir="auto"><li style="list-style-type:disc">provenance for every extracted statement: USER_EXPLICIT, USER_CLARIFIED, REPOSITORY_OBSERVED, DOCUMENT_SOURCE, INFERRED.</li></ul><h3 id="43064f7a-9a9f-8123-b765-f817d14f31cf" class="" dir="auto">R0/R1/R2 exact meaning</h3><ul id="43064f7a-9a9f-8170-a72b-f2eb3e06a752" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R0: cannot safely determine desired behavior; missing critical outcome, actor, data boundary or destructive behavior. No artifact generation beyond clarifying questions; no execution.</li></ul><ul id="43064f7a-9a9f-81b5-bf01-ddcd426fd5a7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R1: intent and boundaries are mostly clear; noncritical assumptions remain. May produce recommendations or a draft plan but cannot mutate repository.</li></ul><ul id="43064f7a-9a9f-8187-9452-d3502a765862" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R2: all mandatory fields, project scope, security constraints, FRs, ACs and critical dependencies are explicit; all blocking questions resolved; user approves exact hash. Only R2 permits pre-snapshot and protected execution.</li></ul><ul id="43064f7a-9a9f-81d4-a9cc-f58b37b55e35" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Readiness is computed by deterministic validator, not model self-rating. Model may suggest status but cannot override.</li></ul><ul id="43064f7a-9a9f-8158-b3b8-e01fa1942d36" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Approval action stores actor, timestamp, exact requirement_version_id/hash, approval method and row version. Any subsequent edit creates successor DRAFT/PENDING and invalidates approval for execution.</li></ul><h3 id="43064f7a-9a9f-81ed-88a7-c1c3cdc8f228" class="" dir="auto">Clarification selection</h3><ul id="43064f7a-9a9f-813c-a81f-f6b051bc0b71" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Ask only questions whose answer can change scope, behavior, data ownership, security, schema, acceptance test, destructive action or architecture choice.</li></ul><ul id="43064f7a-9a9f-81ff-9172-d4e57382ca85" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Batch up to 3 related questions per turn. Each question includes why it blocks and concrete options plus free-text &quot;other&quot;.</li></ul><ul id="43064f7a-9a9f-81ff-8da3-f1ad3b068fae" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not ask questions already answered by current requirement, project settings or repository evidence.</li></ul><ul id="43064f7a-9a9f-81ec-90c0-f24cad7e4c17" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never ask the user to choose technical details that are implementation responsibility unless they have an explicit preference/constraint.</li></ul><ul id="43064f7a-9a9f-8126-9f66-df8dc49fa4a0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Inferred noncritical default may be used only when visibly labeled ASSUMPTION and accepted in R2.</li></ul><ul id="43064f7a-9a9f-81c7-b1c3-fb62ac9c566d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Clarification answer is immutable and linked to question, requirement version, actor and source input. Answer causes new requirement version; it never edits old one.</li></ul><h3 id="43064f7a-9a9f-8199-be66-df43533dc881" class="" dir="auto">Acceptance criterion format</h3><p id="43064f7a-9a9f-8142-9509-f7f6f1237d15" class="" dir="auto">Every AC: <code>AC-&lt;task-key&gt;-NNN</code>, title, Given/When/Then or equivalent observable assertion, criticality (MANDATORY/CRITICAL/OPTIONAL), verification_family, evidence_contract, test owner, and dependency. MANDATORY and CRITICAL cannot be waived. An AC with no measurable evidence is incomplete and blocks R2 unless explicitly classified HUMAN_REVIEW with named reviewer.</p><h3 id="43064f7a-9a9f-81a0-ac62-d5a9ba003fa9" class="" dir="auto">Input versioning and duplicate handling</h3><ul id="43064f7a-9a9f-810b-bc2a-f03979791249" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Preserve raw user text exactly in artifact storage with SHA-256 and source actor/time.</li></ul><ul id="43064f7a-9a9f-815a-b2d1-cbbb9ae3ce92" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Normalize into derived structured contract; never overwrite raw input.</li></ul><ul id="43064f7a-9a9f-8143-b8fa-c28aa31c913b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">If same user submits near-duplicate task, show possible existing tasks; never auto-merge.</li></ul><ul id="43064f7a-9a9f-81b6-aba4-dfc80d76144a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every file/link is a separate task_input with hash, source, classification and upload status.</li></ul><ul id="43064f7a-9a9f-81c6-a006-c4918070e763" class="bulleted-list" dir="auto"><li style="list-style-type:disc">If input changes after R2, create successor requirement and rerun only impacted extraction/clarification; old execution remains bound to old version.</li></ul><h2 id="43064f7a-9a9f-81cf-aa44-e09c26ffb987" class="" dir="auto">SUPERSEDING DECISIONS — REQUIREMENT UNDERSTANDING CONTRACT V1</h2><p id="43064f7a-9a9f-816c-82b3-d7333385fdd4" class="" dir="auto">This section closes the requirement-understanding design for the non-production demo.</p><h3 id="43064f7a-9a9f-814a-80f1-d0af495d6755" class="" dir="auto">Accepted input types</h3><ul id="43064f7a-9a9f-81b7-b340-cf04db2b3741" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Plain text and structured form fields.</li></ul><ul id="43064f7a-9a9f-819a-a0a0-c65c4ae004ba" class="bulleted-list" dir="auto"><li style="list-style-type:disc">PDF, DOCX, TXT, Markdown, CSV, JSON and source-code files within configured size limits.</li></ul><ul id="43064f7a-9a9f-81ec-ad04-f94f14ada204" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Images/screenshots for visual requirements, with extracted observations labelled as model-derived.</li></ul><ul id="43064f7a-9a9f-81db-93af-e3094a294e17" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Repository URL/local repository selection with explicit authorization and pinned commit.</li></ul><ul id="43064f7a-9a9f-8156-a82e-dfdb9dc04378" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Web URLs only when the user explicitly supplies them or approves retrieval; store canonical URL, retrieval timestamp and content hash.</li></ul><ul id="43064f7a-9a9f-81a5-a696-f32a407bc482" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Follow-up answers and reviewer comments linked to exact requirement revision.</li></ul><ul id="43064f7a-9a9f-818f-afd0-cbb9f936d010" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Unsupported, encrypted, malformed, oversized or inaccessible input is rejected with a precise reason; never silently ignored.</li></ul><h3 id="43064f7a-9a9f-81b9-8f45-dd4f20ed6457" class="" dir="auto">Requirement Contract schema</h3><p id="43064f7a-9a9f-8161-9961-d1b6fc3a915d" class="" dir="auto">Every analysis produces a versioned object with: objective; business_context; actors; target_users; expected_outcomes; functional_requirements; nonfunctional_requirements; business_rules; inputs; outputs; constraints; dependencies; assumptions; unknowns; contradictions; risks; exclusions; acceptance_criteria; verification_methods; source_traceability; confidence_by_field; clarification_questions; analysis_model; prompt_version; source_revision_ids; requirement_hash.</p><p id="43064f7a-9a9f-81a2-92ce-f2473e4367f3" class="" dir="auto">Each fact/requirement has source_class: USER_EXPLICIT, DOCUMENT_EXTRACTED, REPOSITORY_OBSERVED, SYSTEM_INFERRED or UNCONFIRMED. Each requirement has stable requirement_key, priority, criticality, source_ref, verification_type and status. AI inference never becomes USER_EXPLICIT.</p><h3 id="43064f7a-9a9f-8144-8d5f-f0f128dbeeae" class="" dir="auto">Understanding pipeline</h3><ol type="1" id="43064f7a-9a9f-8109-b200-c37cdd11344c" class="numbered-list" start="1" dir="auto"><li>Validate and preserve original inputs as immutable input revisions.</li></ol><ol type="1" id="43064f7a-9a9f-81bc-ac88-eed044182352" class="numbered-list" start="2" dir="auto"><li>Deterministically extract file metadata, repository structure, schemas, identifiers, explicit form fields and supported document text.</li></ol><ol type="1" id="43064f7a-9a9f-816b-a07e-c5c598f25c85" class="numbered-list" start="3" dir="auto"><li>Build a compact source manifest and retrieve only relevant repository/docs context.</li></ol><ol type="1" id="43064f7a-9a9f-81e3-85e6-e954aacc908a" class="numbered-list" start="4" dir="auto"><li>Use a model for semantic intent extraction and ambiguity detection only where deterministic extraction is insufficient.</li></ol><ol type="1" id="43064f7a-9a9f-81a0-a391-d0f3652f5268" class="numbered-list" start="5" dir="auto"><li>Validate output against JSON schema and source references; reject invented source citations.</li></ol><ol type="1" id="43064f7a-9a9f-814f-85ef-e9a12c730870" class="numbered-list" start="6" dir="auto"><li>Normalize requirements into atomic statements: one observable behavior or constraint per item.</li></ol><ol type="1" id="43064f7a-9a9f-81ab-97cd-f1b796a50600" class="numbered-list" start="7" dir="auto"><li>Detect duplicates, contradictions, missing actors, undefined terms, untestable language, scope conflicts and infeasible constraints.</li></ol><ol type="1" id="43064f7a-9a9f-816a-94cd-c02efc3f4710" class="numbered-list" start="8" dir="auto"><li>Generate clarification candidates ranked by impact, uncertainty, rework cost and answerability.</li></ol><ol type="1" id="43064f7a-9a9f-8156-ace5-f79f8f7257bb" class="numbered-list" start="9" dir="auto"><li>Ask only blocking questions; maximum 3 related questions per interaction. Answers create a new input revision and new analysis revision.</li></ol><ol type="1" id="43064f7a-9a9f-8172-94c9-c3f57c8cfba6" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Present facts, assumptions, unknowns, conflicts, scope, exclusions, FR/NFR and acceptance criteria for human review.</li></ol><ol type="1" id="43064f7a-9a9f-811f-a036-d005ae4786c5" class="numbered-list numbered-list-digits-2" start="11" dir="auto"><li>User acceptance pins exact requirement hash as R2. Any material edit creates a successor draft and requires reapproval.</li></ol><h3 id="43064f7a-9a9f-8178-a7be-c138eb38f115" class="" dir="auto">R0/R1/R2 meanings</h3><ul id="43064f7a-9a9f-8121-8b2c-f814df9f5a29" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R0: raw intake preserved; no reliable structured interpretation yet.</li></ul><ul id="43064f7a-9a9f-81ed-8b46-c27edc610a07" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R1: structured draft with extracted facts, assumptions, unknowns and candidate ACs; clarification/review may remain.</li></ul><ul id="43064f7a-9a9f-81f8-ac80-c2ba241237ac" class="bulleted-list" dir="auto"><li style="list-style-type:disc">R2: user-approved requirement contract with measurable ACs, explicit exclusions and resolved or accepted assumptions. Only R2 can authorize planning/execution.</li></ul><h3 id="43064f7a-9a9f-81e2-b9ea-cbb843c0e9dd" class="" dir="auto">Clarification policy</h3><p id="43064f7a-9a9f-81ed-901e-ecfff0b74fff" class="" dir="auto">Use a deterministic risk score: impact 0.40, wrong-assumption likelihood 0.30, rework cost 0.20, answerability 0.10. Ask if score &gt;=0.60. These are initial policy weights; evaluate question usefulness on benchmark. Maximum 3 blocking questions per turn. Low-risk uncertainty remains an explicit assumption requiring user visibility, not an invented fact.</p><h3 id="43064f7a-9a9f-8189-b38e-cbec361b1b50" class="" dir="auto">Requirement-understanding KPIs</h3><ul id="43064f7a-9a9f-81f3-a905-fc269f9bf2c7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Field-level precision, recall and F1 against human-labelled expected fields.</li></ul><ul id="43064f7a-9a9f-818d-a142-e0732ec5f928" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Critical-constraint recall; target 100% on the frozen demo benchmark.</li></ul><ul id="43064f7a-9a9f-81c3-beb3-f23cf39399a8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Overall requirement extraction F1; initial target &gt;=0.90.</li></ul><ul id="43064f7a-9a9f-81d8-abf7-d77f40dfd576" class="bulleted-list" dir="auto"><li style="list-style-type:disc">AC coverage: proportion of in-scope functional requirements with at least one verifiable AC; target 100% before R2.</li></ul><ul id="43064f7a-9a9f-81d7-a8f2-d0d2f9634749" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Source attribution coverage; target 100% for extracted factual claims.</li></ul><ul id="43064f7a-9a9f-81b8-a08a-c8b4a87b44fc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Contradiction detection recall on seeded material conflicts; target 100%.</li></ul><ul id="43064f7a-9a9f-81cc-b6d4-da3225105436" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Clarification usefulness: material questions / all questions; track unnecessary question rate and unresolved blocking rate.</li></ul><ul id="43064f7a-9a9f-813e-9f78-fd99abe5cf50" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Requirement rework rate: accepted R2 requirements reopened due to ST misunderstanding / accepted R2 tasks.</li></ul><ul id="43064f7a-9a9f-810c-b91e-d0104cfd476e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human approval correction rate: material user edits made to AI-generated requirement draft before R2.</li></ul><h3 id="43064f7a-9a9f-81e2-9d75-cab86aef0e84" class="" dir="auto">Benchmark</h3><p id="43064f7a-9a9f-8117-82d4-c4e0caf1ba7f" class="" dir="auto">Create 30 fixed cases: 10 simple, 10 moderate, 10 complex; include multi-file, ambiguous, contradictory, document-based, security-sensitive and multi-actor requests. Each case has human-authored expected fields, critical constraints, source references, atomic requirements and ACs. Two reviewers adjudicate critical labels. Freeze corpus version and hashes. Run baseline and optimized pipeline on identical inputs; repeat each case 3 times. Report per-class and aggregate results; do not hide critical misses inside averages.</p><h2 id="43064f7a-9a9f-8189-9cf1-d90714ed414d" class="" dir="auto">DECISION ADDENDUM — REQUIREMENT UNDERSTANDING, CLASSIFICATION AND CLARIFICATION</h2><h3 id="43064f7a-9a9f-8163-87b1-d2373a8057c0" class="" dir="auto">Canonical extraction output</h3><p id="43064f7a-9a9f-81a6-9257-ec821ca950e4" class="" dir="auto">Every analysis creates a versioned RequirementUnderstanding record containing: analysis_id, input_revision_ids, source_manifest, project_id, task_id, objective, business_context, actors, expected_outcomes, task_class, functional_requirements[], nonfunctional_requirements[], business_rules[], inputs[], outputs[], constraints[], dependencies[], assumptions[], unknowns[], contradictions[], risks[], exclusions[], acceptance_criteria[], verification_methods[], source_traceability[], field_confidence[], clarification_questions[], model/provider/version, prompt_version, schema_version, created_at and content_hash.</p><p id="43064f7a-9a9f-81b1-a2ac-efe9de7dda3a" class="" dir="auto">Each atomic item contains stable item_id, statement, priority, criticality, source_class, source_ref, confidence, status, verification_method and linked_acceptance_criteria. source_class is USER_EXPLICIT, DOCUMENT_EXTRACTED, REPOSITORY_OBSERVED, SYSTEM_INFERRED or UNCONFIRMED. Inference is never silently represented as user intent.</p><h3 id="43064f7a-9a9f-81b7-9197-fe12ac9626ae" class="" dir="auto">Input and task classification</h3><p id="43064f7a-9a9f-8195-b24a-cc0529d95acf" class="" dir="auto">Classify each request across two dimensions:</p><ul id="43064f7a-9a9f-8187-aea0-c00723fa8c04" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Work type: QUESTION/EXPLANATION, RESEARCH, DOCUMENTATION, DESIGN, IMPLEMENTATION, DEBUGGING, REFACTORING, TESTING, DATA_CHANGE, CONFIGURATION, MULTI_STAGE.</li></ul><ul id="43064f7a-9a9f-8174-a25e-c775cf3ab64a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Complexity: SIMPLE, MODERATE, COMPLEX based on number of components, dependencies, uncertainty, risk and verification burden. Classification is versioned and can be overridden by a user or planner with a reason.</li></ul><ul id="43064f7a-9a9f-814b-b813-ce0abb4aac2a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Data sensitivity: PUBLIC, PROJECT_INTERNAL, PRIVATE_USER, CONFIDENTIAL_SECRET. This is an access/routing classification, not a quality score.</li></ul><ul id="43064f7a-9a9f-81d3-aede-e45bcdd8fd17" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Readiness: R0 raw/insufficient; R1 structured draft with visible uncertainty; R2 approved execution contract. Only R2 authorizes protected execution.</li></ul><h3 id="43064f7a-9a9f-811f-8b50-fd650475d20c" class="" dir="auto">Extraction and clarification</h3><ul id="43064f7a-9a9f-81ff-87fb-fe0ec6ae9100" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Preserve original request exactly and store files/URLs/repository commit as source revisions.</li></ul><ul id="43064f7a-9a9f-811a-86c2-db1ff1b16efd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic parsers handle file metadata, schemas, identifiers, repository tree, Git state and explicitly structured fields.</li></ul><ul id="43064f7a-9a9f-813b-8250-f7ef173d21d5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Model extraction is schema-constrained; invalid JSON/schema or unsupported source citations fail validation and trigger one bounded repair or human review.</li></ul><ul id="43064f7a-9a9f-81e2-a684-ef89acb0375b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Decompose into one observable behavior/constraint per requirement. Every in-scope FR must have at least one measurable AC and verification method before R2.</li></ul><ul id="43064f7a-9a9f-815a-a613-d5991a5f6b74" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Clarification question is blocking only when its answer could materially change scope, architecture, permission, data handling, cost, acceptance or safety. Ask at most 3 blocking questions per turn, grouped by decision. Otherwise record a visible assumption.</li></ul><ul id="43064f7a-9a9f-815c-9134-e59a9c785a39" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Rank questions by impact, probability of wrong assumption, rework cost and answerability. Initial weights: 0.40/0.30/0.20/0.10; treat as policy defaults and calibrate against benchmark question usefulness.</li></ul><ul id="43064f7a-9a9f-81a5-b35c-f0914d9f74b7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never ask for information already present in an authorized project source. Cite the source and ask only to resolve contradiction or confirm freshness.</li></ul><ul id="43064f7a-9a9f-81a1-b36f-d2c55f9655c5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">User edits/answers create a new input and understanding revision. Approval binds to exact requirement hash, reviewer, time and decision.</li></ul><h3 id="43064f7a-9a9f-81c5-9ca2-ee876aedff7e" class="" dir="auto">Quality targets and benchmark</h3><ul id="43064f7a-9a9f-81e6-8c30-fa2b0e555748" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Build 30 frozen cases: 10 simple, 10 moderate, 10 complex. Include ambiguous requests, contradictory instructions, long documents, code repositories, multi-actor permissions, security constraints and multi-step tasks.</li></ul><ul id="43064f7a-9a9f-8195-9fe0-e4166e6169cf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human reviewers define expected atomic requirements, critical constraints, assumptions, unknowns and ACs; two reviewers label critical items and adjudicate disagreement.</li></ul><ul id="43064f7a-9a9f-81bc-85d0-fb17221ef2cf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Metrics: field-level precision/recall/F1; critical-constraint recall; unsupported-claim rate; source attribution coverage; contradiction recall; AC coverage; question usefulness; unnecessary-question rate; R2 rework rate.</li></ul><ul id="43064f7a-9a9f-8151-8c58-c09e145cbdee" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Initial targets: overall extraction F1 &gt;=0.90; critical-constraint recall 100%; source attribution 100%; AC coverage 100% before R2; seeded material contradiction recall 100%. These are acceptance targets, not achieved results.</li></ul><ul id="43064f7a-9a9f-81df-a987-c60b78f2aa74" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Report results by complexity and task class; never hide critical misses in aggregate scores.</li></ul><h2 id="43064f7a-9a9f-8125-8d17-cfd9cb7c56dd" class="" dir="auto">Pool integration boundary — synchronized 2026-12-08</h2><p id="43064f7a-9a9f-8190-b024-e672b5461e22" class="" dir="auto">Core requirement intake and R2 approval remain the source of truth for task requirements. A Pool claim is a separate downstream submission and must not reopen, rewrite or silently amend accepted requirements. The claim references immutable requirement/snapshot hashes from the signed export; a mismatch is a hard validation failure or manual-review condition as defined by Child 16.</p><p id="43064f7a-9a9f-8118-95cb-fa1494bcc53f" class="" dir="auto">Pool submission timing, evidence gates, eligible failure categories, deterministic score, 24-hour claim deadline and appeal timing are governed only by <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">Child 16 — authoritative provider and claim contract</a>. No claim outcome can mark a Core requirement approved, waive an acceptance criterion or change task success.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

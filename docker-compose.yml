@@ -1,3 +1,17 @@
+x-app: &app
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token
+  volumes:
+    - ./data:/app/data
+    - ./artifacts:/app/artifacts
+  depends_on:
+    postgres:
+      condition: service_healthy
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -14,19 +28,25 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
   api:
-    build: .
+    <<: *app
     ports:
       - "127.0.0.1:8000:8000"
-    environment:
-      DATABASE_URL: postgresql+psycopg://secure_token:secure_token_dev_only@postgres:5432/secure_token
-      SANDBOX_NETWORK_DISABLED: "true"
-    volumes:
-      - ./data:/app/data
-      - ./artifacts:/app/artifacts
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "src.st_app.worker", "--worker-id", "compose-worker-1"]
     depends_on:
-      postgres:
-        condition: service_healthy
+      api:
+        condition: service_started
+
+  pool-outbox:
+    <<: *app
+    command: ["python", "-m", "src.st_app.pool.workers", "outbox", "--loop", "5"]
+    depends_on:
+      api:
+        condition: service_started
 
 volumes:
   postgres_data:

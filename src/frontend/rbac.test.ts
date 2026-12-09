@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capabilities, pagesFor, Role } from "./rbac";
+import { capabilities, consoleFor, Role, View, viewsFor } from "./rbac";
 
 const ROLES: Role[] = ["OWNER", "ADMIN", "MEMBER", "VIEWER"];
 
@@ -10,6 +10,7 @@ const MATRIX: Record<string, Role[]> = {
   connectRepository: ["OWNER", "ADMIN"],
   manageTeam: ["OWNER", "ADMIN"],
   inviteAdmin: ["OWNER"],
+  transferOwnership: ["OWNER"],
   manageAgents: ["OWNER", "ADMIN"],
   viewAgents: ["OWNER", "ADMIN", "MEMBER"],
   approveSnapshot: ["OWNER", "ADMIN"],
@@ -18,7 +19,7 @@ const MATRIX: Record<string, Role[]> = {
   createPlan: ["OWNER", "ADMIN", "MEMBER"],
   review: ["OWNER", "ADMIN", "MEMBER"],
   approveCorrection: ["OWNER", "ADMIN"],
-  fileClaim: ["OWNER"],
+  fileClaim: ["OWNER", "ADMIN"],
   viewUsage: ["OWNER", "ADMIN", "MEMBER", "VIEWER"],
   viewSecurityEvents: ["OWNER", "ADMIN"],
 };
@@ -41,11 +42,27 @@ describe("role capability matrix", () => {
     expect(capabilities("MEMBER").readOnly).toBe(false);
   });
 
-  it("orders pages by each role's working order and always includes every page for members", () => {
-    expect(pagesFor("OWNER")[0]).toBe("workspace");
-    expect(pagesFor("MEMBER")[1]).toBe("governance");
-    expect(pagesFor("VIEWER")[0]).toBe("projects");
-    for (const role of ROLES) expect(new Set(pagesFor(role)).size).toBe(5);
-    expect(pagesFor(null)).toEqual(["projects", "workspace"]);
+  it("gives every role its own console with a distinct name and home", () => {
+    const names = ROLES.map((role) => consoleFor(role).name);
+    expect(new Set(names).size).toBe(ROLES.length);
+    expect(consoleFor("OWNER").home).toBe("overview");
+    expect(consoleFor("MEMBER").home).toBe("workspace");
+    expect(consoleFor(null).home).toBe("projects");
+    for (const role of [...ROLES, null]) expect(viewsFor(role)).toContain(consoleFor(role).home);
+  });
+
+  it("only shows a role the pages it can use", () => {
+    const has = (role: Role, view: View) => viewsFor(role).includes(view);
+    expect(ROLES.filter((role) => has(role, "insurance"))).toEqual(["OWNER", "ADMIN"]);
+    expect(ROLES.filter((role) => has(role, "security"))).toEqual(["OWNER", "ADMIN"]);
+    expect(ROLES.filter((role) => has(role, "agents"))).toEqual(["OWNER", "ADMIN", "MEMBER"]);
+    expect(ROLES.filter((role) => has(role, "workspace"))).toEqual(["OWNER", "ADMIN", "MEMBER"]);
+    expect(has("VIEWER", "team")).toBe(false);
+    for (const role of ROLES) {
+      expect(new Set(viewsFor(role)).size).toBe(viewsFor(role).length);
+      if (has(role, "security")) expect(capabilities(role).viewSecurityEvents).toBe(true);
+      if (has(role, "workspace")) expect(capabilities(role).createTask).toBe(true);
+    }
+    expect(viewsFor(null)).toEqual(["projects"]);
   });
 });

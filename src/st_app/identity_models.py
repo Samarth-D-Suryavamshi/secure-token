@@ -169,6 +169,8 @@ class AgentGrant(Base):
     central_token_cap: Mapped[int | None] = mapped_column(BigInteger)
     local_token_cap: Mapped[int | None] = mapped_column(BigInteger)
     max_calls: Mapped[int | None] = mapped_column(Integer)
+    max_tool_calls: Mapped[int | None] = mapped_column(Integer)
+    network_policy: Mapped[str] = mapped_column(String(16), nullable=False, default="NONE")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_by_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_account.user_id"))

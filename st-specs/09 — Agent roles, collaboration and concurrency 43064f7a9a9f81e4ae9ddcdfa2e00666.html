@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>09 — Agent roles, collaboration and concurrency</title><meta name="data-notion-page-icon" content="🤖"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%A4%96%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-81e4-ae9d-dcdfa2e00666" class="page sans" data-notion-page-icon="🤖"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🤖"></span></div><h1 class="page-title" dir="auto">09 — Agent roles, collaboration and concurrency</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-816a-afe6-c10066189c4a" class="" dir="auto">Coordinate multiple specialist agents on one project while minimizing duplicate context, repeated reasoning, conflicting writes and unnecessary central-model calls.</p><h2 id="43064f7a-9a9f-8111-90ba-f5327fbf5d4e" class="" dir="auto">Recommended roles</h2><p id="43064f7a-9a9f-81c9-a589-ff94b98a19a9" class="" dir="auto">REQUIREMENT_ANALYST (extract/clarify, cannot approve baseline); CONTEXT_CURATOR (retrieve compact source-linked context); PLANNER (DAG); IMPLEMENTER (assigned worktree only); TESTER (deterministic evidence); REVIEWER (independent diff/traceability); DOC_GENERATOR (selected artifacts only); COORDINATOR (assignments/dependencies/budgets). Use one coordinator and a small specialist set; no unconstrained agent swarm.</p><h2 id="43064f7a-9a9f-81bc-baa2-d0ed37393e8c" class="" dir="auto">Agent identity contract</h2><p id="43064f7a-9a9f-8122-9da9-c07edbda43dc" class="" dir="auto">agent_id, project_id, role/type, role_version, model/provider, central/local class, capabilities, tool allowlist, permission grant, task scope, context packet, input artifacts, expected output schema, budget, timeout, retry limit, parent run, assigned_by and timestamps.</p><h2 id="43064f7a-9a9f-8120-b5ca-c87a35132c9a" class="" dir="auto">Handoff protocol</h2><p id="43064f7a-9a9f-8192-8004-d802a39e959c" class="" dir="auto">Sender writes structured artifact with status, summary, decisions, unresolved issues, changed files, evidence refs and next action. Receiver gets only relevant artifact/source refs, not full conversation. Validate schema and source versions. Record sender/receiver/task/artifact hash/time/token cost. If source snapshot changes, invalidate dependent handoff. Use idempotency keys.</p><h2 id="43064f7a-9a9f-8107-949d-faa996fa006c" class="" dir="auto">Parallelism rules</h2><p id="43064f7a-9a9f-8174-b783-e15bbee4989a" class="" dir="auto">Parallelize read-only analysis within limits. Parallelize implementation only across disjoint files/modules or isolated worktrees. Finalize shared interfaces first. One writer per file. Conflicts stop automatic apply. Agent output is a proposal until verified. Agents cannot self-approve or change their own grants. Queued tasks re-check permission.</p><h2 id="43064f7a-9a9f-812e-a64f-ccefba5d941d" class="" dir="auto">Efficiency controls</h2><p id="43064f7a-9a9f-8180-912f-d2703afd1f8f" class="" dir="auto">Minimal task packet: objective, ACs, context IDs/hashes, interface, allowed tools, output schema and budget. Reuse prior artifacts only if source hashes/versions match. Avoid redundant planner/reviewer calls. Use local models for simple classification/summarization only if benchmark proves lower total cost without quality loss. Track context transfer and duplicated work.</p><h2 id="43064f7a-9a9f-812c-833d-c03b268b9f3c" class="" dir="auto">Acceptance criteria</h2><ul id="43064f7a-9a9f-81ad-a7f1-dc6c1aab90ab" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Two human members and multiple agents collaborate concurrently.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8171-9c97-d3353c0e6a52" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">No cross-project retrieval by ID guessing.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81d5-86c8-f487a9722748" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Each agent has distinct identity and least-privilege grant.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81a4-b2ec-e9dfadd8898a" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Handoffs versioned, attributable and schema-validated.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-819d-8a7c-fcd3016fc6ca" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Concurrent edits cannot silently overwrite.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81b8-a817-cc71a2ec2c94" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Stale context invalidates affected handoffs.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8115-9288-e63a5e0ffd0a" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Agent retries/budgets bounded.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81db-bcb7-d5ca58e0567f" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Central tokens and context-transfer overhead reported by role.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-81bd-8384-c82a04d82a1b" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-819a-be36-f23ea83088c1" class="" dir="auto">AGT-01 agent runtime; AGT-02 max concurrent agents; AGT-03 role/model mapping; AGT-04 reviewer independence; AGT-05 output format; AGT-06 lease/heartbeat interval.</p><h2 id="43064f7a-9a9f-810d-b99b-d55a22e30d80" class="" dir="auto">Repository implementation status — 2026-12-08</h2><p id="43064f7a-9a9f-81fa-b988-c0749609d577" class="" dir="auto"><strong>MISSING / NOT VERIFIED.</strong> Repository docs still track durable LangGraph orchestration and complete FSM/recovery as unfinished; no multi-agent assignment, agent identity/grants, structured handoff, independent workspaces, lease/heartbeat or merge-conflict resolution was established by the inspected code/documentation.</p><p id="43064f7a-9a9f-8167-81ef-fc84a3cec19d" class="" dir="auto">The existing nine-tool registry is a controlled coding-tool surface, not a multi-agent runtime. Implement agent identity and least-privilege grants only after authenticated project membership. Start with one coordinator plus a small fixed set of specialist roles; agents should exchange versioned artifacts and source references, not full chat histories. Require isolated workspaces or disjoint file ownership, one writer per file, explicit handoff state and bounded retry/token budgets.</p><h2 id="43064f7a-9a9f-81c4-bad7-e688947d394a" class="" dir="auto">FINAL AGENT COLLABORATION AND CONCURRENCY DECISIONS — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-810c-8859-ee21322bfd76" class="" dir="auto">Agent topology</h3><p id="43064f7a-9a9f-815d-99ad-f6db6bccf889" class="" dir="auto">Use one COORDINATOR per execution and a small fixed specialist pool. Do not create an unconstrained swarm or let agents spawn agents.</p><ul id="43064f7a-9a9f-8140-819c-e27caa011e2f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REQUIREMENT_ANALYST: normalize request, detect missing/contradictory inputs, propose FR/AC; cannot approve.</li></ul><ul id="43064f7a-9a9f-81ef-b454-cef6caaf080c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">CONTEXT_CURATOR: retrieve authorized source-linked context and build compact packet; cannot change source truth.</li></ul><ul id="43064f7a-9a9f-8113-a1da-c50aaba175dc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">PLANNER: build/validate task DAG, interfaces and budgets.</li></ul><ul id="43064f7a-9a9f-8159-97a4-ffc2ac0ad3f7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">IMPLEMENTER: modify only assigned task workspace/path set using granted tools.</li></ul><ul id="43064f7a-9a9f-81b2-abb5-dad14a70aabc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">TESTER: run deterministic checks and collect evidence; cannot modify implementation unless separately assigned.</li></ul><ul id="43064f7a-9a9f-812a-b26b-cc248371c087" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REVIEWER: independent requirement-to-diff review; cannot approve its own authored changes.</li></ul><ul id="43064f7a-9a9f-8149-8a67-ef994aa98efb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">DOC_GENERATOR: generate only selected artifacts.</li></ul><ul id="43064f7a-9a9f-8122-8f38-faf3cb322b3e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">COORDINATOR: schedule, enforce dependencies/locks/budgets, collect handoffs and request human decisions.<br/>One runtime may fulfill multiple roles sequentially, but role grants remain distinct and auditable.</li></ul><h3 id="43064f7a-9a9f-8112-82ae-f0f13ca7bf47" class="" dir="auto">Agent identity and permissions</h3><p id="43064f7a-9a9f-8104-96d4-c42766541c00" class="" dir="auto">Each agent has immutable agent_id, project_id, role, role_version, model/provider, local_or_central, capability list, allowed_tools, task_scope, workspace_id, grant_id, grant_version, assigned_by, start/expiry, max_calls, central/local token budgets, wall-clock limit, retry limit and status. Agent identity is separate from human initiator. Never accept agent_id from arbitrary client input; issue server-side run identity and signed scoped grant.<br/>Default agent cannot read private user memory, secrets, unrelated project data, unrestricted network, member management, billing, pool settlement, permission management or self-approval.<br/>Every tool call rechecks grant and current membership; revocation takes effect on next call/heartbeat.</p><h3 id="43064f7a-9a9f-8191-ae58-fbd95752c1c0" class="" dir="auto">Handoff contract</h3><p id="43064f7a-9a9f-81be-aba7-e6849ff71f1e" class="" dir="auto">Handoff is a versioned artifact, not a chat transcript. Required fields: handoff_id, from_agent, to_agent/role, task_id, requirement_version/hash, snapshot_id/hash, packet_id/hash, status, objective, completed work, changed files and hashes, decisions, unresolved questions, evidence refs, dependencies, next action, risks, remaining budget and token usage. Receiver gets only referenced artifacts and concise summary. Validate schema, ACL, source freshness and hashes before acceptance. A changed source invalidates dependent handoffs.<br/>No agent-to-agent free-form hidden chat loop. Coordinator persists each handoff and routes it through task graph. Limit handoff chain to 3 hops before coordinator review.</p><h3 id="43064f7a-9a9f-8169-806a-fbfd816ec489" class="" dir="auto">Parallel execution rules</h3><ul id="43064f7a-9a9f-8116-8388-f26a3bc98e34" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project cap: 3 concurrent agent runs by default; configurable to 1–3 for demo hardware.</li></ul><ul id="43064f7a-9a9f-81e4-9494-ee4b88a1bf18" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Multiple read-only analysis agents may run in parallel under cap.</li></ul><ul id="43064f7a-9a9f-8179-88a9-f7f3e17048c4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One writer per file/path at a time. Each implementer uses isolated task worktree from same approved base commit.</li></ul><ul id="43064f7a-9a9f-8152-bc9e-db284f9334bf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Different files can be changed in parallel only after shared interfaces/schema are frozen.</li></ul><ul id="43064f7a-9a9f-814f-bba4-f20ce0c5694d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Merge is coordinator-controlled and serialized. Conflict triggers CONFLICT_REVIEW; no last-write-wins.</li></ul><ul id="43064f7a-9a9f-819a-944f-fa76435b9419" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Before merge, rerun affected tests and verify source snapshot/requirement hash remains current.</li></ul><ul id="43064f7a-9a9f-8169-b643-d3e86b009e05" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not parallelize tasks whose output changes another task&#x27;s inputs or schema assumptions.</li></ul><h3 id="43064f7a-9a9f-81aa-a832-ea74dafaffc2" class="" dir="auto">Efficiency rules</h3><ul id="43064f7a-9a9f-8117-8f01-e76dd3fe8191" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Share canonical task packet and immutable artifacts; do not repeat full prompt history between agents.</li></ul><ul id="43064f7a-9a9f-8153-9f44-fec79e5cc40e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agents return structured output with source refs; coordinator synthesizes once.</li></ul><ul id="43064f7a-9a9f-8144-aab8-e5f68a35ed77" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use local model for bounded classification, summarization, low-risk extraction and code navigation when configured. Central model is reserved for tasks requiring capability unavailable locally.</li></ul><ul id="43064f7a-9a9f-81d1-8b98-d67f41286c11" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Avoid duplicate reviewer calls: deterministic tests first, semantic review only for unresolved criteria.</li></ul><ul id="43064f7a-9a9f-814e-8b7b-d17d1a6c3a28" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Per-agent budgets are allocated by coordinator from task budget; agent cannot self-increase budget.</li></ul><ul id="43064f7a-9a9f-8101-b4b4-c56f54634731" class="bulleted-list" dir="auto"><li style="list-style-type:disc">If model/tool fails, return structured error and retry only under policy. Never let agents loop indefinitely.</li></ul><h3 id="43064f7a-9a9f-81f1-807b-d5828fc254b4" class="" dir="auto">Failure and human control</h3><p id="43064f7a-9a9f-816f-8689-fbd563ec79e5" class="" dir="auto">Agent states: CREATED, GRANTED, READY, RUNNING, WAITING, HANDOFF_PENDING, SUCCEEDED, FAILED, REVOKED, CANCELLED, TIMED_OUT. Heartbeat and lease expiry follow harness spec. A human may pause/cancel/reassign. Revocation prevents further model/tool calls and preserves partial work for review.<br/>A human must approve requirement baseline, PRE snapshot, high-risk architecture/security decisions, final diff acceptance and any waiver. Agents cannot approve their own changes or waive mandatory/critical checks.</p><h3 id="43064f7a-9a9f-81d7-952b-e8c263c4aa66" class="" dir="auto">Acceptance tests</h3><ul id="43064f7a-9a9f-8116-9b1f-f13cc5597501" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Two members and at least three agents can work in one project without cross-project leakage.</li></ul><ul id="43064f7a-9a9f-8184-b3cc-d78ac2e6c04a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent grant restricts project, task, tools and time/token budget.</li></ul><ul id="43064f7a-9a9f-8188-86b2-ea117788a7da" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Revoked agent cannot make next tool/model call.</li></ul><ul id="43064f7a-9a9f-81b5-99d6-d41b2b29b47c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Parallel writers to same file are blocked; independent worktree changes merge serially.</li></ul><ul id="43064f7a-9a9f-8197-8a0b-ce6b4e40e396" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Handoff validates source hashes and contains no full conversation by default.</li></ul><ul id="43064f7a-9a9f-8166-bee1-f97238060bf5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Coordinator recovers timed-out agent and does not duplicate completed mutation.</li></ul><ul id="43064f7a-9a9f-817f-af10-dcb886ec3ef5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent cannot alter task ACs, permission grants or final acceptance state.</li></ul><h2 id="43064f7a-9a9f-81c6-98f1-e172f8dea356" class="" dir="auto">FINAL AGENT EXECUTION CONTRACT — ROLE, HANDOFF AND PARALLEL WORK</h2><h3 id="43064f7a-9a9f-8175-9bb3-cf09bcf42706" class="" dir="auto">Agent roster and responsibility boundaries</h3><ul id="43064f7a-9a9f-8159-b613-f63031dce05a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">COORDINATOR: only role that schedules, updates DAG state, enforces budgets/leases, routes handoffs and initiates recovery. Cannot author product requirements or self-approve.</li></ul><ul id="43064f7a-9a9f-8186-ba97-c5daacb9e965" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REQUIREMENT_ANALYST: extracts FR/AC, findings and clarifications. Cannot approve R2 or alter raw input.</li></ul><ul id="43064f7a-9a9f-81e3-88f9-f1035801bdbb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">CONTEXT_CURATOR: performs ACL-filtered retrieval, dedupe and packet construction. Cannot create facts or modify source docs.</li></ul><ul id="43064f7a-9a9f-813a-a92b-f1d43f974669" class="bulleted-list" dir="auto"><li style="list-style-type:disc">PLANNER: creates task DAG, interfaces, budgets and ownership. Cannot run mutating tools.</li></ul><ul id="43064f7a-9a9f-81d3-9f2f-c0aed4c8353b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">IMPLEMENTER: mutates only assigned workspace paths and tools; no requirement, policy or permission changes.</li></ul><ul id="43064f7a-9a9f-81b7-a56f-f2f37e7e7297" class="bulleted-list" dir="auto"><li style="list-style-type:disc">TESTER: executes allowlisted checks and records raw evidence; cannot alter code in same task.</li></ul><ul id="43064f7a-9a9f-8134-acf2-f26a9271d6b7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REVIEWER: independently compares diff to requirement/AC/evidence; cannot author or approve own implementation.</li></ul><ul id="43064f7a-9a9f-8171-a718-d66e337e222f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">DOC_GENERATOR: generates only selected artifacts and binds them to source hashes.<br/>A single model process may fulfill multiple roles sequentially, but each run receives a distinct role grant and separate run record. Do not spawn unconstrained agent swarms or agent-created agents.</li></ul><h3 id="43064f7a-9a9f-8199-b601-f05e383c455e" class="" dir="auto">Assignment and grants</h3><ul id="43064f7a-9a9f-8148-aaa2-ee649d175163" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Only OWNER/ADMIN can create agent identities and grants. MEMBER can request execution using preapproved role templates; coordinator assigns agent within existing grant.</li></ul><ul id="43064f7a-9a9f-8173-8983-e23fdc63bbf8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Grant fields: project, agent, task scope, allowed roles, tools, path patterns, network policy, model class, central/local budgets, call cap, expiry, issuer, version, revoke timestamp.</li></ul><ul id="43064f7a-9a9f-81d7-8619-e150fa7a77e2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Default grant is one task, one role, 2-hour expiry, maximum 20 model calls, 100 tool calls, 30,000 central tokens, 15,000 local tokens. Parent task budget may lower these limits; never raise without owner/admin.</li></ul><ul id="43064f7a-9a9f-818b-b4ae-ec6e2ac685b5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Path grants use normalized relative paths under workspace root; reject absolute paths, traversal, symlink escapes and glob patterns that resolve outside scope.</li></ul><ul id="43064f7a-9a9f-81af-8af7-f4bb7a1e2262" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Network disabled by default. Only allowlisted provider endpoint calls via provider adapter; tools cannot open arbitrary URLs.</li></ul><ul id="43064f7a-9a9f-819f-9375-e857bc5c37f5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Tool registry contains exactly the existing nine tools: read_file, list_directory, search_code, create_file, modify_file, apply_patch, inspect_diff, run_command, run_tests. Do not create duplicate tool systems.</li></ul><ul id="43064f7a-9a9f-819b-b2f1-d5a677fc1cbb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">read/list/search/inspect are read-only. create/modify/apply_patch are mutating. run_command/run_tests are execution tools and require sandbox allowlist.</li></ul><ul id="43064f7a-9a9f-810f-ad87-f161201ec24b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent cannot read auth tables, password/session data, provider API keys, secret files, private memory, other projects, member-only private notes, or raw cross-project cache.</li></ul><h3 id="43064f7a-9a9f-8151-8db6-ce1f8c299051" class="" dir="auto">Structured handoff format</h3><p id="43064f7a-9a9f-8135-ad19-d1f82aa8f8e9" class="" dir="auto">Every handoff must be a persisted immutable artifact with:</p><ul id="43064f7a-9a9f-81bc-9726-ce996b1ddd35" class="bulleted-list" dir="auto"><li style="list-style-type:disc">handoff_id, schema_version, sender_agent_run_id, receiver_role/agent_id, project_id, task_id, execution_task_id.</li></ul><ul id="43064f7a-9a9f-815b-9e40-f4404f322288" class="bulleted-list" dir="auto"><li style="list-style-type:disc">requirement_version_id/hash, pre_snapshot_id/hash, retrieval_packet_id/hash, agent_grant_id/version.</li></ul><ul id="43064f7a-9a9f-818a-804c-ea89444df093" class="bulleted-list" dir="auto"><li style="list-style-type:disc">status, objective, completed steps, files changed + before/after hashes, output artifact refs, test evidence, decisions made, assumptions, unresolved questions, blockers, next action, risks.</li></ul><ul id="43064f7a-9a9f-8138-8f0d-ef77781ac75a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">central/local tokens used, model/tool calls, remaining budget and timestamp.</li></ul><ul id="43064f7a-9a9f-8127-b9d0-e9109ccffda1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">source IDs, not copied full conversation or full repository context.<br/>Receiver validates project ACL, source hashes, schema and required fields before accepting. If stale, mark HANDOFF_STALE and return to coordinator.</li></ul><h3 id="43064f7a-9a9f-81af-b138-c3fbdb1e7f81" class="" dir="auto">Parallel execution and merge</h3><ul id="43064f7a-9a9f-81d4-acf9-eea4fd3080fa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Maximum 3 agent runs per project. Coordinator may reserve one slot for tester/reviewer when implementation is active.</li></ul><ul id="43064f7a-9a9f-81b4-8d06-ef7f8cb73947" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One writer per path. Two tasks can implement in parallel only if their write sets do not overlap and shared interface contracts are frozen.</li></ul><ul id="43064f7a-9a9f-8129-afd4-eef1603cc215" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Read-only discovery can run concurrently but results must be deduplicated and source-linked.</li></ul><ul id="43064f7a-9a9f-81ac-b926-d30801ecd633" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Each implementer receives isolated worktree from same PRE commit. No shared mutable working directory.</li></ul><ul id="43064f7a-9a9f-8174-95cc-d39c67617ea3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Merge order follows DAG and task priority, not completion race.</li></ul><ul id="43064f7a-9a9f-81e0-921b-de705b4e5c82" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Before merge, verify base commit, file ownership, requirement hash, snapshot hash, grant version, changed files and tests.</li></ul><ul id="43064f7a-9a9f-8188-9be7-c06a09ad12d8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Merge conflict =&gt; coordinator pauses dependent tasks, creates conflict task, records both agents&#x27; diffs and requests human resolution when semantic conflict exists.</li></ul><ul id="43064f7a-9a9f-81f0-917f-d75107d58ef7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never automatically accept &quot;latest write&quot;. Do not run a model call to merge if deterministic patch application is possible.</li></ul><h3 id="43064f7a-9a9f-8107-afa0-eeec911ac4ee" class="" dir="auto">Agent termination and recovery</h3><ul id="43064f7a-9a9f-819e-b2ab-d776fcb0a429" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Heartbeat every 10 seconds; 60-second lease expiry triggers RECOVERY_REQUIRED.</li></ul><ul id="43064f7a-9a9f-8159-9991-ffb855c39e80" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent state: CREATED, GRANTED, READY, RUNNING, WAITING, HANDOFF_PENDING, SUCCEEDED, FAILED, REVOKED, CANCELLED, TIMED_OUT.</li></ul><ul id="43064f7a-9a9f-8146-814c-f5106d8cb3bc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Grant revocation blocks the next model/tool request. Running process is stopped at checkpoint; no new call can be made.</li></ul><ul id="43064f7a-9a9f-81d6-9df1-e9bccf6eac0d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent failure preserves workspace, handoff artifacts, tool logs and token telemetry. Reassignment creates a new agent_run with attempt_no+1 and linked prior run.</li></ul><ul id="43064f7a-9a9f-816e-8ecc-cdd018c2de9d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Retry cap is inherited from task. Agent cannot request self-increased budget or self-retry outside coordinator.</li></ul><ul id="43064f7a-9a9f-8111-84cc-cd8b3fb33813" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A task cannot be SUCCEEDED because the agent returned &quot;done&quot;; it requires verification evidence and reviewer decision.</li></ul><h3 id="43064f7a-9a9f-8192-9c56-c2a783f38461" class="" dir="auto">Output contract</h3><p id="43064f7a-9a9f-81e2-9175-c57c16449fca" class="" dir="auto">All agent responses to coordinator are structured JSON matching role output schema. Free-form reasoning traces are not persisted or exposed. Persist concise rationale, decisions, source refs and evidence only. No chain-of-thought collection.</p><h2 id="43064f7a-9a9f-81cc-9c73-c3eb0145db99" class="" dir="auto">AGENT COLLABORATION INTEGRATION CONTRACT — 2026-12-08</h2><h3 id="43064f7a-9a9f-8119-accc-ec6e39c92d2a" class="" dir="auto">Orchestration topology</h3><p id="43064f7a-9a9f-819d-89db-ffe066d3c3fb" class="" dir="auto">One project coordinator owns DAG scheduling, agent assignment, dependency checks, budget allocation, resource-lock requests, handoffs and merge order. Specialist agents are workers, not peers with shared unrestricted authority. Maximum three concurrent agent runs per project by default; total active-run limits and per-provider quotas remain separately enforced.</p><h3 id="43064f7a-9a9f-819d-b6ad-c8bd25e30d8b" class="" dir="auto">Handoff envelope</h3><p id="43064f7a-9a9f-812a-a170-eda90c0fa657" class="" dir="auto">handoff_id, project_id, execution_id, task_id, sender/receiver agent IDs, role versions, input requirement/snapshot/context hashes, artifact refs, expected output schema, allowed paths/tools, grant version, budget remaining, dependency state, expiry, idempotency key and acceptance/rejection reason.</p><h3 id="43064f7a-9a9f-81fc-adac-ef596763c55c" class="" dir="auto">Handoff validation</h3><p id="43064f7a-9a9f-816a-b455-f280e1dcac9c" class="" dir="auto">Receiver must re-check grant, role capability, task assignment, dependency completion, input hashes, expected output schema, path/tool allowlist and remaining budget. Any mismatch rejects handoff with explicit reason. Context transfer is a compact source-linked delta packet, never an unbounded transcript.</p><h3 id="43064f7a-9a9f-810c-a698-c8ecb5010da6" class="" dir="auto">Concurrency rules</h3><p id="43064f7a-9a9f-8154-a8d7-c8b9a9fceedc" class="" dir="auto">Read-only work may run in parallel on a pinned snapshot. Write tasks require isolated workspaces and disjoint path ownership. Shared file edits are serialized through merge coordinator. Locks use leases and fencing tokens; expired lease owners cannot commit. Duplicate-work detection cancels redundant work only after preserving evidence.</p><h3 id="43064f7a-9a9f-81f4-ac0f-df52c0c450c9" class="" dir="auto">Trust boundaries</h3><p id="43064f7a-9a9f-811b-8d4e-c3a377a1d2fe" class="" dir="auto">Agents cannot issue approvals, grant permissions, alter project policy, access private user memory by default, change their own budgets, invoke unregistered tools or claim task success without verification. Agent-generated output is untrusted input until schema validation, deterministic checks and independent review pass.</p><h2 id="43064f7a-9a9f-81c1-9e10-e59f55d051b8" class="" dir="auto">Pool role separation — synchronized 2026-12-08</h2><p id="43064f7a-9a9f-817c-8299-c9e6be13d545" class="" dir="auto">Core agents are not provider users, reviewers, policy approvers or ledger operators. Agent identities and grants remain task-scoped Core machine principals. Provider organization users and service identities authenticate through the separate provider identity/session boundary defined in <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">Child 16 — authoritative provider and claim contract</a>.</p><p id="43064f7a-9a9f-81c2-8fa9-f72dc47bf136" class="" dir="auto">No agent may approve its own output, manufacture claim evidence, grant provider access, vote on claims, approve policy versions or invoke simulated settlement. Pool review quorum and <code>SYSTEM_LEDGER</code> permissions are enforced server-side and cannot be inherited from Core OWNER/ADMIN/MEMBER roles.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

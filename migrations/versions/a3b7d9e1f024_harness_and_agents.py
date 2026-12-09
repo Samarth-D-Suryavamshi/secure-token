@@ -7,7 +7,8 @@ model_call.agent_run_id gains its foreign key now that agent_run exists.
 Revision ID: a3b7d9e1f024
 Revises: f2a9c4d6e810
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "a3b7d9e1f024"
 down_revision = "f2a9c4d6e810"
@@ -35,22 +36,22 @@ APPEND_ONLY = ("task_event", "merge_record")
 
 
 def upgrade() -> None:
-    op.execute("CREATE SEQUENCE resource_lock_fence_seq")
+    execute("CREATE SEQUENCE resource_lock_fence_seq")
     for statement in DDL:
-        op.execute(statement)
-    op.execute("UPDATE model_call SET agent_run_id = NULL WHERE agent_run_id IS NOT NULL "
+        execute(statement)
+    execute("UPDATE model_call SET agent_run_id = NULL WHERE agent_run_id IS NOT NULL "
                "AND agent_run_id NOT IN (SELECT agent_run_id FROM agent_run)")
-    op.execute("ALTER TABLE model_call ADD CONSTRAINT fk_model_call_agent_run FOREIGN KEY (agent_run_id) "
+    execute("ALTER TABLE model_call ADD CONSTRAINT fk_model_call_agent_run FOREIGN KEY (agent_run_id) "
                "REFERENCES agent_run (agent_run_id)")
-    op.execute("""CREATE FUNCTION st_harness_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+    execute("""CREATE FUNCTION st_harness_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
     END $$""")
     for table in APPEND_ONLY:
-        op.execute(f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
+        execute(f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
                    "FOR EACH ROW EXECUTE FUNCTION st_harness_append_only()")
     # handoff payload identity is immutable once written; only the decision columns may change
-    op.execute("""CREATE FUNCTION st_handoff_decide_only() RETURNS trigger LANGUAGE plpgsql AS $$
+    execute("""CREATE FUNCTION st_handoff_decide_only() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         IF TG_OP = 'DELETE' THEN
             RAISE EXCEPTION 'agent_handoff is append-only' USING ERRCODE = 'restrict_violation';
@@ -62,18 +63,18 @@ def upgrade() -> None:
         END IF;
         RETURN NEW;
     END $$""")
-    op.execute("CREATE TRIGGER trg_agent_handoff_decide_only BEFORE UPDATE OR DELETE ON agent_handoff "
+    execute("CREATE TRIGGER trg_agent_handoff_decide_only BEFORE UPDATE OR DELETE ON agent_handoff "
                "FOR EACH ROW EXECUTE FUNCTION st_handoff_decide_only()")
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_agent_handoff_decide_only ON agent_handoff")
-    op.execute("DROP FUNCTION IF EXISTS st_handoff_decide_only()")
+    execute("DROP TRIGGER IF EXISTS trg_agent_handoff_decide_only ON agent_handoff")
+    execute("DROP FUNCTION IF EXISTS st_handoff_decide_only()")
     for table in APPEND_ONLY:
-        op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_append_only ON {table}")
-    op.execute("DROP FUNCTION IF EXISTS st_harness_append_only()")
-    op.execute("ALTER TABLE model_call DROP CONSTRAINT IF EXISTS fk_model_call_agent_run")
+        execute(f"DROP TRIGGER IF EXISTS trg_{table}_append_only ON {table}")
+    execute("DROP FUNCTION IF EXISTS st_harness_append_only()")
+    execute("ALTER TABLE model_call DROP CONSTRAINT IF EXISTS fk_model_call_agent_run")
     for table in ("agent_handoff", "agent_run", "merge_record", "resource_lock", "task_workspace", "task_event",
                   "plan_task_dependency", "plan_task", "execution_plan"):
-        op.execute(f"DROP TABLE IF EXISTS {table}")
-    op.execute("DROP SEQUENCE IF EXISTS resource_lock_fence_seq")
+        execute(f"DROP TABLE IF EXISTS {table}")
+    execute("DROP SEQUENCE IF EXISTS resource_lock_fence_seq")

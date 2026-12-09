@@ -8,3 +8,10 @@ dist
 artifacts
 data
 __pycache__
+.st_repositories
+.st_blobs
+.st_workspaces
+.kilo
+test-results
+playwright-report
+st-specs

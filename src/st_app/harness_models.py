@@ -237,6 +237,7 @@ class AgentRun(Base):
     role_version: Mapped[str] = mapped_column(String(16), nullable=False, default="role-v1")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="GRANTED")
     attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     prior_agent_run_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("agent_run.agent_run_id"))
     assigned_by_type: Mapped[str] = mapped_column(String(8), nullable=False)
     assigned_by_id: Mapped[str] = mapped_column(String(36), nullable=False)

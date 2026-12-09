@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>06 — Review checklist, diff analysis and user decisions</title><meta name="data-notion-page-icon" content="🔎"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%94%8E%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-816a-b5f1-dc327f0b9ced" class="page sans" data-notion-page-icon="🔎"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🔎"></span></div><h1 class="page-title" dir="auto">06 — Review checklist, diff analysis and user decisions</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-817b-9366-e635cc6f5029" class="" dir="auto">Show what ST proposes or changed, why it matters, the evidence and the exact decision needed.</p><h2 id="43064f7a-9a9f-8110-8c17-e31536993961" class="" dir="auto">Review surfaces</h2><p id="43064f7a-9a9f-818b-a295-d6ba3ced899c" class="" dir="auto">Requirement approval; pre-snapshot approval; technical recommendation approval; post-execution diff acceptance; failure/appeal review.</p><h2 id="43064f7a-9a9f-810a-9f71-c7f97741872f" class="" dir="auto">Checklist fields</h2><p id="43064f7a-9a9f-81fb-a6af-de19799e31ec" class="" dir="auto">Request summary/outcome; requirement version/hash and R0/R1/R2 state; explicit facts vs assumptions vs unknowns; scope/non-scope; constraints; acceptance criteria and criticality; artifact choices and reasons; repository branch/commit/dirty state; baseline health; selected context files/symbols/dependencies/tests with source hash and reason; excluded/stale/conflicting/unavailable items; agent identities, assignments and permissions; model choice/fallback and token estimate; expected outputs/risk/recovery; post-run changed files, diff stats, tests, evidence, central/local usage and final status.</p><h2 id="43064f7a-9a9f-8182-aea4-f8d0865e1904" class="" dir="auto">Diff semantics</h2><p id="43064f7a-9a9f-8134-864f-d79966b3346c" class="" dir="auto">Classify requirement, source code, test, dependency/lockfile, config, API/schema, artifact, context/memory, permission/tool/model policy or unknown. Show add/modify/delete/rename, actor, time, baseline/new hashes, task/agent, rationale and evidence. Hash proves byte identity, not correctness. Use textual diff, structural JSON/schema diff, dependency impact and tests. Semantic model review is advisory and metered.</p><h2 id="43064f7a-9a9f-8158-9166-ddfbc96df2e4" class="" dir="auto">User actions</h2><p id="43064f7a-9a9f-8124-bcc0-d925f6f77150" class="" dir="auto">ACCEPT exact displayed version/manifest; REQUEST_CHANGES with item-specific comment and new draft/version; REJECT and preserve reason; WAIVE named non-critical warning with rationale; CANCEL pending work safely; COMPARE baseline and proposed state. Mandatory criteria, authorization and security gates cannot be waived. Agents cannot approve their own output.</p><h2 id="43064f7a-9a9f-81b9-ba7d-cdcad90117a1" class="" dir="auto">Analysis rules</h2><p id="43064f7a-9a9f-8104-906b-fc0827a14c72" class="" dir="auto">Compare against exact pre-snapshot. Separate pre-existing failure, newly introduced regression, unrelated change and inconclusive evidence. Determine affected tests from changed interfaces/dependencies. Re-run failed and affected previously passing checks after correction. If baseline changes, mark STALE and require rebase/re-snapshot.</p><h2 id="43064f7a-9a9f-817c-bde8-d6aa12f7907e" class="" dir="auto">Acceptance criteria</h2><ul id="43064f7a-9a9f-813d-8bfa-e6d41e7ea83d" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">User understands changes/risks before approval.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81de-8ebc-ee369f4c7c21" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Every diff maps to actor, task, requirement and snapshot.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-812f-804e-fa34b3b7a172" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Included/excluded context has reasons.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81b9-b6ca-e308aeab44bf" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Review actions are audited and versioned.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8102-a176-d98d2d36c4e4" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Hard security/mandatory gates cannot be waived.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81c3-9ffd-cd710b937697" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Stale baseline blocks silent apply.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81c2-9b32-ec04e37bb186" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Regression is distinguished from pre-existing failure.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81eb-a1c8-d07cf09ec6ab" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Estimated and actual token usage visible by stage.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-81f7-81c1-ee671fed3124" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-8115-b347-e7aace221d86" class="" dir="auto">REV-01 default grouping/detail; REV-02 risk labels; REV-03 waivable warning classes; REV-04 approval required for docs; REV-05 merge conflict UX.</p><h2 id="43064f7a-9a9f-8135-aed5-c34b5124a080" class="" dir="auto">FINAL REVIEW AND CHANGE-DECISION CONTRACT — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-8172-8691-f3a76f6d8248" class="" dir="auto">Review is a user decision surface, not an AI summary</h3><p id="43064f7a-9a9f-81bd-9c62-d874f777ad7e" class="" dir="auto">Every review item must show: what changed/proposed, why, evidence/source, impact, confidence/unknowns, token cost where model calls were used, and the exact decision available. The model cannot accept or waive a gate.</p><h3 id="43064f7a-9a9f-8196-8ff1-dd7566f63f48" class="" dir="auto">Required review panels</h3><p id="43064f7a-9a9f-8122-a9ab-ed05a389956f" class="" dir="auto">A. Requirement: original request, normalized objective, R0/R1/R2, version/hash, scope/non-scope, FR/NFR, facts/assumptions/unknowns, dependencies and AC criticality.<br/>B. Baseline: repo/branch/commit/dirty state, pre-snapshot root hash, baseline build/test status, exclusions/redactions, stale/unavailable sources.<br/>C. Context: selected files/symbols/memory, source revision/hash, reason selected, token estimate, excluded candidates and reasons, conflicting/stale data.<br/>D. Plan: generated artifact list with rationale or NO_ARTIFACT; task DAG, dependencies, agent role/identity, workspace and file ownership, allowed tools, budget, expected output and risk.<br/>E. Execution: current state, agent heartbeats, queued/running/blocked tasks, tool operations, changed files, errors, retry count, elapsed time and budget consumed.<br/>F. Result: PRE/POST manifest comparison, requirement-to-change mapping, test/build/static/security evidence, per-AC evaluation, failure hypotheses, model/provider usage, central/local split, unknown usage and final gate.<br/>G. Access: members, roles, agent grants, active sessions and permission changes visible only to authorized managers.</p><h3 id="43064f7a-9a9f-81fd-b399-c21e7331df2d" class="" dir="auto">Diff semantics</h3><p id="43064f7a-9a9f-811b-9518-f4e09ec74968" class="" dir="auto">Classify each change as SOURCE, TEST, DEPENDENCY, CONFIG, API, DB_SCHEMA/MIGRATION, DOCUMENT, REQUIREMENT, CONTEXT/MEMORY, PERMISSION, TOOL_POLICY, MODEL_POLICY or UNKNOWN. Show added/modified/deleted/renamed, old/new hashes, path, actor/agent, task, timestamp, rationale and linked AC. Use textual diff for source, parsed structural diff for JSON/YAML/schema, dependency graph for package changes, migration review for DB changes. Hash equality proves byte identity only, not correctness. AI semantic review is advisory and must be separately metered.</p><h3 id="43064f7a-9a9f-8155-b071-ef73e24798b7" class="" dir="auto">Decisions available</h3><ul id="43064f7a-9a9f-8162-9d81-ea125858b848" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ACCEPT: accept the exact displayed requirement/snapshot/artifact/result version and hash.</li></ul><ul id="43064f7a-9a9f-81f6-a711-c13fefd77b6c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REQUEST_CHANGE: create a successor requirement or correction task with explicit comment and linked evidence; never mutate the approved record.</li></ul><ul id="43064f7a-9a9f-81c7-b206-d239caea0341" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REJECT: reject the exact proposal/result with reason.</li></ul><ul id="43064f7a-9a9f-8156-b64a-e8c86656ac38" class="bulleted-list" dir="auto"><li style="list-style-type:disc">WAIVE: only OWNER/ADMIN may waive a non-critical review item with written reason, scope and expiry; never waive auth, secret handling, mandatory/critical ACs, snapshot integrity, or deterministic safety checks.</li></ul><ul id="43064f7a-9a9f-8150-b5e3-f97891f9855b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">DEFER: keep item open and block dependent tasks.</li></ul><ul id="43064f7a-9a9f-812e-95a5-f2279d8fabf2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ESCALATE: assign a human reviewer.<br/>No implicit approval from timeout, navigation, default selection or agent completion.</li></ul><h3 id="43064f7a-9a9f-8137-8347-f5e7bae47ee9" class="" dir="auto">Multi-member concurrency</h3><p id="43064f7a-9a9f-8135-a4ad-ccdb87900a3f" class="" dir="auto">Review actions use optimistic concurrency on version/hash. If two members act on the same item, first committed action wins; second receives conflict showing current state and must refresh. Store actor, decision, exact version/hash, reason, timestamp and superseded decision. A user cannot approve their own agent&#x27;s output when independent review is required; OWNER/ADMIN can assign a different reviewer.</p><h3 id="43064f7a-9a9f-816a-bbb7-c2b8efdefb29" class="" dir="auto">Review status and notifications</h3><p id="43064f7a-9a9f-8114-bb49-cfae195ae10b" class="" dir="auto">Statuses: DRAFT, READY_FOR_REVIEW, APPROVED, CHANGES_REQUESTED, REJECTED, WAIVED, BLOCKED, SUPERSEDED. Notify project members with relevant role only; do not broadcast private comments or private memory. Dashboard shows unread review decisions and blockers.</p><h3 id="43064f7a-9a9f-8168-9f06-d5afda67bc13" class="" dir="auto">Acceptance tests</h3><ul id="43064f7a-9a9f-819a-bd1d-f0eae2e6cf21" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Review always shows evidence and exact hashes for the object being approved.</li></ul><ul id="43064f7a-9a9f-815c-80b9-cbe8e1aeccc4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Any underlying hash/version change invalidates old approval.</li></ul><ul id="43064f7a-9a9f-8148-afb2-ea64da9baa67" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Concurrent decisions cannot silently overwrite each other.</li></ul><ul id="43064f7a-9a9f-817c-b592-e0f5ee28848b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent cannot approve/waive its own work.</li></ul><ul id="43064f7a-9a9f-81c8-ba38-c9564d3a95f1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">WAIVE is blocked for protected security and critical correctness gates.</li></ul><ul id="43064f7a-9a9f-81b7-b6a0-ef045745a628" class="bulleted-list" dir="auto"><li style="list-style-type:disc">User can trace every changed file to task, agent, requirement and AC, or see UNMAPPED.</li></ul><ul id="43064f7a-9a9f-81aa-9afe-c3589a856ec2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Token usage and missing usage are visible per stage and provider.</li></ul><h2 id="43064f7a-9a9f-8189-b5b3-c8e9257837cc" class="" dir="auto">FINAL REVIEW CONTRACT — REQUIRED FIELDS, ACTIONS AND CONFLICT RULES</h2><h3 id="43064f7a-9a9f-81dc-a4e6-eff1836efe59" class="" dir="auto">Review objects</h3><p id="43064f7a-9a9f-8147-87c1-dcf976940e73" class="" dir="auto">Review is required at four gates: requirement R2; artifact-generation decision; PRE snapshot; final POST diff/evaluation. Architecture recommendation review is required only when an explicit technical choice changes execution or schema. A review gate binds exact object ID, version, hash and project.</p><h3 id="43064f7a-9a9f-8100-9e29-ccad23c35537" class="" dir="auto">Requirement review checklist</h3><ul id="43064f7a-9a9f-812f-9507-c43e19db2fa2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Original request and source attachments.</li></ul><ul id="43064f7a-9a9f-81ba-a9ab-e76cc6d19dae" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Extracted objective and actors.</li></ul><ul id="43064f7a-9a9f-819c-b630-fceb6e42ddf9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Facts, assumptions, unknowns, conflicts and source references separated.</li></ul><ul id="43064f7a-9a9f-8112-88d6-eb844ff95df4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">In-scope/out-of-scope and nonfunctional constraints.</li></ul><ul id="43064f7a-9a9f-8140-96fe-d23d788a30d8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">FR list and AC list with criticality and verification method.</li></ul><ul id="43064f7a-9a9f-8176-b10f-c401438df3b1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Data classification, ownership, retention, external links and secrets handling.</li></ul><ul id="43064f7a-9a9f-81e1-a78c-d682ec5e8042" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Clarifications answered/unanswered and reason any assumption remains.</li></ul><ul id="43064f7a-9a9f-8129-ad0d-c96bfcc42970" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Readiness R0/R1/R2, approval state, version number and content hash.</li></ul><ul id="43064f7a-9a9f-81f0-8c44-c5f760873e61" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Change from previous version and impact on previously approved artifacts.</li></ul><h3 id="43064f7a-9a9f-8159-9ef8-f1b081cc7a9e" class="" dir="auto">Artifact decision review checklist</h3><ul id="43064f7a-9a9f-81b4-9c41-f796f2ca61a6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">For each artifact: GENERATE or SKIP, rationale, reader, required sections, source requirement hash, estimated token cost and stale dependencies.</li></ul><ul id="43064f7a-9a9f-810e-adba-c0a6d463ded8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">User can approve all, approve selected, request additional artifact or reject selection.</li></ul><ul id="43064f7a-9a9f-81c5-b1c7-ff323efa09aa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Test/verification plan is mandatory for every protected mutation. API/data contract is mandatory for schema/API changes. Security decision record is mandatory for permission boundary changes.</li></ul><ul id="43064f7a-9a9f-812b-9f8d-ceb7542bbcbc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">NO_ARTIFACT is explicit and logged; never silently skip.</li></ul><h3 id="43064f7a-9a9f-8116-a72f-c6ddf0639873" class="" dir="auto">PRE snapshot review checklist</h3><ul id="43064f7a-9a9f-81d6-9a03-fb5eb38e3347" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Repository remote, branch, HEAD, dirty/untracked/deleted counts.</li></ul><ul id="43064f7a-9a9f-813f-93ca-c69cb4075fac" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Manifest hash, file inclusion/exclusion counts and exclusion reasons.</li></ul><ul id="43064f7a-9a9f-81e5-bd73-f1188b490e4d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Secret redaction count; never show secret values.</li></ul><ul id="43064f7a-9a9f-81bf-86e0-fc7c6319afb2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Baseline health with PASS/FAIL/NOT_RUN and exact evidence.</li></ul><ul id="43064f7a-9a9f-81ad-8334-eae5e994b872" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Context selection list, source revisions/hashes, ranking reasons, token estimates, stale/conflicting/unavailable exclusions.</li></ul><ul id="43064f7a-9a9f-819c-8cd1-d33132b057e4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Requirement version/hash and approval identity.</li></ul><ul id="43064f7a-9a9f-8162-be69-ccd1bff1cf63" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Tool registry, sandbox mode and current agent grants.</li></ul><ul id="43064f7a-9a9f-8147-8279-da310412ab2f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">User action is APPROVE_PRE_SNAPSHOT or RECAPTURE; no &quot;continue&quot; action that implies approval.</li></ul><h3 id="43064f7a-9a9f-81d3-a2fe-fb3399d97f3d" class="" dir="auto">Execution plan review checklist</h3><ul id="43064f7a-9a9f-81b2-8f73-c6005f8688bb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Task DAG, every task objective, linked ACs, dependencies, owner/agent, workspace, write paths, tools, context packet, central/local budgets, timeouts, retry cap and expected evidence.</li></ul><ul id="43064f7a-9a9f-8161-bd5a-c27452290882" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Highlight parallel tasks and explain why they are independent.</li></ul><ul id="43064f7a-9a9f-8190-bb96-feb9f7567929" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Show serial tasks and critical path.</li></ul><ul id="43064f7a-9a9f-8180-a86e-d5cb244b070b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Show tasks with schema/API/security changes and require reviewer/owner approval before execution.</li></ul><ul id="43064f7a-9a9f-8127-a729-eb288f225a1b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reject plan if cycle, missing AC, missing owner, overlapping writer paths, no verification, missing output schema or budget sum exceeds parent.</li></ul><h3 id="43064f7a-9a9f-81b4-bea3-dfe52b90e5c1" class="" dir="auto">POST review checklist</h3><ul id="43064f7a-9a9f-8128-98a1-c6ccb4779dd8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">PRE and POST hashes, merge commit and changed file list with add/modify/delete/rename.</li></ul><ul id="43064f7a-9a9f-8157-9fab-e96e27d00d1a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Per-file old/new hashes, actor, agent, execution task, tool operation, rationale, linked FR/AC.</li></ul><ul id="43064f7a-9a9f-811d-b773-cc2a7af5f18a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Diff preview with secret redaction and generated/vendor classification.</li></ul><ul id="43064f7a-9a9f-81a4-af91-ce54815148ab" class="bulleted-list" dir="auto"><li style="list-style-type:disc">API/schema/migration diff and compatibility impact.</li></ul><ul id="43064f7a-9a9f-81d7-9fee-c6840b8f2f01" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Test matrix with command, environment, result, duration, evidence hash and baseline comparison.</li></ul><ul id="43064f7a-9a9f-81e0-9fd3-df39a3ca91f1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Mandatory/critical AC status; failed, partial, not assessed and conflicting evidence.</li></ul><ul id="43064f7a-9a9f-8139-8b8e-d95200e596c5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Regression status, security scan, rollback/recovery outcome.</li></ul><ul id="43064f7a-9a9f-81b8-819f-d99376351114" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Model calls and token accounting by stage/agent/provider/locality/status.</li></ul><ul id="43064f7a-9a9f-8125-8614-d43fca3fedc7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Known limitations and follow-up tasks.</li></ul><h3 id="43064f7a-9a9f-814e-9dd6-c5ccd7afbfa5" class="" dir="auto">Diff analysis algorithm</h3><ol type="1" id="43064f7a-9a9f-81ac-b58f-ce0d57b3d168" class="numbered-list" start="1" dir="auto"><li>Compare immutable PRE and POST manifests.</li></ol><ol type="1" id="43064f7a-9a9f-81c2-aac7-e3b44d0bd7da" class="numbered-list" start="2" dir="auto"><li>Match exact path/hash; detect rename only if content similarity and Git metadata support it.</li></ol><ol type="1" id="43064f7a-9a9f-81da-a816-d69238ba1e01" class="numbered-list" start="3" dir="auto"><li>Classify file change: SOURCE, TEST, DEPENDENCY, CONFIG, API, DB_SCHEMA, MIGRATION, DOC, GENERATED, SECRET_REDACTED, CONTEXT, PERMISSION, TOOL_POLICY, MODEL_POLICY, UNKNOWN.</li></ol><ol type="1" id="43064f7a-9a9f-81b2-a4a5-c51a50c86fe7" class="numbered-list" start="4" dir="auto"><li>Map file to module/symbol and affected requirements/ACs using repository index.</li></ol><ol type="1" id="43064f7a-9a9f-815c-b42d-e4bf3493d7d3" class="numbered-list" start="5" dir="auto"><li>Run deterministic checks first: formatting, static checks, tests, schema migration checks, secret/path scan, dependency audit.</li></ol><ol type="1" id="43064f7a-9a9f-8112-ba9e-d49f4c84b27b" class="numbered-list" start="6" dir="auto"><li>Run semantic review only for changes not deterministically assessable; pass minimal diff + linked ACs, not whole repository.</li></ol><ol type="1" id="43064f7a-9a9f-8196-91c7-f57b1a6c5614" class="numbered-list" start="7" dir="auto"><li>Any changed file with no linked AC is UNMAPPED and blocks final acceptance until mapped or explicitly documented as necessary infrastructure.</li></ol><ol type="1" id="43064f7a-9a9f-8188-afb9-f92f0d248116" class="numbered-list" start="8" dir="auto"><li>A hash match proves unchanged bytes only; no correctness inference.</li></ol><h3 id="43064f7a-9a9f-8123-9d90-cdb72318873a" class="" dir="auto">User decisions</h3><ul id="43064f7a-9a9f-8111-920d-f74040a71b38" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ACCEPT: accepts exact object hash and version; no implicit accept.</li></ul><ul id="43064f7a-9a9f-8181-a2a5-c3920d3753e2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REQUEST_CHANGE: requires reason and creates successor requirement/task or correction attempt.</li></ul><ul id="43064f7a-9a9f-8134-bd5c-d820b5aa8653" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REJECT: requires reason; execution remains recorded but not accepted.</li></ul><ul id="43064f7a-9a9f-8114-8761-d3e63d12f1c2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">WAIVE: OWNER only; noncritical item only; reason, expiry and scope mandatory. Cannot waive auth/RBAC, secret handling, snapshot integrity, mandatory/critical AC, migration integrity or failed security checks.</li></ul><ul id="43064f7a-9a9f-81b9-b78b-d8b7f5f2d15b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">DEFER: marks item open and blocks dependent tasks.</li></ul><ul id="43064f7a-9a9f-8143-9e21-e35f67a1c611" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ESCALATE: routes to OWNER/ADMIN or named reviewer.</li></ul><ul id="43064f7a-9a9f-81cf-b956-f052ee0f7a2e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All decisions use optimistic row_version. Concurrent review: first commit wins; second gets CONFLICT with current state and must refresh.</li></ul><ul id="43064f7a-9a9f-81f3-b759-c08d7d668b4a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A reviewer cannot approve their own implementation output. Author can inspect and respond but not final-accept. OWNER/ADMIN assigns independent reviewer.</li></ul><ul id="43064f7a-9a9f-8190-bfe1-f9ba30838584" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No timeout, page navigation, checkbox default or agent completion can imply approval.</li></ul><h3 id="43064f7a-9a9f-816d-a481-f06b6ee45a31" class="" dir="auto">Notification and privacy</h3><p id="43064f7a-9a9f-81f1-b404-dcad183477df" class="" dir="auto">Notify only members with project access and a relevant role. Private reviewer notes remain private to author/reviewer/OWNER/ADMIN. Notification payload contains object reference and short status, not prompt/code content.</p><h2 id="43064f7a-9a9f-8172-bf55-d330a23c75d1" class="" dir="auto">REVIEW SERVICE AND DECISION CONTRACT — 2026-12-08</h2><h3 id="43064f7a-9a9f-8173-a9bd-dde1d3132812" class="" dir="auto">Service boundary</h3><p id="43064f7a-9a9f-8148-9498-da7b012bd6ad" class="" dir="auto">Review service reads immutable requirement, snapshot, artifact, diff, test and evaluation evidence. It creates append-only review decisions; it does not mutate source artifacts or infer approval from UI state.</p><h3 id="43064f7a-9a9f-811d-aecc-e27d2bfa85cf" class="" dir="auto">Review object</h3><p id="43064f7a-9a9f-812f-8015-c3608ef4b9e7" class="" dir="auto">review_id, project_id, task_id, target_type/id/revision/hash, reviewer_actor_id, review_kind, checklist_version, evidence_refs, decision, reason, waiver_scope/expiry when applicable, row_version, created_at and supersedes_decision_id.</p><h3 id="43064f7a-9a9f-81c3-8a1c-fa954445b93e" class="" dir="auto">Decision transaction</h3><ul id="43064f7a-9a9f-8110-abd2-e89fc0de8bcf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Read current target hash and row_version.</li></ul><ul id="43064f7a-9a9f-81e3-bf95-deef2aa3a0c3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Validate reviewer membership, role, assignment and independence from implementation author.</li></ul><ul id="43064f7a-9a9f-8121-b4e1-eb5ed5af3671" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Validate all mandatory evidence and waiver restrictions.</li></ul><ul id="43064f7a-9a9f-814b-8a52-f90df219cd7e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Commit decision with expected row_version; first valid commit wins.</li></ul><ul id="43064f7a-9a9f-818d-bd9d-efb38d508402" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A stale concurrent decision returns CONFLICT and requires refresh; no last-write-wins.</li></ul><ul id="43064f7a-9a9f-81e4-893e-e99120019f69" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ACCEPT binds to exact hash; any subsequent change requires a successor review.</li></ul><ul id="43064f7a-9a9f-8175-bf58-f2572ec5d31a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REQUEST_CHANGE creates a linked successor task/requirement/correction; REJECT preserves execution evidence but does not accept it.</li></ul><h3 id="43064f7a-9a9f-8192-9e24-c0868dac11b5" class="" dir="auto">Hard gates</h3><p id="43064f7a-9a9f-81e5-bf1a-ee0981a63f62" class="" dir="auto">No reviewer can waive authentication/RBAC, secrets, project isolation, snapshot integrity, migration integrity, security failures or mandatory/critical acceptance criteria. No agent can approve its own output. No timeout, checkbox default, navigation event or successful agent response is approval.</p><h3 id="43064f7a-9a9f-817d-8f0b-f9c7ed7f489c" class="" dir="auto">Traceability and verification</h3><p id="43064f7a-9a9f-810f-8ce5-e9a50822b9d6" class="" dir="auto">Every changed file maps to requirement/AC or an explicit infrastructure rationale. Every ACCEPT has exact target hash and evidence references. Test stale review, duplicate submission, concurrent reviewer decisions, reviewer-author conflict, expired waiver, forbidden waiver and post-acceptance mutation.</p><h2 id="43064f7a-9a9f-81a4-b3d9-f20dd4470df8" class="" dir="auto">Pool evidence interpretation — synchronized 2026-12-08</h2><p id="43064f7a-9a9f-814a-aad5-e8a9b12be1c9" class="" dir="auto">Core evaluation remains deterministic and authoritative for task correctness. The Pool may consume verified evaluation artifacts as evidence, but it must not substitute an LLM-generated claim score for deterministic predicates, alter evaluation results or waive mandatory/critical acceptance criteria.</p><p id="43064f7a-9a9f-81bd-a175-cf7f8367e273" class="" dir="auto">Pool claim scoring is the separate deterministic formula and hard-gate routing contract in <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">Child 16 — authoritative provider and claim contract</a>. Its score is calculated from source integrity, causal chain, deterministic outcome evidence and usage reconciliation; missing/estimated usage is not zero and cannot auto-approve. Keep Core evaluator weights and Pool claim-score weights separate.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

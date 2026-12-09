@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -161,15 +163,13 @@ def integration_view(integration: CorePoolIntegration) -> dict:
 
 
 def grant_consent(db: Session, principal: Principal, project_id: str, task_id: str, integration_id: str,
-                  capacity: str) -> dict:
+                  capacity: str, *, commit: bool = True) -> dict:
     task = db.get(Task, task_id)
     if task is None or task.project_id != project_id:
         raise _error(404, "NOT_FOUND")
     integration = _integration(db, project_id, integration_id)
-    if capacity == "PROJECT_OWNER" and principal.project_role != "OWNER":
-        raise _error(403, "FORBIDDEN", "Only the project owner grants owner consent")
-    if capacity == "CLAIMANT" and principal.user_id != task.user_id:
-        raise _error(403, "FORBIDDEN", "Only the task's own user may consent as claimant")
+    if principal.project_role not in CLAIM_FILERS:
+        raise _error(403, "FORBIDDEN", "Only project owners and admins consent to and file insurance claims")
     if capacity not in ("PROJECT_OWNER", "CLAIMANT"):
         raise _error(422, "INVALID_INPUT")
     granted = utcnow()
@@ -186,7 +186,8 @@ def grant_consent(db: Session, principal: Principal, project_id: str, task_id: s
     db.flush()
     audit(db, "pool_consent.grant", "export_consent", consent.consent_id, actor_id=principal.user_id,
           project_id=project_id, metadata={"capacity": capacity})
-    db.commit()
+    if commit:
+        db.commit()
     return consent_view(consent)
 
 
@@ -202,7 +203,7 @@ def withdraw_consent(db: Session, principal: Principal, project_id: str, consent
     consent = db.get(ExportConsent, consent_id)
     if consent is None or consent.project_id != project_id:
         raise _error(404, "NOT_FOUND")
-    if consent.consenter_user_id != principal.user_id and principal.project_role != "OWNER":
+    if consent.consenter_user_id != principal.user_id and principal.project_role not in CLAIM_FILERS:
         raise _error(403, "FORBIDDEN")
     consent.withdrawn_at = consent.withdrawn_at or utcnow()
     exports = db.scalars(select(CoreEvidenceExport).where(
@@ -232,7 +233,8 @@ def _active_consent(db: Session, task_id: str, integration_id: str, capacity: st
 
 # ------------------------------------------------------------------ bounded export payload
 def build_payload(db: Session, task: Task, integration: CorePoolIntegration, *, export_id: str, nonce: str,
-                  issued_at, expires_at, owner_consent: ExportConsent, claimant_consent: ExportConsent) -> dict:
+                  issued_at, expires_at, owner_consent: ExportConsent | None, claimant_consent: ExportConsent | None,
+                  claimant_user_id: str | None = None) -> dict:
     """Hashes, statuses, criteria outcomes and usage counts only — never source, prompts or secrets."""
     execution = db.scalar(select(WorkflowExecution).where(WorkflowExecution.task_id == task.task_id)
                           .order_by(WorkflowExecution.started_at.desc()))
@@ -295,10 +297,11 @@ def build_payload(db: Session, task: Task, integration: CorePoolIntegration, *, 
     return {
         "schema_version": SCHEMA_VERSION, "export_id": export_id, "issuer": ISSUER,
         "audience": integration.provider_org_id, "project_ref": integration.project_id, "task_ref": task.task_id,
-        "claimant_ref": sha256_hex(f"{integration.integration_id}:{task.user_id}"),
+        "claimant_ref": sha256_hex(f"{integration.integration_id}:{claimant_user_id or task.user_id}"),
         "issued_at": issued_at.isoformat(), "expires_at": expires_at.isoformat(), "nonce": nonce, "simulated": True,
-        "consent": {"owner_consent_hash": owner_consent.consent_hash,
-                    "claimant_consent_hash": claimant_consent.consent_hash, "purpose": "CLAIM_ADJUDICATION",
+        "consent": {"owner_consent_hash": owner_consent.consent_hash if owner_consent else "(given when you file)",
+                    "claimant_consent_hash": claimant_consent.consent_hash if claimant_consent
+                    else "(given when you file)", "purpose": "CLAIM_ADJUDICATION",
                     "categories": EVIDENCE_CATEGORIES, "version": CONSENT_VERSION},
         "task": {"terminal_status": terminal_status, "reached_running": True, "terminal_at": terminal_at.isoformat(),
                  "cancelled_by_user": task.state == "CANCELLED", "requirement_modified_after_r2": newer},
@@ -328,26 +331,164 @@ def _jsonable(value):
     return value
 
 
-def create_export(db: Session, principal: Principal, project_id: str, task_id: str, integration_id: str) -> dict:
+CLAIM_TYPES = {  # failure category family -> claim type shown to the claimant and the reviewer
+    "MODEL": "MODEL_FAILURE", "OUTPUT": "MODEL_FAILURE", "TOOL": "TOOL_FAILURE", "TIMEOUT": "TIMEOUT",
+    "BUDGET": "BUDGET_EXHAUSTED", "CONTEXT": "CONTEXT_FAILURE", "VERIFICATION": "VERIFICATION_FAILURE",
+}
+
+
+CLAIM_FILERS = ("OWNER", "ADMIN")  # claims are filed on behalf of the project
+MANDATORY_CATEGORIES = ("TASK_OUTCOME", "REQUIREMENT_HASH", "SNAPSHOT_HASHES")
+OPTIONAL_CATEGORIES = ("AC_RESULTS", "USAGE", "FAILURE_ATTRIBUTION", "USER_FEEDBACK")
+
+
+@dataclass(frozen=True)
+class ClaimOptions:
+    """What the filer can change before anything is signed or sent."""
+    reason: str = ""
+    claim_type: str | None = None
+    categories: tuple[str, ...] = OPTIONAL_CATEGORIES
+    model_calls: str = "ALL"  # ALL | LINKED (only calls linked to the failure)
+    note: str = ""
+
+
+def apply_claim_options(db: Session, payload: dict, task: Task, options: ClaimOptions, derived_type: str | None) -> dict:
+    """Shape the bounded payload to the filer's choices. Mandatory sections always stay; leaving out an optional
+    category empties its section (the provider then scores without it)."""
+    chosen = set(options.categories) & set(OPTIONAL_CATEGORIES)
+    if "AC_RESULTS" not in chosen:
+        payload["acceptance"] = []
+    if "USAGE" not in chosen:
+        payload["model_calls"] = []
+    elif options.model_calls == "LINKED":
+        payload["model_calls"] = [c for c in payload["model_calls"] if c["causally_linked"]]
+    if "FAILURE_ATTRIBUTION" not in chosen:
+        payload["failure"] = {"category": None, "attribution_certainty": "UNKNOWN", "causal_event_refs": []}
+    feedback: list[dict] = []
+    if "USER_FEEDBACK" in chosen:
+        from .feedback_models import FeedbackEvent
+
+        feedback = [{"category": f.category, "severity": f.severity, "target_type": f.target_type,
+                     "reason_hash": sha256_hex(f.reason)}
+                    for f in db.scalars(select(FeedbackEvent).where(FeedbackEvent.task_id == task.task_id)
+                                        .order_by(FeedbackEvent.created_at)).all()]
+    payload["consent"]["categories"] = [*MANDATORY_CATEGORIES, *sorted(chosen)]
+    payload["claim_context"] = {
+        "claim_type": options.claim_type or derived_type or "TASK_FAILURE",
+        "reason": options.reason.strip()[:1000],
+        "note_to_reviewer": options.note.strip()[:1000] or None,
+        "model_calls_included": options.model_calls if "USAGE" in chosen else "NONE",
+        "user_feedback": feedback,
+    }
+    return payload
+
+
+def draft_payload(db: Session, principal: Principal, project_id: str, task_id: str, integration_id: str,
+                  options: ClaimOptions) -> dict:
+    """Exactly what would be sent, before signing: same builder and same options as create_export."""
     task = db.get(Task, task_id)
     if task is None or task.project_id != project_id:
         raise _error(404, "NOT_FOUND")
-    if principal.user_id != task.user_id:
-        raise _error(403, "FORBIDDEN", "Only the task's own user can export evidence for a claim")
+    integration = _integration(db, project_id, integration_id)
+    issued = utcnow()
+    payload = build_payload(db, task, integration, export_id="(assigned when you file)", nonce="(random)",
+                            issued_at=issued, expires_at=issued + EXPORT_TTL, owner_consent=None,
+                            claimant_consent=None, claimant_user_id=principal.user_id)
+    derived = claim_preview(db, principal, project_id, task_id)["failure"]["claim_type"]
+    return apply_claim_options(db, payload, task, options, derived)
+
+
+def claim_preview(db: Session, principal: Principal, project_id: str, task_id: str) -> dict:
+    """Everything a claim needs, captured automatically: who claims, which task, its outcome, the failure
+    category and the token evidence. The claimant only adds a reason."""
+    from .models import UserAccount
+
+    task = db.get(Task, task_id)
+    if task is None or task.project_id != project_id:
+        raise _error(404, "NOT_FOUND")
+    claimant = db.get(UserAccount, principal.user_id)
+    task_user = db.get(UserAccount, task.user_id)
+    execution = db.scalar(select(WorkflowExecution).where(WorkflowExecution.task_id == task_id)
+                          .order_by(WorkflowExecution.started_at.desc()))
+    terminal_status = "CANCELLED" if task.state == "CANCELLED" else TERMINAL_OUTCOMES.get(task.final_outcome or "")
+    cause = None
+    pre_hash = None
+    input_tokens = output_tokens = calls = unreported = 0
+    if execution is not None:
+        investigation = db.scalar(select(FailureInvestigation).where(
+            FailureInvestigation.execution_id == execution.execution_id).order_by(FailureInvestigation.created_at.desc()))
+        if investigation is not None:
+            cause = db.scalar(select(FailureCause).where(FailureCause.investigation_id == investigation.investigation_id)
+                              .order_by(FailureCause.cause_role.desc(), FailureCause.confidence.desc()))
+        pre = db.get(ProjectSnapshot, execution.pre_snapshot_id) if execution.pre_snapshot_id else None
+        pre_hash = pre.snapshot_hash if pre else None
+    for call, usage in db.execute(select(ModelCall, TokenUsageSnapshot).outerjoin(
+            TokenUsageSnapshot, TokenUsageSnapshot.model_call_id == ModelCall.model_call_id)
+            .where(ModelCall.task_id == task_id)).all():
+        calls += 1
+        if usage is None or usage.input_tokens is None:
+            unreported += 1
+            continue
+        input_tokens += usage.input_tokens or 0
+        output_tokens += usage.output_tokens or 0
+    category = cause.cause_category if cause else None
+    family = (category or "").split("_", 1)[0]
+    problems = []
+    if execution is None:
+        problems.append("The task never reached execution.")
+    elif terminal_status is None:
+        problems.append("The task has not finished yet; only finished tasks can be claimed.")
+    if principal.project_role not in CLAIM_FILERS:
+        problems.append("Only project owners and admins can file insurance claims.")
+    return {
+        "claimant": {"user_id": principal.user_id, "display_name": claimant.display_name if claimant else None,
+                     "email": claimant.email if claimant else None, "role": principal.project_role},
+        "task_user": {"user_id": task.user_id, "display_name": task_user.display_name if task_user else None},
+        "task": {"task_id": task.task_id, "request": task.raw_request[:300], "state": task.state,
+                 "terminal_status": terminal_status, "kind": getattr(task, "task_kind", None)},
+        "project_id": project_id,
+        "execution_id": execution.execution_id if execution else None,
+        "failure": {"category": category, "claim_type": CLAIM_TYPES.get(family, "TASK_FAILURE" if category else None),
+                    "attribution": cause.attribution_status if cause else None},
+        "usage": {"model_calls": calls, "input_tokens": input_tokens, "output_tokens": output_tokens,
+                  "calls_without_reported_usage": unreported},
+        "snapshot_hash": pre_hash,
+        "eligible": not problems, "problems": problems,
+        "claim_types": sorted(set(CLAIM_TYPES.values()) | {"TASK_FAILURE"}),
+        "categories": {"mandatory": list(MANDATORY_CATEGORIES), "optional": list(OPTIONAL_CATEGORIES)},
+    }
+
+
+def create_export(db: Session, principal: Principal, project_id: str, task_id: str, integration_id: str,
+                  reason: str | None = None, options: ClaimOptions | None = None) -> dict:
+    task = db.get(Task, task_id)
+    if task is None or task.project_id != project_id:
+        raise _error(404, "NOT_FOUND")
+    if principal.project_role not in CLAIM_FILERS:
+        raise _error(403, "FORBIDDEN", "Only project owners and admins can file insurance claims")
+    options = options or ClaimOptions(reason=reason or "")
+    if not options.reason.strip():
+        raise _error(422, "REASON_REQUIRED", "Say why you are claiming")
     integration = _integration(db, project_id, integration_id)
     if integration.status != "ACTIVE":
         raise _error(409, "INTEGRATION_INACTIVE")
-    owner_consent = _active_consent(db, task_id, integration_id, "PROJECT_OWNER")
+    # Filing is the consent: the filer confirmed the shown payload, purpose and retention for the project.
+    for capacity in ("PROJECT_OWNER", "CLAIMANT"):
+        if _active_consent(db, task_id, integration_id, capacity, principal.user_id) is None:
+            grant_consent(db, principal, project_id, task_id, integration_id, capacity, commit=False)
+    owner_consent = _active_consent(db, task_id, integration_id, "PROJECT_OWNER", principal.user_id)
     claimant_consent = _active_consent(db, task_id, integration_id, "CLAIMANT", principal.user_id)
-    if owner_consent is None or claimant_consent is None:
-        raise _error(409, "CONSENT_REQUIRED", "Owner and claimant consent are both required")
+    assert owner_consent is not None and claimant_consent is not None
     key = active_signing_key(db)
     issued = utcnow()
     expires = issued + EXPORT_TTL
     from .models import uuid_string
     export_id, nonce = uuid_string(), new_token(24)
     payload = build_payload(db, task, integration, export_id=export_id, nonce=nonce, issued_at=issued,
-                            expires_at=expires, owner_consent=owner_consent, claimant_consent=claimant_consent)
+                            expires_at=expires, owner_consent=owner_consent, claimant_consent=claimant_consent,
+                            claimant_user_id=principal.user_id)
+    derived = claim_preview(db, principal, project_id, task_id)["failure"]["claim_type"]
+    payload = apply_claim_options(db, payload, task, options, derived)
     claim_token = "ct_" + new_token()
     binding = sha256_hex(claim_token)
     manifest = {"version": MANIFEST_VERSION, "alg": "Ed25519", "key_id": key.key_id, "issuer": ISSUER,
@@ -362,7 +503,7 @@ def create_export(db: Session, principal: Principal, project_id: str, task_id: s
         audience=integration.provider_org_id, nonce=nonce, issued_at=issued, expires_at=expires, key_id=key.key_id,
         payload_json={"manifest": manifest, "payload": payload}, payload_hash=manifest["payload_hash"],
         signature=signature, claimant_binding_hash=binding, owner_consent_id=owner_consent.consent_id,
-        claimant_consent_id=claimant_consent.consent_id)
+        claimant_consent_id=claimant_consent.consent_id, claim_context=payload["claim_context"])
     db.add(export)
     db.flush()
     items = [("TASK_OUTCOME", task_id, None), ("REQUIREMENT_HASH", task_id, payload["requirement"]["requirement_hash"]),
@@ -374,7 +515,11 @@ def create_export(db: Session, principal: Principal, project_id: str, task_id: s
                                       evidence_hash=digest, permitted_purpose="CLAIM_ADJUDICATION",
                                       redaction_status="BOUNDED"))
     audit(db, "pool_export.create", "core_evidence_export", export_id, actor_id=principal.user_id,
-          project_id=project_id, metadata={"payload_hash": manifest["payload_hash"]})
+          project_id=project_id, metadata={"payload_hash": manifest["payload_hash"], "task_id": task_id,
+                                           "claimant_user_id": principal.user_id,
+                                           "claim_type": payload["claim_context"]["claim_type"],
+                                           "categories": payload["consent"]["categories"],
+                                           "reason": payload["claim_context"]["reason"]})
     db.commit()
     return {"export_id": export_id, "status": export.status, "payload_hash": manifest["payload_hash"],
             "expires_at": payload["expires_at"], "claim_token": claim_token, "provider_org_id": integration.provider_org_id,
@@ -434,6 +579,11 @@ def receive_callback(db: Session, body: dict) -> dict:
         projection.status = str(payload["status"])[:32]
         projection.state_version = int(payload["state_version"])
         projection.decision_ref = payload.get("decision_id")
+        for field_name in ("credit_quantity", "settled_credits"):
+            if payload.get(field_name) is not None:
+                setattr(projection, field_name, Decimal(str(payload[field_name])))
+        projection.currency = payload.get("currency") or projection.currency
+        projection.reason_code = (payload.get("reason_code") or projection.reason_code or None)
         projection.updated_at = utcnow()
     try:
         db.commit()
@@ -443,15 +593,51 @@ def receive_callback(db: Session, body: dict) -> dict:
     return {"event_id": event_id, "result": "STALE_IGNORED" if stale else "APPLIED"}
 
 
-def project_claims(db: Session, project_id: str, principal: Principal) -> list[dict]:
+def _amount(value: Decimal | None) -> str | None:
+    """Credits are whole numbers; show them without trailing zeros (48000, not 48000.0000)."""
+    if value is None:
+        return None
+    return str(int(value)) if value == value.to_integral_value() else format(value.normalize(), "f")
+
+
+def _claim_row(p: PoolClaimStatusProjection, e: CoreEvidenceExport) -> dict:
+    context = e.claim_context or {}
+    return {"claim_ref": p.claim_ref, "export_id": p.export_id, "task_id": e.task_id, "status": p.status,
+            "state_version": p.state_version, "updated_at": p.updated_at.isoformat(),
+            "claim_type": context.get("claim_type"), "reason": context.get("reason"),
+            "filed_by": e.claimant_user_id, "filed_at": e.issued_at.isoformat(),
+            "credit_quantity": _amount(p.credit_quantity), "settled_credits": _amount(p.settled_credits),
+            "currency": p.currency, "reason_code": p.reason_code, "simulated": True}
+
+
+def _claims_query(project_id: str, principal: Principal):
     query = select(PoolClaimStatusProjection, CoreEvidenceExport).join(
         CoreEvidenceExport, CoreEvidenceExport.export_id == PoolClaimStatusProjection.export_id).where(
         CoreEvidenceExport.project_id == project_id)
-    if principal.project_role not in ("OWNER", "ADMIN"):
-        query = query.where(CoreEvidenceExport.claimant_user_id == principal.user_id)
-    return [{"claim_ref": p.claim_ref, "export_id": p.export_id, "task_id": e.task_id, "status": p.status,
-             "state_version": p.state_version, "updated_at": p.updated_at.isoformat(), "simulated": True}
-            for p, e in db.execute(query.order_by(PoolClaimStatusProjection.updated_at.desc())).all()]
+    if principal.project_role not in CLAIM_FILERS:  # members and viewers: claims about their own tasks
+        query = query.join(Task, Task.task_id == CoreEvidenceExport.task_id).where(Task.user_id == principal.user_id)
+    return query
+
+
+def project_claims(db: Session, project_id: str, principal: Principal) -> list[dict]:
+    rows = db.execute(_claims_query(project_id, principal).order_by(PoolClaimStatusProjection.updated_at.desc()))
+    return [_claim_row(p, e) for p, e in rows.all()]
+
+
+def project_claim_detail(db: Session, project_id: str, claim_ref: str, principal: Principal) -> dict:
+    """One claim as Core sees it: what was sent (the signed payload), the status history and the amounts."""
+    row = db.execute(_claims_query(project_id, principal).where(
+        PoolClaimStatusProjection.claim_ref == claim_ref)).first()
+    if row is None:
+        raise _error(404, "NOT_FOUND")
+    projection, export = row
+    history = db.scalars(select(PoolCallbackInbox).where(PoolCallbackInbox.claim_ref == claim_ref)
+                         .order_by(PoolCallbackInbox.received_at)).all()
+    return {**_claim_row(projection, export),
+            "sent_payload": export.payload_json.get("payload"), "payload_hash": export.payload_hash,
+            "export_status": export.status, "expires_at": export.expires_at.isoformat(),
+            "history": [{"status": h.status, "state_version": h.state_version, "outcome": h.outcome,
+                         "received_at": h.received_at.isoformat()} for h in history]}
 
 
 # ------------------------------------------------------------------ routes
@@ -483,6 +669,16 @@ class ConsentIn(BaseModel):
 
 class ExportIn(BaseModel):
     integration_id: str
+    reason: str | None = Field(default=None, max_length=1000)
+    claim_type: str | None = Field(default=None, max_length=32)
+    categories: list[str] = Field(default_factory=lambda: list(OPTIONAL_CATEGORIES))
+    model_calls: str = Field(default="ALL", pattern="^(ALL|LINKED)$")
+    note: str | None = Field(default=None, max_length=1000)
+
+    def options(self) -> ClaimOptions:
+        return ClaimOptions(reason=self.reason or "", claim_type=self.claim_type,
+                            categories=tuple(c for c in self.categories if c in OPTIONAL_CATEGORIES),
+                            model_calls=self.model_calls, note=self.note or "")
 
 
 @router.get("/api/v1/pool/core-signing-key")
@@ -533,11 +729,34 @@ def withdraw(project_id: str, consent_id: str,
 
 @router.post("/api/v1/projects/{project_id}/tasks/{task_id}/pool-exports")
 def export(project_id: str, task_id: str, payload: ExportIn,
-           principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
+           principal: Principal = Depends(require_project_role(*CLAIM_FILERS)),
            db: Session = Depends(get_db)):
-    created = create_export(db, principal, project_id, task_id, payload.integration_id)
+    created = create_export(db, principal, project_id, task_id, payload.integration_id, options=payload.options())
     delivered = deliver_export(db, principal, project_id, created["export_id"], _send())
     return {**created, "status": delivered["status"], "delivery_error": delivered["delivery_error"]}
+
+
+@router.get("/api/v1/projects/{project_id}/tasks/{task_id}/pool-claim-preview")
+def preview(project_id: str, task_id: str,
+            principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+            db: Session = Depends(get_db)):
+    return claim_preview(db, principal, project_id, task_id)
+
+
+@router.post("/api/v1/projects/{project_id}/tasks/{task_id}/pool-claim-draft")
+def draft(project_id: str, task_id: str, payload: ExportIn,
+          principal: Principal = Depends(require_project_role(*CLAIM_FILERS)), db: Session = Depends(get_db)):
+    """The exact payload that filing with these options would sign and send (nothing is stored)."""
+    body = draft_payload(db, principal, project_id, task_id, payload.integration_id, payload.options())
+    db.rollback()
+    return body
+
+
+@router.get("/api/v1/projects/{project_id}/pool-claims/{claim_ref}")
+def claim_detail(project_id: str, claim_ref: str,
+                 principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+                 db: Session = Depends(get_db)):
+    return project_claim_detail(db, project_id, claim_ref, principal)
 
 
 @router.get("/api/v1/projects/{project_id}/pool-claims")

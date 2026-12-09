@@ -1,158 +1,190 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "../api";
+import { capabilities, Role } from "../rbac";
+import { DataTable, Section } from "../ui/console";
+import { formatDate } from "../pages/format";
 
 type Member = {
   display_name: string;
-  role: string;
+  role: Role;
   membership_id?: string;
   user_id?: string;
   email?: string;
+  joined_at?: string;
   row_version?: number;
 };
 type Invitation = { invitation_id: string; email: string; role: string; status: string; expires_at: string };
 
 type TeamPanelProps = {
   projectId: string;
-  role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+  role: Role;
   currentUserId: string;
   onNotify: (msg: string, isError?: boolean) => void;
 };
 
-const ASSIGNABLE = ["ADMIN", "MEMBER", "VIEWER"];
-
 /** Project members and invitations (spec 02). The server enforces every rule shown here. */
 export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPanelProps) {
+  const can = capabilities(role);
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [issuedToken, setIssuedToken] = useState<string | null>(null);
-  const manages = role === "OWNER" || role === "ADMIN";
+  const [issuedToken, setIssuedToken] = useState<{ token: string; link: string; delivery: string } | null>(null);
+  // Admins can neither grant ADMIN nor change another admin (identity.change_role).
+  const assignable: Role[] = can.inviteAdmin ? ["ADMIN", "MEMBER", "VIEWER"] : ["MEMBER", "VIEWER"];
 
   const load = useCallback(async () => {
-    if (role === "VIEWER") return;
+    if (!can.viewMembers) return;
     try {
       setMembers(await api<Member[]>(`/api/v1/projects/${projectId}/members`));
-      setInvitations(manages ? await api<Invitation[]>(`/api/v1/projects/${projectId}/invitations`) : []);
+      setInvitations(can.manageTeam ? await api<Invitation[]>(`/api/v1/projects/${projectId}/invitations`) : []);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Unable to load team", true);
     }
-  }, [projectId, role, manages, onNotify]);
+  }, [projectId, can.viewMembers, can.manageTeam, onNotify]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  const run = async (action: () => Promise<unknown>, success: string | null, failure: string) => {
+    try {
+      await action();
+      if (success) onNotify(success);
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : failure, true);
+    }
+  };
+
   const invite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    try {
-      const created = await api<{ token: string }>(`/api/v1/projects/${projectId}/invitations`, {
-        method: "POST",
-        body: JSON.stringify({ email: form.get("email"), role: form.get("role") }),
-      });
-      setIssuedToken(created.token);
+    await run(async () => {
+      const created = await api<{ result: string; token?: string; link?: string; delivery?: string }>(
+        `/api/v1/projects/${projectId}/members`,
+        { method: "POST", body: JSON.stringify({ email: form.get("email"), role: form.get("role") }) },
+      );
       formElement.reset();
-      await load();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Invitation failed", true);
-    }
+      if (created.result === "ADDED") {
+        setIssuedToken(null);
+        onNotify(`${form.get("email")} already had an account and was added to the project.`);
+      } else {
+        setIssuedToken({ token: created.token ?? "", link: created.link ?? "", delivery: created.delivery ?? "" });
+      }
+    }, null, "Invitation failed");
   };
 
-  const changeRole = async (member: Member, next: string) => {
-    try {
-      await api(`/api/v1/projects/${projectId}/members/${member.membership_id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ role: next, row_version: member.row_version }),
-      });
-      onNotify(`${member.display_name} is now ${next}`);
-      await load();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Role change failed", true);
-    }
+  const transfer = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const membershipId = new FormData(event.currentTarget).get("membership_id");
+    if (!membershipId) return;
+    await run(() => api(`/api/v1/projects/${projectId}/ownership-transfer`, {
+      method: "POST", body: JSON.stringify({ membership_id: membershipId }),
+    }), "Ownership transferred. Your role is now ADMIN.", "Ownership transfer failed");
   };
 
-  const remove = async (member: Member) => {
-    try {
-      await api(`/api/v1/projects/${projectId}/members/${member.membership_id}`, { method: "DELETE" });
-      onNotify(`${member.display_name} removed`);
-      await load();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Removal failed", true);
-    }
-  };
+  const editable = (member: Member) => can.manageTeam && !!member.membership_id && member.role !== "OWNER"
+    && member.user_id !== currentUserId && (can.inviteAdmin || member.role !== "ADMIN");
 
-  const revoke = async (invitationId: string) => {
-    try {
-      await api(`/api/v1/projects/${projectId}/invitations/${invitationId}/revoke`, { method: "POST" });
-      await load();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Revoke failed", true);
-    }
-  };
-
-  if (role === "VIEWER") {
+  if (!can.viewMembers) {
     return (
-      <div className="drawer-section">
-        <h3>Team</h3>
+      <Section title="Team">
         <p className="muted-text">Viewers cannot see the member list.</p>
-      </div>
+      </Section>
     );
   }
 
   return (
-    <div className="drawer-section">
-      <div className="card-header">
-        <h3>Team</h3>
-        <span className="badge accent">{role}</span>
-      </div>
-      <div className="sub-list" aria-label="Project members">
-        {members.map((member) => (
-          <div key={member.membership_id ?? member.display_name} className="sub-item">
-            <div className="card-header">
-              <span>{member.display_name}{member.email ? ` · ${member.email}` : ""}</span>
-              <span className="badge">{member.role}</span>
-            </div>
-            {manages && member.membership_id && member.role !== "OWNER" && member.user_id !== currentUserId && (
-              <div className="btn-row">
-                <select className="field" aria-label={`Role for ${member.display_name}`} value={member.role}
-                        onChange={(event) => void changeRole(member, event.target.value)}>
-                  {ASSIGNABLE.map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
-                <button type="button" className="btn-danger" onClick={() => void remove(member)}>Remove</button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-      {manages && (
-        <>
+    <>
+      <Section title="Members" badge={members.length} label="Project members">
+        <DataTable label="Members" rows={members} rowKey={(m) => m.membership_id ?? m.display_name}
+                   empty="No members yet."
+                   columns={[
+                     { key: "name", header: "Name", primary: true, render: (m) => m.display_name },
+                     ...(can.manageTeam ? [
+                       { key: "email", header: "Email", render: (m: Member) => m.email ?? "—" },
+                       { key: "joined", header: "Joined", render: (m: Member) => formatDate(m.joined_at) },
+                     ] : []),
+                     { key: "role", header: "Role", render: (m) => editable(m) ? (
+                       <select className="field" aria-label={`Role for ${m.display_name}`} value={m.role}
+                               onChange={(event) => void run(() => api(`/api/v1/projects/${projectId}/members/${m.membership_id}`, {
+                                 method: "PATCH", body: JSON.stringify({ role: event.target.value, row_version: m.row_version }),
+                               }), `${m.display_name} is now ${event.target.value}`, "Role change failed")}>
+                         {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
+                       </select>
+                     ) : <span className="badge">{m.role}</span> },
+                     ...(can.manageTeam ? [{
+                       key: "actions", header: "", render: (m: Member) => editable(m) ? (
+                         <button type="button" className="btn-danger"
+                                 onClick={() => void run(() => api(`/api/v1/projects/${projectId}/members/${m.membership_id}`,
+                                   { method: "DELETE" }), `${m.display_name} removed`, "Removal failed")}>Remove</button>
+                       ) : null,
+                     }] : []),
+                   ]} />
+      </Section>
+
+      {can.manageTeam && (
+        <Section title="Add people" badge={invitations.filter((i) => i.status === "PENDING").length}>
           <form className="inline-form" onSubmit={invite}>
             <div className="field-row">
-              <input className="field" name="email" type="email" placeholder="Invitee email" required />
+              <input className="field" name="email" type="email" placeholder="Email (existing accounts are added at once)" aria-label="Invitee email" required />
               <select className="field" name="role" aria-label="Invitation role" defaultValue="MEMBER">
-                {ASSIGNABLE.filter((r) => role === "OWNER" || r !== "ADMIN").map((r) => <option key={r} value={r}>{r}</option>)}
+                {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
+              <button type="submit" className="btn-primary">Add or invite</button>
             </div>
-            <button type="submit" className="btn-primary">Invite</button>
           </form>
           {issuedToken && (
             <>
-              <p className="muted-text">Invitation token — shown once; share it with the invitee securely (expires in 48 hours).</p>
-              <pre className="code-block">{issuedToken}</pre>
+              <p className="muted-text">
+                {issuedToken.delivery === "SENT" ? "Invitation email sent. "
+                  : issuedToken.delivery === "OUTBOX" ? "SMTP is not configured: the email was written to the .st_mail folder. "
+                  : "The email could not be sent. "}
+                Share this link securely if needed. It is shown once and expires in 48 hours.
+              </p>
+              <pre className="code-block">{issuedToken.link || issuedToken.token}</pre>
             </>
           )}
-          {invitations.filter((i) => i.status === "PENDING").map((invitation) => (
-            <div key={invitation.invitation_id} className="sub-item">
-              <div className="card-header">
-                <span>{invitation.email} · {invitation.role}</span>
-                <button type="button" className="btn-secondary" onClick={() => void revoke(invitation.invitation_id)}>Revoke</button>
-              </div>
-              <p className="muted-text">expires {new Date(invitation.expires_at).toLocaleString()}</p>
-            </div>
-          ))}
-        </>
+          <DataTable label="Pending invitations" rows={invitations.filter((i) => i.status === "PENDING")}
+                     rowKey={(i) => i.invitation_id} empty="No pending invitations."
+                     columns={[
+                       { key: "email", header: "Email", primary: true, render: (i) => i.email },
+                       { key: "role", header: "Role", render: (i) => <span className="badge">{i.role}</span> },
+                       { key: "expires", header: "Expires", render: (i) => formatDate(i.expires_at) },
+                       { key: "actions", header: "", render: (i) => (
+                         <div className="btn-row">
+                         <button type="button" className="btn-secondary"
+                                 onClick={() => void run(async () => {
+                                   const sent = await api<{ token: string; link: string; delivery: string }>(
+                                     `/api/v1/projects/${projectId}/invitations/${i.invitation_id}/resend`, { method: "POST" });
+                                   setIssuedToken(sent);
+                                 }, "Invitation re-sent", "Resend failed")}>Resend</button>
+                         <button type="button" className="btn-secondary"
+                                 onClick={() => void run(() => api(`/api/v1/projects/${projectId}/invitations/${i.invitation_id}/revoke`,
+                                   { method: "POST" }), "Invitation revoked", "Revoke failed")}>Revoke</button>
+                         </div>
+                       ) },
+                     ]} />
+        </Section>
       )}
-    </div>
+
+      {can.transferOwnership && (
+        <Section title="Transfer ownership">
+          <p className="muted-text">Hand the project to another member. You become an admin; this needs a recent sign-in.</p>
+          <form className="inline-form" onSubmit={transfer}>
+            <div className="field-row">
+              <select className="field" name="membership_id" aria-label="New owner" defaultValue="">
+                <option value="" disabled>Choose a member</option>
+                {members.filter((m) => m.membership_id && m.user_id !== currentUserId).map((m) => (
+                  <option key={m.membership_id} value={m.membership_id}>{m.display_name} · {m.role}</option>
+                ))}
+              </select>
+              <button type="submit" className="btn-danger">Transfer</button>
+            </div>
+          </form>
+        </Section>
+      )}
+    </>
   );
 }

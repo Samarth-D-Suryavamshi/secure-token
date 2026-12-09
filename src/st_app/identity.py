@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .crypto_primitives import (
+    constant_time_equals,
     decrypt_secret,
     encrypt_secret,
     hash_password,
@@ -130,7 +131,7 @@ def create_account(db: Session, email: str, display_name: str, password: str,
     if violation:
         raise IdentityError(422, violation)
     if db.scalar(select(UserAccount.user_id).where(UserAccount.email == normalized)):
-        raise IdentityError(409, "ACCOUNT_EXISTS")
+        raise IdentityError(409, "ACCOUNT_EXISTS", "an account with this email already exists: sign in instead and the invitation is accepted automatically")
     now = utcnow()
     user = UserAccount(display_name=display_name.strip(), email=normalized, account_status=status,
                        email_verified_at=now, updated_at=now)
@@ -312,6 +313,54 @@ def change_password(db: Session, resolved: ResolvedSession, current: str, new: s
     return issued
 
 
+RESET_TTL_SECONDS = 30 * 60
+
+
+def _reset_signature(user_id: str, expires: int, password_hash: str) -> str:
+    import hashlib
+    import hmac
+
+    from .crypto_primitives import _data_key
+
+    # Bound to the current password hash: the token stops working the moment the password changes (single use).
+    return hmac.new(_data_key(), f"{user_id}|{expires}|{password_hash}".encode(), hashlib.sha256).hexdigest()
+
+
+def request_password_reset(db: Session, email: str) -> None:
+    """Always succeeds from the caller's view: whether the account exists is never revealed."""
+    from . import mailer
+
+    user = db.scalar(select(UserAccount).where(UserAccount.email == normalize_email(email)))
+    credential = db.scalar(select(AuthCredential).where(AuthCredential.user_id == user.user_id)) if user else None
+    if user is None or credential is None or not user.email or user.account_status != "ACTIVE":
+        security_event(db, "PASSWORD_RESET_REQUESTED", outcome="DENY", reason_code="UNKNOWN_ACCOUNT")
+        return
+    expires = int(utcnow().timestamp()) + RESET_TTL_SECONDS
+    token = f"{user.user_id}.{expires}.{_reset_signature(user.user_id, expires, credential.password_hash)}"
+    result = mailer.send_password_reset(user.email, token)
+    security_event(db, "PASSWORD_RESET_REQUESTED", outcome="ALLOW", actor_id=user.user_id,
+                   metadata={"delivery": result.status})
+
+
+def reset_password(db: Session, token: str, new_password: str) -> None:
+    try:
+        user_id, expires_raw, signature = token.split(".", 2)
+        expires = int(expires_raw)
+    except ValueError as exc:
+        raise IdentityError(422, "RESET_TOKEN_INVALID") from exc
+    credential = db.scalar(select(AuthCredential).where(AuthCredential.user_id == user_id))
+    if (credential is None or expires < utcnow().timestamp()
+            or not constant_time_equals(signature, _reset_signature(user_id, expires, credential.password_hash))):
+        raise IdentityError(422, "RESET_TOKEN_INVALID")
+    violation = password_policy_violation(new_password)
+    if violation:
+        raise IdentityError(422, violation)
+    credential.password_hash = hash_password(new_password)
+    credential.password_changed_at = utcnow()
+    revoke_all_sessions(db, user_id, "PASSWORD_RESET")
+    security_event(db, "PASSWORD_RESET", outcome="ALLOW", actor_id=user_id)
+
+
 def reauthenticate(db: Session, resolved: ResolvedSession, password: str, totp: str | None) -> None:
     credential = db.scalar(select(AuthCredential).where(AuthCredential.user_id == resolved.user.user_id))
     ok = credential is not None and verify_password(credential.password_hash, password)
@@ -443,6 +492,53 @@ def create_invitation(db: Session, resolved: ResolvedSession, project_id: str, a
     security_event(db, "INVITE_CREATED", outcome="ALLOW", actor_id=resolved.user.user_id, project_id=project_id,
                    target_type="invitation", target_id=invitation.invitation_id, metadata={"role": role})
     return invitation, raw
+
+
+def add_existing_member(db: Session, resolved: ResolvedSession, project_id: str, actor_role: str,
+                        email: str, role: str) -> ProjectMembership | None:
+    """Add an account that already exists straight into the project. Returns None when no such account exists
+    (the caller then sends an invitation instead)."""
+    if actor_role not in ("OWNER", "ADMIN"):
+        raise IdentityError(403, "FORBIDDEN")
+    if role not in ("ADMIN", "MEMBER", "VIEWER"):
+        raise IdentityError(422, "INVALID_INVITATION_ROLE")
+    if actor_role == "ADMIN" and role == "ADMIN":
+        raise IdentityError(403, "ADMIN_CANNOT_GRANT_ADMIN")
+    require_privileged_step_up(db, resolved)
+    user = db.scalar(select(UserAccount).where(UserAccount.email == normalize_email(email)))
+    if user is None or user.account_status != "ACTIVE":
+        return None
+    now = utcnow()
+    membership = db.scalar(select(ProjectMembership).where(
+        ProjectMembership.project_id == project_id, ProjectMembership.user_id == user.user_id).with_for_update())
+    if membership is None:
+        membership = ProjectMembership(project_id=project_id, user_id=user.user_id, role=role,
+                                       membership_status="ACTIVE", invited_by_user_id=resolved.user.user_id,
+                                       joined_at=now)
+        db.add(membership)
+    elif membership.membership_status == "ACTIVE":
+        raise IdentityError(409, "ALREADY_MEMBER", "this person is already a member")
+    else:
+        membership.role, membership.membership_status = role, "ACTIVE"
+        membership.removed_at, membership.joined_at = None, now
+        membership.row_version += 1
+    db.flush()
+    security_event(db, "MEMBER_ADDED", outcome="ALLOW", actor_id=resolved.user.user_id, project_id=project_id,
+                   target_type="user", target_id=user.user_id, metadata={"role": role})
+    return membership
+
+
+def resend_invitation(db: Session, resolved: ResolvedSession, project_id: str, actor_role: str,
+                      invitation_id: str) -> tuple[ProjectInvitation, str]:
+    """Revoke a pending invitation and issue a fresh token for the same email and role."""
+    old = db.scalar(select(ProjectInvitation).where(
+        ProjectInvitation.invitation_id == invitation_id, ProjectInvitation.project_id == project_id))
+    if old is None:
+        raise IdentityError(404, "NOT_FOUND")
+    if old.status == "PENDING":
+        revoke_invitation(db, resolved, project_id, actor_role, invitation_id)
+        db.flush()
+    return create_invitation(db, resolved, project_id, actor_role, old.email_normalized, old.role)
 
 
 def _pending_invitation(db: Session, raw_token: str, *, lock: bool) -> ProjectInvitation:

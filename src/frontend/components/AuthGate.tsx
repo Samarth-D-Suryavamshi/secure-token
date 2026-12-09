@@ -26,7 +26,10 @@ type AuthGateProps = {
 
 /** Sign-in and invitation-based registration (spec 02: there is no open self-registration). */
 export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGateProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const params = new URLSearchParams(window.location.search);
+  const linkInvitation = params.get("invitation") || "";
+  const resetToken = params.get("reset") || "";
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">(resetToken ? "reset" : "login");
   const [needsTotp, setNeedsTotp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +51,14 @@ export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGatePr
       });
       const invitation = String(form.get("invitation") || "").trim();
       if (invitation) {
-        await api("/api/v1/auth/invitations/accept", { method: "POST", body: JSON.stringify({ token: invitation }) });
+        try {
+          await api("/api/v1/auth/invitations/accept", { method: "POST", body: JSON.stringify({ token: invitation }) });
+        } catch (acceptErr) {
+          // Signed in already: report the invitation problem but do not keep the user on the sign-in screen.
+          window.alert(`Signed in, but the invitation could not be accepted: ${
+            acceptErr instanceof Error ? acceptErr.message : "unknown error"}`);
+        }
+        window.history.replaceState(null, "", window.location.pathname);
       }
       onAuthenticated(await api<Session>("/api/v1/me"));
     } catch (err) {
@@ -81,11 +91,54 @@ export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGatePr
       setNotice("Account created. Sign in with the same invitation token to join the project.");
       setMode("login");
     } catch (err) {
+      if (err instanceof ApiError && err.code === "ACCOUNT_EXISTS") {
+        setNotice("You already have an account. Sign in below: the invitation is accepted automatically.");
+        setMode("login");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Registration failed");
     } finally {
       setBusy(false);
     }
   };
+
+  const forgot = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/v1/auth/password-reset/request", { method: "POST", body: JSON.stringify({ email: form.get("email") }) });
+      setNotice("If that account exists, a reset link is on its way. Check your inbox (or the .st_mail folder in development).");
+      setMode("login");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not request a reset");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/v1/auth/password-reset/confirm", {
+        method: "POST", body: JSON.stringify({ token: resetToken, new_password: form.get("password") }),
+      });
+      window.history.replaceState(null, "", window.location.pathname);
+      setNotice("Password changed. Sign in with your new password.");
+      setMode("login");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "This reset link is invalid or has expired");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const subtitle = { login: "Sign in to your workspace", register: "Join a project with your invitation",
+    forgot: "Reset your password", reset: "Choose a new password" }[mode];
 
   return (
     <div className="gemini-shell">
@@ -95,7 +148,7 @@ export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGatePr
             <section className="welcome-hero" aria-label="Sign in">
               <h1 className="welcome-title">{title}</h1>
               <p className="welcome-subtitle">
-                {mode === "login" ? "Sign in to your workspace" : "Join a project with your invitation"}
+                {subtitle}
               </p>
               <div className="assistant-row">
                 <div className="assistant-avatar">
@@ -114,7 +167,7 @@ export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGatePr
                                autoComplete="one-time-code" />
                       )}
                       <input className="field" name="invitation" placeholder="Invitation token (optional)"
-                             autoComplete="off" />
+                             autoComplete="off" defaultValue={linkInvitation} />
                       <div className="btn-row">
                         <button type="submit" className="btn-primary" disabled={busy}>
                           {busy ? "Signing in..." : "Sign in"}
@@ -122,11 +175,31 @@ export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGatePr
                         <button type="button" className="btn-secondary" onClick={() => { setMode("register"); setError(null); }}>
                           I have an invitation
                         </button>
+                        <button type="button" className="btn-link" onClick={() => { setMode("forgot"); setError(null); }}>
+                          Forgot password?
+                        </button>
+                      </div>
+                    </form>
+                  ) : mode === "forgot" ? (
+                    <form className="inline-form" onSubmit={forgot}>
+                      <input className="field" name="email" type="email" placeholder="Account email" autoComplete="username" required />
+                      <div className="btn-row">
+                        <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Sending..." : "Send reset link"}</button>
+                        <button type="button" className="btn-secondary" onClick={() => setMode("login")}>Back to sign in</button>
+                      </div>
+                    </form>
+                  ) : mode === "reset" ? (
+                    <form className="inline-form" onSubmit={reset}>
+                      <input className="field" name="password" type="password" placeholder="New password (12+ characters)"
+                             autoComplete="new-password" minLength={12} required />
+                      <div className="btn-row">
+                        <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving..." : "Set new password"}</button>
                       </div>
                     </form>
                   ) : (
                     <form className="inline-form" onSubmit={register}>
-                      <input className="field" name="invitation" placeholder="Invitation token" autoComplete="off" required />
+                      <input className="field" name="invitation" placeholder="Invitation token" autoComplete="off" required
+                             defaultValue={linkInvitation} />
                       <input className="field" name="email" type="email" placeholder="Invited email" autoComplete="username" required />
                       <input className="field" name="name" placeholder="Display name" required />
                       <input className="field" name="password" type="password" placeholder="Password (12+ characters)"

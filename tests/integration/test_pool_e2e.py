@@ -153,11 +153,9 @@ def _provider_login(tenant, name: str) -> tuple[TestClient, str]:
 def _export(world) -> dict:
     owner, pid, tid = world["owner"], world["project_id"], world["task_id"]
     iid = world["integration"]["integration_id"]
-    for capacity in ("PROJECT_OWNER", "CLAIMANT"):
-        response = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-consents",
-                              json={"integration_id": iid, "capacity": capacity})
-        assert response.status_code == 200, response.text
-    response = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-exports", json={"integration_id": iid})
+    # Filing is the consent: the owner/admin confirms the shown payload when filing.
+    response = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-exports",
+                          json={"integration_id": iid, "reason": "The agent run failed verification"})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -197,18 +195,14 @@ def test_export_requires_both_consents_and_withdrawal_revokes(world):
     owner, pid, tid = world["owner"], world["project_id"], world["task_id"]
     iid = world["integration"]["integration_id"]
     missing = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-exports", json={"integration_id": iid})
-    assert missing.status_code == 409 and missing.json()["code"] == "CONSENT_REQUIRED"
+    assert missing.status_code == 422 and missing.json()["code"] == "REASON_REQUIRED"
     exported = _export(world)
-    consents = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-consents",
-                          json={"integration_id": iid, "capacity": "CLAIMANT"}).json()
-    withdrawn = owner.post(f"/api/v1/projects/{pid}/pool-consents/{consents['consent_id']}/withdraw")
-    assert withdrawn.status_code == 200
     with SessionLocal() as db:
         from src.st_app.core_pool_models import ExportConsent
-        old = db.scalars(select(ExportConsent).where(ExportConsent.task_id == tid,
-                                                     ExportConsent.consenter_capacity == "CLAIMANT")).all()
-    first = next(c for c in old if c.consent_id != consents["consent_id"])
-    result = owner.post(f"/api/v1/projects/{pid}/pool-consents/{first.consent_id}/withdraw").json()
+        given = db.scalars(select(ExportConsent).where(ExportConsent.task_id == tid,
+                                                       ExportConsent.consenter_capacity == "CLAIMANT")).all()
+    assert len(given) == 1  # filing recorded the consent
+    result = owner.post(f"/api/v1/projects/{pid}/pool-consents/{given[0].consent_id}/withdraw").json()
     assert exported["export_id"] in result["revoked_exports"]
     claimant, csrf = _provider_login(world["tenant"], "claimant")
     response = claimant.post("/api/provider/v1/claims", json={"export_id": exported["export_id"],
@@ -285,3 +279,70 @@ def test_claim_token_binding_is_hashed_never_stored_raw(world):
         assert row.claimant_binding_hash == sha256_hex(exported["claim_token"])
         assert exported["claim_token"] not in str(row.payload_json)
         assert "raw_request" not in str(row.payload_json) and "synthetic request" not in str(row.payload_json)
+
+
+def _member(world, role: str):
+    from tests.integration.test_identity_rbac import enroll_totp_and_reauth
+    owner, pid = world["owner"], world["project_id"]
+    enroll_totp_and_reauth(owner)
+    person = user_client(app, f"Core {role.title()}", f"{role.lower()}-{uuid4().hex[:8]}@core.test")
+    email = person.get("/api/v1/me").json()["account"]["email"]
+    added = owner.post(f"/api/v1/projects/{pid}/members", json={"email": email, "role": role})
+    assert added.status_code == 201, added.text
+    return person
+
+
+def test_only_owner_and_admin_file_claims(world):
+    pid, tid, iid = world["project_id"], world["task_id"], world["integration"]["integration_id"]
+    body = {"integration_id": iid, "reason": "Verification failed"}
+    member = _member(world, "MEMBER")
+    denied = member.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-exports", json=body)
+    assert denied.status_code == 403
+    preview = member.get(f"/api/v1/projects/{pid}/tasks/{tid}/pool-claim-preview").json()
+    assert preview["eligible"] is False and any("owners and admins" in p for p in preview["problems"])
+    admin = _member(world, "ADMIN")
+    filed = admin.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-exports", json=body)
+    assert filed.status_code == 200, filed.text
+
+
+def test_draft_is_exactly_what_gets_signed_and_honours_options(world):
+    owner, pid, tid = world["owner"], world["project_id"], world["task_id"]
+    iid = world["integration"]["integration_id"]
+    options = {"integration_id": iid, "reason": "Tests failed after the change", "claim_type": "TOOL_FAILURE",
+               "categories": ["AC_RESULTS", "USAGE"], "model_calls": "LINKED", "note": "See AC-02"}
+    draft = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-claim-draft", json=options)
+    assert draft.status_code == 200, draft.text
+    sent = draft.json()
+    assert sent["claim_context"]["claim_type"] == "TOOL_FAILURE" and sent["claim_context"]["reason"].startswith("Tests")
+    assert sent["claim_context"]["note_to_reviewer"] == "See AC-02"
+    assert sent["failure"]["category"] is None  # FAILURE_ATTRIBUTION not chosen
+    assert all(call["causally_linked"] for call in sent["model_calls"])
+    assert sent["consent"]["categories"] == ["TASK_OUTCOME", "REQUIREMENT_HASH", "SNAPSHOT_HASHES", "AC_RESULTS",
+                                             "USAGE"]
+    exported = owner.post(f"/api/v1/projects/{pid}/tasks/{tid}/pool-exports", json=options).json()
+    with SessionLocal() as db:
+        from src.st_app.core_pool_models import CoreEvidenceExport
+        signed = db.get(CoreEvidenceExport, exported["export_id"]).payload_json["payload"]
+    volatile = ("export_id", "nonce", "issued_at", "expires_at", "consent")
+    assert {k: v for k, v in signed.items() if k not in volatile} == \
+        {k: v for k, v in sent.items() if k not in volatile}
+
+
+def test_callback_carries_amounts_and_core_shows_claim_detail(world):
+    tenant, owner, pid = world["tenant"], world["owner"], world["project_id"]
+    exported = _export(world)
+    claimant, csrf = _provider_login(tenant, "claimant")
+    claim = claimant.post("/api/provider/v1/claims", json={"export_id": exported["export_id"],
+                                                          "claim_token": exported["claim_token"]},
+                          headers={"X-CSRF-Token": csrf, "Idempotency-Key": "amount-claim"}).json()
+    TestClient(app).post(f"/api/provider/v1/claims/{claim['claim_id']}/settle",
+                         headers={"Authorization": f"Bearer {tenant.service_tokens['ledger']}",
+                                  "Idempotency-Key": "amount-settle"})
+    workers.deliver_outbox(world["transport"].provider_sender, org_ids=[tenant.org_id])
+    rows = owner.get(f"/api/v1/projects/{pid}/pool-claims").json()
+    assert rows[0]["settled_credits"] == "48000" and rows[0]["reason"] == "The agent run failed verification"
+    detail = owner.get(f"/api/v1/projects/{pid}/pool-claims/{claim['claim_id']}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["status"] == "SETTLED" and body["sent_payload"]["task_ref"] == world["task_id"]
+    assert [h["status"] for h in body["history"]][-1] == "SETTLED"

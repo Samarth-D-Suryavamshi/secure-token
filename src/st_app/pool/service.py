@@ -1266,6 +1266,15 @@ def claim_view(db: Session, actor: ProviderActor, claim: PoolClaim, *, detailed:
             "policy_version_id": claim.policy_version_id, "simulated": True,
             "credit_quantity": calculation.credit_quantity if calculation else None,
             "decision_notified_at": claim.decision_notified_at.isoformat() if claim.decision_notified_at else None}
+    paid_debit, settled = _paid_totals(db, claim.claim_id)
+    view.update({"settled_credits": settled, "paid_debit": str(paid_debit),
+                 "settlement_currency": calculation.currency if calculation else None})
+    payload = db.scalar(select(PoolClaimEvidence.content_json).where(
+        PoolClaimEvidence.export_id == claim.export_id, PoolClaimEvidence.evidence_kind == "EXPORT_PAYLOAD"))
+    context = (payload or {}).get("claim_context") or {}
+    view["claim_context"] = {"claim_type": context.get("claim_type"), "reason": context.get("reason"),
+                             "note_to_reviewer": context.get("note_to_reviewer"),
+                             "evidence_categories": ((payload or {}).get("consent") or {}).get("categories")}
     reviewer_view = actor.user_id != claim.claimant_id or actor.has(*OVERSIGHT_ROLES)
     if reviewer_view:
         view.update({
@@ -1297,6 +1306,12 @@ def claim_view(db: Session, actor: ProviderActor, claim: PoolClaim, *, detailed:
                 for line in db.scalars(select(PoolClaimCalculationLine).where(
                     PoolClaimCalculationLine.calculation_id == calculation.calculation_id)
                     .order_by(PoolClaimCalculationLine.ordinal)).all()]
+    if detailed:
+        view["ledger"] = [
+            {"entry_type": e.entry_type, "account": e.account, "reserve_delta": str(e.reserve_delta),
+             "credit_delta": e.credit_delta, "currency": e.currency, "created_at": e.created_at.isoformat()}
+            for e in db.scalars(select(SimulatedLedgerEntry).where(SimulatedLedgerEntry.claim_id == claim.claim_id)
+                                .order_by(SimulatedLedgerEntry.created_at)).all()]
     appeal = db.scalar(select(PoolClaimAppeal).where(PoolClaimAppeal.claim_id == claim.claim_id))
     view["appeal"] = appeal_view(db, appeal) if appeal else None
     return view

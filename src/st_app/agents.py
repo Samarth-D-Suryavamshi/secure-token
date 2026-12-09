@@ -17,6 +17,7 @@ from datetime import timedelta
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from .agent_catalog import role_tools
 from .context_service import read_artifact_bytes, sha256, store_artifact
 from .harness import LEASE, HarnessError, baseline_problem, workspace_changes
 from .harness_models import (
@@ -38,17 +39,9 @@ MAX_HANDOFF_BYTES = 64 * 1024
 HANDOFF_REQUIRED = ("status", "objective", "completed_steps", "decisions", "unresolved_questions", "evidence_refs",
                     "next_action", "risks")
 HANDOFF_FORBIDDEN_KEYS = {"conversation", "transcript", "messages", "chat_history", "reasoning", "chain_of_thought"}
-ROLE_TOOLS = {  # least privilege per role; grants may narrow further, never widen
-    "IMPLEMENTER": {"read_file", "list_directory", "search_code", "create_file", "modify_file", "apply_patch",
-                    "inspect_diff", "run_tests"},
-    "TESTER": {"read_file", "list_directory", "search_code", "inspect_diff", "run_tests", "run_command"},
-    "REVIEWER": {"read_file", "list_directory", "search_code", "inspect_diff"},
-}
-READ_ONLY_TOOLS = {"read_file", "list_directory", "search_code", "inspect_diff"}
-
-
-def _role_tools(role: str) -> set[str]:
-    return ROLE_TOOLS.get(role, READ_ONLY_TOOLS)
+def _role_tools(role: str) -> frozenset[str]:
+    """Least privilege per role (agent_catalog); grants may narrow further, never widen."""
+    return role_tools(role)
 
 
 def start_agent_run(db: Session, task: PlanTask, *, agent_id: str, grant_id: str, assigned_by_type: str,
@@ -104,6 +97,10 @@ def preflight_agent(db: Session, agent_run_id: str, task: PlanTask, *, tool_name
                 raise IdentityError(403, "ROLE_TOOL_NOT_ALLOWED")
             authorize_agent_tool(db, run.grant_id, task.project_id, plan.task_id, tool_name,
                                  expected_grant_version=run.grant_version)
+            cap = db.get_one(AgentGrant, run.grant_id).max_tool_calls
+            if cap is not None and run.tool_calls >= cap:
+                raise IdentityError(403, "TOOL_CALL_CAP_REACHED")
+            run.tool_calls += 1
         else:
             grant = db.get_one(AgentGrant, run.grant_id)
             agent = db.get_one(AgentIdentity, run.agent_id)

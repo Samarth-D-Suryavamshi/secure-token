@@ -14,7 +14,8 @@ Security (child 16 §E):
 Revision ID: c7a1e5d2f903
 Revises: b1d2e3f4a501
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "c7a1e5d2f903"
 down_revision = "b1d2e3f4a501"
@@ -93,9 +94,9 @@ AUTH_LOOKUP_TABLES = ("provider_user", "provider_credential", "provider_session"
 
 def upgrade() -> None:
     for statement in DDL:
-        op.execute(statement)
+        execute(statement)
 
-    op.execute(f"""
+    execute(f"""
         DO $$ BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{POOL_ROLE}') THEN
                 CREATE ROLE {POOL_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT;
@@ -103,35 +104,35 @@ def upgrade() -> None:
         END $$;
     """)
     # The application login role may assume the pool role; it never owns pool data through it.
-    op.execute(f"GRANT {POOL_ROLE} TO CURRENT_USER")
-    op.execute("DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO {role}', current_schema()); END $$;"
+    execute(f"GRANT {POOL_ROLE} TO CURRENT_USER")
+    execute("DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO {role}', current_schema()); END $$;"
                .replace("{role}", POOL_ROLE))
 
-    op.execute("""
+    execute("""
         CREATE OR REPLACE FUNCTION pool_append_only() RETURNS trigger AS $$
         BEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql;
     """)
     for table in TENANT_TABLES:
-        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
-        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
-        op.execute(
+        execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+        execute(
             f"CREATE POLICY {table}_tenant_isolation ON {table} "
             f"USING (provider_org_id = current_setting('app.provider_org_id', true)) "
             f"WITH CHECK (provider_org_id = current_setting('app.provider_org_id', true))"
         )
         if table in APPEND_ONLY_TABLES:
-            op.execute(f"GRANT SELECT, INSERT ON {table} TO {POOL_ROLE}")
-            op.execute(f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
+            execute(f"GRANT SELECT, INSERT ON {table} TO {POOL_ROLE}")
+            execute(f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
                        f"FOR EACH ROW EXECUTE FUNCTION pool_append_only()")
         else:
-            op.execute(f"GRANT SELECT, INSERT, UPDATE ON {table} TO {POOL_ROLE}")
+            execute(f"GRANT SELECT, INSERT, UPDATE ON {table} TO {POOL_ROLE}")
     for table in AUTH_LOOKUP_TABLES:
-        op.execute(
+        execute(
             f"CREATE POLICY {table}_auth_lookup ON {table} FOR SELECT "
             f"USING (current_setting('app.provider_auth_lookup', true) = 'on')"
         )
     # Workers discover tenant ids (and nothing else) before binding to one tenant per transaction.
-    op.execute(
+    execute(
         "CREATE POLICY provider_organization_discovery ON provider_organization FOR SELECT "
         "USING (current_setting('app.provider_discovery', true) = 'on')"
     )
@@ -139,10 +140,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for table in APPEND_ONLY_TABLES:
-        op.execute(f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}")
-    op.execute("DROP FUNCTION IF EXISTS pool_append_only()")
+        execute(f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}")
+    execute("DROP FUNCTION IF EXISTS pool_append_only()")
     for table in reversed(CREATED_TABLES):
-        op.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
-    op.execute("DO $$ BEGIN EXECUTE format('REVOKE ALL ON SCHEMA %I FROM {role}', current_schema()); END $$;"
+        execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+    execute("DO $$ BEGIN EXECUTE format('REVOKE ALL ON SCHEMA %I FROM {role}', current_schema()); END $$;"
                .replace("{role}", POOL_ROLE))
     # The cluster-wide role is kept: other schemas/databases may still reference it.

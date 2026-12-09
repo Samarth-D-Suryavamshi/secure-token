@@ -19,6 +19,14 @@ def _ts(name: str, nullable: bool = True) -> sa.Column:
     return sa.Column(name, sa.DateTime(timezone=True), nullable=nullable)
 
 
+def _create_table(*args, **kwargs) -> None:
+    op.create_table(*args, if_not_exists=True, **kwargs)
+
+
+def _create_index(*args, **kwargs) -> None:
+    op.create_index(*args, if_not_exists=True, **kwargs)
+
+
 def upgrade() -> None:
     # Expand user_account (global identity only). Idempotent: the frozen base revision builds
     # user_account from the live ORM, which may already carry these columns.
@@ -37,13 +45,16 @@ def upgrade() -> None:
     uniques = inspector.get_unique_constraints("user_account")
     if not any(constraint["column_names"] == ["email"] for constraint in uniques):
         op.create_unique_constraint("uq_user_account_email", "user_account", ["email"])
-    op.create_check_constraint(
-        "ck_user_account_status", "user_account",
-        "account_status IN ('INVITED', 'ACTIVE', 'LOCKED', 'SUSPENDED', 'CLOSED')")
-    op.create_check_constraint("ck_user_account_email_normalized", "user_account",
-                               "email IS NULL OR email = lower(btrim(email))")
+    checks = {constraint["name"] for constraint in inspector.get_check_constraints("user_account")}
+    if "ck_user_account_status" not in checks:
+        op.create_check_constraint(
+            "ck_user_account_status", "user_account",
+            "account_status IN ('INVITED', 'ACTIVE', 'LOCKED', 'SUSPENDED', 'CLOSED')")
+    if "ck_user_account_email_normalized" not in checks:
+        op.create_check_constraint("ck_user_account_email_normalized", "user_account",
+                                   "email IS NULL OR email = lower(btrim(email))")
 
-    op.create_table(
+    _create_table(
         "auth_credential",
         sa.Column("credential_id", sa.String(36), primary_key=True),
         sa.Column("user_id", sa.String(36), sa.ForeignKey("user_account.user_id"), nullable=False, unique=True),
@@ -56,7 +67,7 @@ def upgrade() -> None:
         _ts("totp_enabled_at"), _ts("created_at"), _ts("updated_at"),
         sa.CheckConstraint("hash_algorithm = 'ARGON2ID'", name="ck_auth_credential_argon2id"),
     )
-    op.create_table(
+    _create_table(
         "auth_session",
         sa.Column("session_id", sa.String(36), primary_key=True),
         sa.Column("user_id", sa.String(36), sa.ForeignKey("user_account.user_id"), nullable=False),
@@ -69,9 +80,9 @@ def upgrade() -> None:
         sa.Column("user_agent_hash", sa.String(64)),
         sa.Column("ip_prefix_hash", sa.String(64)),
     )
-    op.create_index("ix_auth_session_user_active", "auth_session", ["user_id", "absolute_expires_at"],
+    _create_index("ix_auth_session_user_active", "auth_session", ["user_id", "absolute_expires_at"],
                     postgresql_where=sa.text("revoked_at IS NULL"))
-    op.create_table(
+    _create_table(
         "auth_login_event",
         sa.Column("event_id", sa.String(36), primary_key=True),
         sa.Column("user_id", sa.String(36), sa.ForeignKey("user_account.user_id")),
@@ -85,10 +96,10 @@ def upgrade() -> None:
             "outcome IN ('SUCCESS', 'INVALID_CREDENTIAL', 'LOCKED', 'INVITE_REQUIRED', "
             "'ACCOUNT_DISABLED', 'MFA_REQUIRED', 'MFA_INVALID')", name="ck_auth_login_event_outcome"),
     )
-    op.create_index("ix_auth_login_event_email_time", "auth_login_event", ["normalized_email_hash", "occurred_at"])
-    op.create_index("ix_auth_login_event_ip_time", "auth_login_event", ["ip_prefix_hash", "occurred_at"])
+    _create_index("ix_auth_login_event_email_time", "auth_login_event", ["normalized_email_hash", "occurred_at"])
+    _create_index("ix_auth_login_event_ip_time", "auth_login_event", ["ip_prefix_hash", "occurred_at"])
 
-    op.create_table(
+    _create_table(
         "project_membership",
         sa.Column("membership_id", sa.String(36), primary_key=True),
         sa.Column("project_id", sa.String(36), sa.ForeignKey("project.project_id"), nullable=False),
@@ -104,12 +115,12 @@ def upgrade() -> None:
         sa.CheckConstraint("membership_status IN ('ACTIVE', 'SUSPENDED', 'REMOVED')",
                            name="ck_project_membership_status"),
     )
-    op.create_index("uq_project_single_active_owner", "project_membership", ["project_id"], unique=True,
+    _create_index("uq_project_single_active_owner", "project_membership", ["project_id"], unique=True,
                     postgresql_where=sa.text("role = 'OWNER' AND membership_status = 'ACTIVE'"))
-    op.create_index("ix_project_membership_project_role_status", "project_membership",
+    _create_index("ix_project_membership_project_role_status", "project_membership",
                     ["project_id", "role", "membership_status"])
 
-    op.create_table(
+    _create_table(
         "project_invitation",
         sa.Column("invitation_id", sa.String(36), primary_key=True),
         sa.Column("project_id", sa.String(36), sa.ForeignKey("project.project_id"), nullable=False),
@@ -125,11 +136,11 @@ def upgrade() -> None:
         sa.CheckConstraint("status IN ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED')",
                            name="ck_project_invitation_status"),
     )
-    op.create_index("uq_project_invitation_pending_email", "project_invitation",
+    _create_index("uq_project_invitation_pending_email", "project_invitation",
                     ["project_id", "email_normalized"], unique=True,
                     postgresql_where=sa.text("status = 'PENDING'"))
 
-    op.create_table(
+    _create_table(
         "agent_identity",
         sa.Column("agent_id", sa.String(36), primary_key=True),
         sa.Column("project_id", sa.String(36), sa.ForeignKey("project.project_id"), nullable=False),
@@ -144,7 +155,7 @@ def upgrade() -> None:
         sa.CheckConstraint("status IN ('ACTIVE', 'PAUSED', 'REVOKED', 'RETIRED')", name="ck_agent_identity_status"),
         sa.UniqueConstraint("project_id", "agent_id", name="uq_agent_identity_project_agent"),
     )
-    op.create_table(
+    _create_table(
         "agent_grant",
         sa.Column("grant_id", sa.String(36), primary_key=True),
         sa.Column("agent_id", sa.String(36), nullable=False),
@@ -165,10 +176,10 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["project_id", "agent_id"], ["agent_identity.project_id", "agent_identity.agent_id"],
                                 name="fk_agent_grant_same_project_agent"),
     )
-    op.create_index("ix_agent_grant_project_active", "agent_grant", ["project_id", "agent_id"],
+    _create_index("ix_agent_grant_project_active", "agent_grant", ["project_id", "agent_id"],
                     postgresql_where=sa.text("revoked_at IS NULL"))
 
-    op.create_table(
+    _create_table(
         "security_event",
         sa.Column("event_id", sa.String(36), primary_key=True),
         sa.Column("event_type", sa.String(48), nullable=False),
@@ -185,8 +196,8 @@ def upgrade() -> None:
         sa.CheckConstraint("actor_type IN ('HUMAN', 'AGENT', 'SYSTEM', 'TOOL', 'PROVIDER', 'ANONYMOUS')",
                            name="ck_security_event_actor_type"),
     )
-    op.create_index("ix_security_event_project_time", "security_event", ["project_id", "occurred_at"])
-    op.create_table(
+    _create_index("ix_security_event_project_time", "security_event", ["project_id", "occurred_at"])
+    _create_table(
         "audit_event",
         sa.Column("event_id", sa.String(36), primary_key=True),
         sa.Column("actor_type", sa.String(16), nullable=False),
@@ -199,7 +210,7 @@ def upgrade() -> None:
         sa.Column("metadata_json", sa.JSON),
         _ts("occurred_at"),
     )
-    op.create_index("ix_audit_event_project_time", "audit_event", ["project_id", "occurred_at"])
+    _create_index("ix_audit_event_project_time", "audit_event", ["project_id", "occurred_at"])
 
     # Append-only enforcement at the database layer for audit history.
     for table in ("audit_event", "security_event", "auth_login_event"):
@@ -208,7 +219,7 @@ def upgrade() -> None:
             BEGIN RAISE EXCEPTION '{table} is append-only'; END; $$ LANGUAGE plpgsql;
         """)
         op.execute(f"""
-            CREATE TRIGGER {table}_no_update_delete BEFORE UPDATE OR DELETE ON {table}
+            CREATE OR REPLACE TRIGGER {table}_no_update_delete BEFORE UPDATE OR DELETE ON {table}
             FOR EACH ROW EXECUTE FUNCTION {table}_append_only();
         """)
 

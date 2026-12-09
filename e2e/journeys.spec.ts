@@ -1,11 +1,11 @@
 import { expect, Page, test } from "@playwright/test";
 import { openPage, rememberTotp, seed, signIn, totp } from "./helpers";
 
-test("MEMBER auto-plans the seeded debug task from the Governance page", async ({ page }) => {
+test("MEMBER auto-plans the seeded debug task from Reviews & plans", async ({ page }) => {
   const data = seed();
   await signIn(page, "MEMBER");
   await page.getByRole("button", { name: data.task_request.slice(0, 30) }).click();
-  await openPage(page, "Governance");
+  await openPage(page, "Reviews & plans");
   await page.getByRole("button", { name: "Auto plan", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("DEBUG plan created from the template");
   const plan = page.getByLabel("Plan tasks").first();
@@ -28,7 +28,7 @@ test("OWNER changes a member's role and the change applies on the member's next 
   await page.getByRole("button", { name: "Sign out" }).click();
   await signIn(page, "OWNER"); // new session: password + authenticator code, no step-up yet
 
-  await openPage(page, "Team");
+  await openPage(page, "Team & roles");
   await page.waitForTimeout(3_500); // the login step-up (3 s in this run) has lapsed
   await changeRole(page, data.users.VIEWER.name, "MEMBER", data.password, secret, true);
 
@@ -36,7 +36,7 @@ test("OWNER changes a member's role and the change applies on the member's next 
   const promoted = await ctx.newPage();
   await signIn(promoted, "VIEWER");
   const nav = promoted.getByRole("navigation", { name: "Pages" }).getByRole("button");
-  await expect(nav.first()).toHaveText("Workspace"); // MEMBER ordering now
+  await expect(nav.first()).toHaveText("Agent workspace"); // the MEMBER console now
   await ctx.close();
   await changeRole(page, data.users.VIEWER.name, "VIEWER", data.password, secret, false); // restore
 });
@@ -60,6 +60,6 @@ test("OWNER registers another repository from the Projects page", async ({ page 
   await openPage(page, "Projects");
   await page.getByLabel("Project name").fill("Second service");
   await page.getByLabel("Repository").fill(process.cwd() + "/tests/fixtures/greenfield");
-  await page.getByRole("button", { name: "Connect repository" }).click();
+  await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByLabel("Project list")).toContainText("Second service");
 });

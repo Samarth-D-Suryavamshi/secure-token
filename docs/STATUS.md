@@ -1,0 +1,57 @@
+# Status: specs, limitations and deviations
+
+As of 2026-12-09. **Implemented** = in the code and covered by automated tests. **Partial** = the core works but
+named parts are missing. **Open** = not done.
+
+## Spec by spec (`st-specs/00`–`16`)
+
+| Spec | Subject | Status | Evidence | Missing |
+|---|---|---|---|---|
+| 00 | Execution log | Partial | git history, this document | A per-phase `LOG-YYYYMMDD-NNN` execution log |
+| 01 | Scope, baseline, decisions | Implemented | [DECISIONS.md](DECISIONS.md) | — |
+| 02 | Identity, auth, permissions | Implemented | `identity*.py`, `authz.py` (`CAPABILITIES`); role-matrix, membership and mail-failure tests; MFA, step-up, add existing members, invitations with resend, password reset, email that never raises | Login rate limiting is in memory per process; RLS on Core tables |
+| 03 | Versioned data, memory, retrieval | Implemented | `context_service.py`, `code_index.py`, `agent_knowledge.py` | Retention/expiry job and project-deletion tombstones |
+| 04 | Intake and requirement contract | Implemented (most) | intent-aware intake (FIX/CHANGE/BUILD/RESEARCH/QUESTION), fix and change specs, requirement versions, R0/R1/R2, chat vs task, file uploads with safety checks, @-tagged files | Link (URL) inputs; clarification ranking |
+| 05 | PRE/POST snapshots | Implemented | `snapshots.py`; idempotent capture; newest-only decision | Per-file entry and check-result tables; snapshot outbox event |
+| 06 | Review and diffs | Implemented | `review.py`; hash- and sequence-bound decisions | Notifications to members; requirement approval still uses `/approve` rather than `review.decide()` |
+| 07 | Selective artifacts | Implemented | `artifacts.py` (deterministic selection and templates) | Model-assisted classification for ambiguous requests |
+| 08 | Decomposition and harness | Implemented | `planner.py`, `harness.py`, `worker.py`; DEBUG/CHANGE/BUILD templates | — |
+| 09 | Agent roles and concurrency | Implemented | `agent_catalog.py`, `agents.py`; harness-chosen roster, grants, shared memory | — |
+| 10 | Evaluation, diagnosis, budgets | Implemented, benchmark not run | `quality.py`, `evaluation.py` | A real 30-case baseline-vs-optimised benchmark run, so the token-reduction claim is **unproven** |
+| 11 | Simulated Insurance Pool workflow | Implemented | superseded by spec 16 | — |
+| 12 | UI journeys and feedback | Implemented (most) | role consoles, live agent feed, "Not satisfied" feedback with a Feedback page, claim preview, Playwright journeys | Context inspection page; benchmark view |
+| 13 | Canonical schema and migrations | Partial | Alembic head `a9c4e2f7b318` (adds `task_input`, `feedback_event`, `feedback_resolution`, claim amounts) | Several spec tables: KPI definitions/observations, evaluator runs, human adjudication, revision tables, generic outbox |
+| 14 | End-to-end workflow and routing | Partial | gateway, gated + scored routing with learning from evaluations, research on demand | Full `/api/v1` task and requirement routes (older `/api` routes still used) |
+| 15 | Architecture and engineering | Partial | modular monolith, workers | Generic Core outbox; supervised worker processes |
+| 16 | External provider, RBAC, Pool | Implemented | `pool/*`, `core_pool.py`; owner/admin filing, exact payload preview, chosen evidence, amounts in callbacks, claim detail on both sides, role responsibility panels | Policy form editor (raw JSON today); 365-day metadata deletion (DEV-POOL-04) |
+
+## Known limitations
+
+- **Token-reduction claim unproven**: the benchmark machinery exists and is tested with synthetic data; no live run.
+- **Live providers** are exercised only manually (`scripts/capability_run.py`); automated tests stub the gateway.
+- **Docker isolation** must be verified on each host; without Docker, commands are refused unless the unsafe
+  opt-in is set.
+- **Analysis is one blocking request.** The agent feed shows execution steps live, but intake analysis still
+  runs as a single call (the UI shows a progress indicator meanwhile).
+- **Context packets** are rebuilt per agent run (reused across its steps); later steps resend the packet rather
+  than a delta, relying on provider prompt caching.
+- **Rate limiting** (login and Pool) is per process; a multi-instance deployment needs a shared limiter.
+- **Workers** run as CLI loops; no supervisor is provided outside Docker Compose restart behaviour.
+- **Symlink tests** are skipped on Windows without the privilege.
+
+## Deliberate deviations from the specs
+
+| ID | Spec says | Implementation | Why |
+|---|---|---|---|
+| DEV-POOL-01 | Tables `claim` / `appeal` | `pool_claim` / `pool_claim_appeal` | Names were taken by the legacy Core schema |
+| DEV-POOL-02 | One adjudication path | Legacy in-Core claim writes return 410 | The legacy engine used model-assisted decisions in the same tenant |
+| DEV-POOL-03 | No export lifetime | 48 h export TTL | Avoid unbounded validity |
+| DEV-POOL-04 | Delete metadata after 365 days | Payloads purged at 90 days; metadata kept | Append-only ledger and audit integrity |
+| DEV-ART-01 | Artifact selection before PRE snapshot | Enforced at plan creation | Older intake flows capture the snapshot first |
+| DEV-ART-02 | Local model classifies ambiguous requests | Deterministic only | User may add artifacts before accepting |
+| DEV-PLAN-01 | Planner agent decomposes work | Deterministic templates; model may only propose | Predictable, gate-checked plans |
+| DEV-UI-01 | Separate per-role dashboard routes | One app, per-role consoles and navigation | Same enforcement, simpler routing |
+| DEV-RES-01 | Spec 14: no web research by default | Research when it helps | Better-grounded recommendations; see DECISIONS |
+| DEV-POOL-05 | Claimant and project owner both consent | The OWNER or ADMIN filing consents for the project | Claims are filed on behalf of the project, by the people accountable for it |
+| DEV-ROUTE-01 | Lexicographic model ranking | Weighted score after the same hard gates | Lets quality, cost and latency trade off; every component is recorded |
+| DEV-DOC-01 | Model-written documents | PRD/Architecture/SDD from deterministic templates | No invented decisions, no model failures at this step |

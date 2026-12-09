@@ -20,9 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .agent_catalog import issue_task_grant, select_agent
 from .artifacts import _criteria, extract_features
 from .harness import (
     HarnessError,
@@ -32,13 +32,14 @@ from .harness import (
     normalize_scope_path,
 )
 from .harness_models import ExecutionPlan
-from .identity_models import AgentGrant, AgentIdentity
 from .models import utcnow
 
 DEBUG_CATEGORIES = {"BUG", "BUGFIX", "FIX", "DEBUG", "DEFECT", "REGRESSION"}
+CHANGE_CATEGORIES = {"CHANGE", "REFACTOR", "MIGRATION", "UPGRADE"}
 DEBUG_HINT = re.compile(r"\b(bug\w*|fix\w*|debug\w*|failing|fails?|regression|broken|crash\w*|error\w*|incorrect|"
                         r"off[- ]by[- ]one)\b")
-READ_ONLY_TOOLS = ("read_file", "list_directory", "search_code")
+READ_ONLY_TOOLS = ("read_file", "list_directory", "search_code", "find_symbol", "find_references",
+                   "index_search", "recall", "remember")
 DEFAULT_VERIFY = "python -m pytest -q"
 CODE_SUFFIXES = (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".rb", ".cs")
 MAX_MODULES = 5
@@ -55,11 +56,13 @@ class AutoPlanResult:
 
 
 def classify(version: Any, features: dict[str, Any]) -> str:
-    """DEBUG or BUILD; explicit task_category wins over keyword hints."""
+    """DEBUG, CHANGE or BUILD. The intake intent (formal_spec.task_category) wins; keywords are only a fallback."""
     spec = version.formal_spec_json or {}
     category = str(spec.get("task_category") or "").upper()
     if category in DEBUG_CATEGORIES:
         return "DEBUG"
+    if category in CHANGE_CATEGORIES:
+        return "CHANGE"
     if category:
         return "BUILD"
     text = re.sub(r"[_./]", " ", (version.description or "").lower())
@@ -132,13 +135,8 @@ def localize(version: Any, snapshot: Any, root: Path | None = None) -> tuple[lis
 
 
 def _owner(db: Session, project_id: str, role: str, fallback_user: str) -> tuple[str, str]:
-    """An active agent of that role with a live grant owns the task; otherwise the requesting user does."""
-    row = db.execute(select(AgentIdentity.agent_id).join(AgentGrant, AgentGrant.agent_id == AgentIdentity.agent_id)
-                     .where(AgentIdentity.project_id == project_id, AgentIdentity.agent_type == role,
-                            AgentIdentity.status == "ACTIVE", AgentGrant.revoked_at.is_(None),
-                            AgentGrant.expires_at > utcnow())
-                     .order_by(AgentIdentity.created_at).limit(1)).first()
-    return ("AGENT", row[0]) if row else ("USER", fallback_user)
+    """The harness picks the agent (agent_catalog.select_agent); users never choose one."""
+    return "AGENT", select_agent(db, project_id, role, fallback_user)
 
 
 def _module_name(raw: str) -> str:
@@ -171,8 +169,8 @@ def _apply_proposal(mode: str, proposal: dict[str, Any] | None, default_modules:
         problems.append("PROPOSAL_DUPLICATE_MODULE")
     if problems or not modules:
         return default_modules, problems or ["PROPOSAL_NO_VALID_MODULES"]
-    if mode == "DEBUG":
-        modules = [{"name": "fix", "write_paths": sorted({p for m in modules for p in m["write_paths"]})[:MAX_MODULES],
+    if mode in ("DEBUG", "CHANGE"):
+        modules = [{"name": "fix" if mode == "DEBUG" else "change", "write_paths": sorted({p for m in modules for p in m["write_paths"]})[:MAX_MODULES],
                     "objective": modules[0]["objective"]}]
     return modules, []
 
@@ -192,11 +190,12 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
     codes = tuple(c.criterion_code for c in _criteria(db, version))
     objective = (version.description or "").strip()[:1500]
 
-    if mode == "DEBUG":
+    if mode in ("DEBUG", "CHANGE"):
         from .models import Project, Task
         repo = db.get_one(Project, db.get_one(Task, task_id).project_id).repository_path
         sources, tests = localize(version, snapshot, Path(repo) if repo else None)
-        default = [{"name": "fix", "write_paths": sources or ["src"], "objective": ""}]
+        default = [{"name": "fix" if mode == "DEBUG" else "change", "write_paths": sources or ["src"],
+                    "objective": ""}]
     else:
         module_paths = _clean(spec.get("modules") or spec.get("affected_modules"))
         default = [{"name": _module_name(m), "write_paths": [m], "objective": ""} for m in module_paths[:MAX_MODULES]] \
@@ -235,21 +234,28 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
             return verification
         return {"command": "python -B -c", "arguments": [f"import {', '.join(modules)}"], "timeout_seconds": 300}
     specs: list[TaskSpec] = []
-    if mode == "DEBUG":
+    if mode in ("DEBUG", "CHANGE"):
         fix = modules[0]
-        specs.append(TaskSpec(task_key="discover", title="Reproduce and localize the defect", task_type="DISCOVERY",
+        steps = STEPS[mode]
+        edit_key = steps[1][0]
+        discover_goal = (f"Reproduce the reported defect and localize it. Report the failing test, root cause and the "
+                         f"files to change. Request: {objective}") if mode == "DEBUG" else (
+                         f"Map the code this change touches and every caller that must keep working (use "
+                         f"find_references). Request: {objective}")
+        specs.append(TaskSpec(task_key="discover", title=steps[0][1], task_type="DISCOVERY",
                               role="CONTEXT_CURATOR", allowed_tools=READ_ONLY_TOOLS, **own("CONTEXT_CURATOR"),
-                              objective=f"Reproduce the reported defect and localize it. Report the failing test, "
-                                        f"root cause and the files to change. Request: {objective}"))
-        specs.append(TaskSpec(task_key="fix", title="Patch the defect", task_type="IMPLEMENTATION", role="IMPLEMENTER",
+                              objective=discover_goal))
+        specs.append(TaskSpec(task_key=edit_key, title=steps[1][1], task_type="IMPLEMENTATION", role="IMPLEMENTER",
                               depends_on=("discover",), write_paths=tuple(fix["write_paths"]),
                               allowed_tools=(*READ_ONLY_TOOLS, "apply_patch", "create_file", "modify_file"),
                               acceptance_criteria=codes, verification=verification, **own("IMPLEMENTER"),
-                              objective=fix["objective"] or f"Apply the minimal fix for: {objective}. "
+                              objective=fix["objective"] or f"Apply the minimal {'fix' if mode == 'DEBUG' else 'change'}"
+                                                            f" for: {objective}. "
                                                             f"Change only {', '.join(fix['write_paths'])}; "
                                                             f"related tests: {', '.join(tests[:5]) or 'none found'}."))
+        specs.append(_review_step(edit_key, objective, codes, own("REVIEWER")))
         specs.append(TaskSpec(task_key="verify", title="Run the test suite", task_type="TEST", role="TESTER",
-                              depends_on=("fix",), allowed_tools=(*READ_ONLY_TOOLS, "run_tests"),
+                              depends_on=("review",), allowed_tools=(*READ_ONLY_TOOLS, "run_tests"),
                               acceptance_criteria=codes, verification=verification, **own("TESTER"),
                               objective="Run the verification command and confirm the defect is fixed "
                                         "with no regressions."))
@@ -281,11 +287,85 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
                               allowed_tools=(*READ_ONLY_TOOLS, "create_file", "modify_file", "apply_patch"),
                               acceptance_criteria=codes, verification=verification, **own("IMPLEMENTER"),
                               objective="Write automated tests under tests/ covering every acceptance criterion."))
+        specs.append(_review_step("tests", objective, codes, own("REVIEWER")))
         specs.append(TaskSpec(task_key="verify", title="Verify the build", task_type="TEST", role="TESTER",
-                              depends_on=("tests",), allowed_tools=(*READ_ONLY_TOOLS, "run_tests"),
+                              depends_on=("review",), allowed_tools=(*READ_ONLY_TOOLS, "run_tests"),
                               acceptance_criteria=codes, verification=verification, **own("TESTER"),
                               objective="Run the full verification command; every acceptance criterion must pass."))
     return mode, specs, source, rejected
+
+
+REVIEW_TOOLS = (*READ_ONLY_TOOLS, "inspect_diff")
+
+# (key, title, role, what the step does, writes code?) - the single table behind both plans and previews
+STEPS: dict[str, list[tuple[str, str, str, str, bool]]] = {
+    "DEBUG": [
+        ("discover", "Reproduce and localize the defect", "CONTEXT_CURATOR",
+         "Reproduces the defect, confirms the root cause and records it in shared memory", False),
+        ("fix", "Patch the defect", "IMPLEMENTER", "Applies the minimal fix inside the located files", True),
+        ("review", "Review the change against the spec", "REVIEWER",
+         "Checks the merged diff against the acceptance criteria and flags unmapped changes", False),
+        ("verify", "Run the test suite", "TESTER", "Runs the verification command and records the evidence", False),
+    ],
+    "CHANGE": [
+        ("discover", "Map the code to change", "CONTEXT_CURATOR",
+         "Finds the definitions and every caller of the code to change", False),
+        ("change", "Apply the change", "IMPLEMENTER", "Edits the located files as the change spec describes", True),
+        ("review", "Review the change against the spec", "REVIEWER",
+         "Checks the merged diff against the acceptance criteria and flags unmapped changes", False),
+        ("verify", "Run the test suite", "TESTER", "Runs the verification command and records the evidence", False),
+    ],
+    "BUILD": [
+        ("research", "Research the codebase and constraints", "CONTEXT_CURATOR",
+         "Surveys conventions and dependencies and records findings in shared memory", False),
+        ("design", "Design modules and interfaces", "PLANNER", "Defines module boundaries, interfaces and the test plan",
+         False),
+        ("impl-*", "Implement each module", "IMPLEMENTER", "Implements one module per step inside its own paths", True),
+        ("tests", "Author tests", "IMPLEMENTER", "Writes tests covering every acceptance criterion", True),
+        ("review", "Review the change against the spec", "REVIEWER",
+         "Checks the merged diff against the acceptance criteria and flags unmapped changes", False),
+        ("verify", "Verify the build", "TESTER", "Runs the full verification command", False),
+    ],
+}
+
+
+def preview_workflow(mode: str, write_paths: list[str], modules: list[str] | None = None) -> list[dict[str, Any]]:
+    """What the plan will do, before anything runs: same steps, roles and write scopes as build_specs."""
+    from .agent_catalog import CATALOG
+
+    rows: list[dict[str, Any]] = []
+    for key, title, role, does, writes in STEPS[mode]:
+        if key == "impl-*":
+            for module in modules or ["core"]:
+                rows.append({"key": f"impl-{_module_name(module)}", "title": f"Implement {module}", "role": role,
+                             "agent": CATALOG[role].name, "does": does, "write_paths": [module]})
+            continue
+        paths = (["tests"] if key == "tests" else write_paths or ["(located by the discovery step)"]) if writes else []
+        rows.append({"key": key, "title": title, "role": role, "agent": CATALOG[role].name, "does": does,
+                     "write_paths": paths})
+    return rows
+
+
+def _review_step(after: str, objective: str, codes: tuple[str, ...], owner: dict[str, Any]) -> TaskSpec:
+    return TaskSpec(task_key="review", title="Review the change against the spec", task_type="REVIEW",
+                    role="REVIEWER", depends_on=(after,), allowed_tools=REVIEW_TOOLS, acceptance_criteria=codes,
+                    **owner, objective="Review the merged change against the approved spec and acceptance criteria. "
+                                       "Report any change that maps to no criterion (UNMAPPED) and any criterion "
+                                       f"without evidence. Request: {objective[:600]}")
+
+
+def grant_plan_agents(db: Session, plan: ExecutionPlan, specs: list[TaskSpec], user_id: str) -> int:
+    """One task-scoped grant per assigned agent: the union of its plan tasks' tools and write paths."""
+    needs: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+    for spec in specs:
+        if spec.owner_type == "AGENT" and spec.owner_id:
+            tools, paths = needs.setdefault((spec.owner_id, spec.role), (set(), set()))
+            tools.update(spec.allowed_tools)
+            paths.update(spec.write_paths)
+    for (agent_id, role), (tools, paths) in needs.items():
+        issue_task_grant(db, agent_id=agent_id, project_id=plan.project_id, task_id=plan.task_id, role=role,
+                         tools=tools, paths=sorted(paths), created_by_user_id=user_id)
+    return len(needs)
 
 
 def _project_id(db: Session, task_id: str) -> str:
@@ -312,9 +392,11 @@ def auto_plan(db: Session, task_id: str, *, user_id: str, actor_role: str, propo
             mode, specs, source, _ = build_specs(db, task_id, user_id=user_id, proposer=None)
         else:
             savepoint.commit()
+            grant_plan_agents(db, plan, specs, user_id)
             return AutoPlanResult(plan=plan, mode=mode, source=source, rejected_proposal=rejected)
     plan = create_plan(db, task_id, specs, created_by_user_id=user_id, actor_role=actor_role,
                        max_concurrency=max_concurrency)
+    grant_plan_agents(db, plan, specs, user_id)
     return AutoPlanResult(plan=plan, mode=mode, source=source, rejected_proposal=rejected)
 
 

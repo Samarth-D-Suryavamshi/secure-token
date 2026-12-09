@@ -34,6 +34,7 @@ def enroll_totp_and_reauth(client: SessionClient) -> str:
 
 
 def new_project(client: SessionClient, tmp_path, name="Team project") -> str:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     response = client.post("/api/v1/projects", json={"name": name, "repository_path": str(tmp_path)})
     assert response.status_code == 201, response.text
     return response.json()["project_id"]
@@ -246,6 +247,21 @@ def test_viewer_reads_but_cannot_mutate_execute_or_approve(team, tmp_path):
     assert viewer.get(f"/api/tasks/{task.json()['task_id']}/snapshots").status_code == 200
     assert viewer.post(f"/api/tasks/{task.json()['task_id']}/snapshot", json={}).status_code == 403
     assert viewer.get(f"/api/v1/projects/{project_id}/members").status_code == 403
+
+
+def test_member_creates_and_works_own_task_but_not_others(team):
+    owner, member, admin, project_id = team["owner"], team["member"], team["admin"], team["project_id"]
+    mine = member.post("/api/tasks", json={"project_id": project_id, "user_id": member.user_id,
+                                           "raw_request": "Fix the login timeout bug"})
+    assert mine.status_code == 201, mine.text
+    theirs = owner.post("/api/tasks", json={"project_id": project_id, "user_id": owner.user_id,
+                                            "raw_request": "Owner task"}).json()
+    assert member.post(f"/api/tasks/{mine.json()['task_id']}/snapshot", json={}).status_code != 403
+    assert member.post(f"/api/tasks/{theirs['task_id']}/snapshot",
+                       json={}).status_code == 403  # a MEMBER only works their own tasks
+    admin_task = admin.post("/api/tasks", json={"project_id": project_id, "user_id": admin.user_id,
+                                                "raw_request": "Admin task"})
+    assert admin_task.status_code == 201, admin_task.text
 
 
 def test_member_cannot_administer_and_sees_limited_member_list(team):

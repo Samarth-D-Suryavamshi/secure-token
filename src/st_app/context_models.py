@@ -297,3 +297,59 @@ class RetrievalCache(Base):
         Index("uq_retrieval_cache_live", "project_id", "cache_key_hash", "policy_version", unique=True,
               postgresql_where="invalidated_at IS NULL"),
     )
+
+
+class CodeSymbol(Base):
+    """A definition found by the code index (Python via ``ast``; other languages by pattern)."""
+    __tablename__ = "code_symbol"
+    symbol_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    index_file_id: Mapped[str] = mapped_column(String(36), ForeignKey("repository_index_file.index_file_id"),
+                                               nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    qualname: Mapped[str] = mapped_column(String(512), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    __table_args__ = (
+        CheckConstraint("kind IN ('CLASS','FUNCTION','METHOD','VARIABLE','TYPE','HEADING')", name="ck_code_symbol_kind"),
+        Index("ix_code_symbol_project_name", "project_id", "name"),
+        Index("ix_code_symbol_file", "index_file_id"),
+    )
+
+
+class CodeReference(Base):
+    """A use of a name (call, attribute or import) inside an indexed file: the reference graph."""
+    __tablename__ = "code_reference"
+    reference_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    index_file_id: Mapped[str] = mapped_column(String(36), ForeignKey("repository_index_file.index_file_id"),
+                                               nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    line: Mapped[int] = mapped_column(Integer, nullable=False)
+    __table_args__ = (
+        CheckConstraint("kind IN ('CALL','IMPORT','ATTRIBUTE','NAME')", name="ck_code_reference_kind"),
+        Index("ix_code_reference_project_name", "project_id", "name"),
+        Index("ix_code_reference_file", "index_file_id"),
+    )
+
+
+class ResearchRun(Base):
+    """Audit record of one research pass: the planned queries, the sources kept and how they were used."""
+    __tablename__ = "research_run"
+    research_run_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("project.project_id"), nullable=False)
+    task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("task.task_id"))
+    purpose: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    queries: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    sources: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    __table_args__ = (
+        CheckConstraint("status IN ('AVAILABLE','PARTIAL','NOT_CONFIGURED','SKIPPED','FAILED')",
+                        name="ck_research_run_status"),
+        Index("ix_research_run_task", "task_id", "created_at"),
+    )

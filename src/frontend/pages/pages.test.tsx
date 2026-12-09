@@ -7,13 +7,22 @@ import { formatMetric } from "./format";
 import { GovernancePage } from "./GovernancePage";
 import { InsurancePage } from "./InsurancePage";
 import { ProjectsPage } from "./ProjectsPage";
-import { AgentsSection, TeamPage } from "./TeamPage";
+import { AgentsSection } from "./AgentsPage";
+import { ConsoleProps } from "./context";
+import { OverviewPage } from "./OverviewPage";
+import { TasksPage } from "./TasksPage";
+import { TeamPage } from "./TeamPage";
 
 const project: Project = { project_id: "p1", owner_user_id: "u1", name: "Demo", repository_path: "/repo",
                            is_authorized: true, created_at: "2026-01-01T00:00:00Z" };
 const task = { task_id: "t1", project_id: "p1", raw_request: "fix bug", state: "CREATED" } as Task;
 const noop = () => undefined;
 const refresh = async () => undefined;
+
+function props(role: Role | null, activeTask: Task | null = null): ConsoleProps {
+  return { session: session(role), role, activeProject: project, tasks: [task], activeTask,
+           onSelectTask: noop, onNavigate: noop, onNotify: noop };
+}
 
 function session(role: Role | null): Session {
   return {
@@ -23,13 +32,13 @@ function session(role: Role | null): Session {
 }
 
 describe("Projects page", () => {
-  it("shows the caller's role per project and always offers repository registration", () => {
-    for (const role of ["OWNER", "ADMIN", "MEMBER", "VIEWER"] as Role[]) {
+  it("shows the caller's role per project; every signed-in user can create a project", () => {
+    for (const role of ["OWNER", "ADMIN", "MEMBER", "VIEWER", null] as (Role | null)[]) {
       const html = renderToStaticMarkup(
-        <ProjectsPage session={session(role)} projects={[project]} selectedProjectId="p1" onSelectProject={noop}
-                      onRefresh={refresh} onNotify={noop} />);
-      expect(html).toContain(role);
-      expect(html).toContain("Connect repository");
+        <ProjectsPage session={session(role)} role={role} projects={[project]} selectedProjectId="p1"
+                      onSelectProject={noop} onRefresh={refresh} onNotify={noop} />);
+      expect(html).toContain(role ?? "NO ACCESS");
+      expect(html).toContain("Create project");
     }
   });
 
@@ -40,48 +49,66 @@ describe("Projects page", () => {
 });
 
 describe("Team page by role", () => {
-  const render = (role: Role) => renderToStaticMarkup(<TeamPage session={session(role)} activeProject={project} onNotify={noop} />);
+  const render = (role: Role) => renderToStaticMarkup(<TeamPage {...props(role)} />);
+  const agents = (role: Role) => renderToStaticMarkup(<AgentsSection projectId="p1" role={role} onNotify={noop} />);
 
-  it("OWNER and ADMIN can invite and manage agents", () => {
+  it("OWNER and ADMIN can invite and manage agents; only the owner can transfer ownership", () => {
     for (const role of ["OWNER", "ADMIN"] as Role[]) {
-      const html = render(role);
-      expect(html).toContain(">Invite<");
-      expect(html).toContain("Create agent");
+      expect(render(role)).toContain(">Add or invite<");
+      expect(agents(role)).toContain("Create agent");
     }
+    expect(render("OWNER")).toContain("Transfer ownership");
+    expect(render("ADMIN")).not.toContain("Transfer ownership");
   });
 
   it("MEMBER sees agents read-only and cannot invite", () => {
-    const html = render("MEMBER");
-    expect(html).not.toContain("Create agent");
-    expect(html).not.toContain(">Invite<");
+    expect(render("MEMBER")).not.toContain(">Add or invite<");
+    expect(agents("MEMBER")).not.toContain("Create agent");
   });
 
   it("VIEWER gets a notice instead of the member directory and agent controls", () => {
-    const html = render("VIEWER");
-    expect(html).not.toContain("Create agent");
-    expect(renderToStaticMarkup(<AgentsSection projectId="p1" role="VIEWER" onNotify={noop} />))
-      .toContain("visible to project members");
+    expect(render("VIEWER")).toContain("Viewers cannot see the member list");
+    expect(agents("VIEWER")).toContain("visible to project members");
   });
 
   it("asks non-members to pick a project", () => {
-    expect(renderToStaticMarkup(<TeamPage session={session(null)} activeProject={project} onNotify={noop} />))
+    expect(renderToStaticMarkup(<TeamPage {...props(null)} />))
       .toContain("Select a project you belong to");
   });
 });
 
 describe("Insurance and governance pages by role", () => {
-  it("only the owner is told they can file claims", () => {
-    const owner = renderToStaticMarkup(<InsurancePage session={session("OWNER")} activeProject={project} activeTask={task} onNotify={noop} />);
-    const member = renderToStaticMarkup(<InsurancePage session={session("MEMBER")} activeProject={project} activeTask={task} onNotify={noop} />);
-    expect(owner).toContain("file claims");
-    expect(member).toContain("reserved for the project owner");
+  it("owners and admins are told they can file claims; members only follow them", () => {
+    const owner = renderToStaticMarkup(<InsurancePage {...props("OWNER", task)} />);
+    const admin = renderToStaticMarkup(<InsurancePage {...props("ADMIN", task)} />);
+    const member = renderToStaticMarkup(<InsurancePage {...props("MEMBER", task)} />);
+    expect(owner).toContain("File a claim for a finished task");
+    expect(admin).toContain("File a claim for a finished task");
+    expect(member).toContain("filed by project owners and admins");
     expect(owner).toContain("SIMULATION");
   });
 
   it("governance marks read-only roles and needs a selected task", () => {
-    expect(renderToStaticMarkup(<GovernancePage session={session("VIEWER")} activeProject={project} activeTask={null} onNotify={noop} />))
+    expect(renderToStaticMarkup(<GovernancePage {...props("VIEWER")} />))
       .toContain("Actions are hidden for read-only roles");
-    expect(renderToStaticMarkup(<GovernancePage session={session("OWNER")} activeProject={project} activeTask={null} onNotify={noop} />))
+    expect(renderToStaticMarkup(<GovernancePage {...props("OWNER")} />))
       .toContain("Select a task");
+  });
+});
+
+describe("Role consoles", () => {
+  it("each role lands on a differently framed overview", () => {
+    expect(renderToStaticMarkup(<OverviewPage {...props("OWNER")} />)).toContain("Organization console");
+    expect(renderToStaticMarkup(<OverviewPage {...props("ADMIN")} />)).toContain("Operations console");
+    expect(renderToStaticMarkup(<OverviewPage {...props("MEMBER")} />)).toContain("Welcome back, Ada");
+    expect(renderToStaticMarkup(<OverviewPage {...props("VIEWER")} />)).toContain("Reports");
+    expect(renderToStaticMarkup(<OverviewPage {...props("VIEWER")} />)).not.toContain("Needs attention");
+  });
+
+  it("owners and admins get a task board; viewers a read-only list", () => {
+    expect(renderToStaticMarkup(<TasksPage {...props("ADMIN")} />)).toContain('aria-label="Task board"');
+    const viewer = renderToStaticMarkup(<TasksPage {...props("VIEWER")} />);
+    expect(viewer).toContain('aria-label="Task list"');
+    expect(viewer).toContain("read-only");
   });
 });

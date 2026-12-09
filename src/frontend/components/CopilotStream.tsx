@@ -1,5 +1,7 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { FeedbackButton } from "./FeedbackButton";
 import { api } from "../api";
+import { newRun, wasStopped, type Run } from "../runs";
 import {
   ClarificationQuestion,
   ContextReconstruction,
@@ -12,6 +14,7 @@ import {
   ToolExecutionResult,
   ToolOperation,
 } from "../types";
+import { WorkingIndicator } from "./ChatThread";
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { EvaluationResult, type Evaluation } from "./EvaluationResult";
@@ -73,11 +76,14 @@ export function CopilotStream({
   const [editedMarkdown, setEditedMarkdown] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
-  const [generatedDocs, setGeneratedDocs] = useState<{ prd: string; architecture: string; sdd: string } | null>(null);
+  const [generatedDocs, setGeneratedDocs] = useState<Record<string, string> | null>(null);
   const [handoffResult, setHandoffResult] = useState<Evaluation | null>(null);
   const [toolOutput, setToolOutput] = useState<ToolExecutionResult | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [rejectReason, setRejectReason] = useState("");
+  const runRef = useRef<Run | null>(null);
+  const [rewriting, setRewriting] = useState(false);
+  const [actionBusy, setActionBusy] = useState<"documents" | "handoff" | null>(null);
 
   const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
   const viewedVersion =
@@ -143,41 +149,68 @@ export function CopilotStream({
   const versionLabel = (v: RequirementVersion) =>
     String((v.formal_spec_json as Record<string, unknown> | undefined)?.review_version || `1.${v.version_no - 1}`);
 
+  const latestSpec = (latestVersion?.formal_spec_json ?? {}) as {
+    task_kind?: string; intent?: { confidence?: number; evidence?: string[] };
+    workflow?: { title: string; agent: string; does: string; write_paths: string[] }[];
+    located_code?: { path: string; symbols?: string[] }[];
+  };
+  const kind = latestSpec.task_kind ?? "BUILD";
+  const docLabel = kind === "FIX" ? "fix spec" : kind === "CHANGE" ? "change spec" : "PRD / Architecture / SDD";
   const isLatestApproved =
     latestVersion?.approval_state === "APPROVED" && latestVersion?.readiness_state === "R2";
 
   const retryAnalysis = async () => {
+    const run = newRun();
+    runRef.current = run;
+    setRewriting(true);
     try {
-      await api(`/api/tasks/${activeTask.task_id}/analyze-review`, { method: "POST" });
+      await api(`/api/tasks/${activeTask.task_id}/analyze-review`, { method: "POST", ...run.init });
       await onRefreshAll();
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
-      onNotify("Repository analyzed and Qwen review generated");
+      onNotify("Repository analyzed and the spec written");
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Repository analysis failed", true);
+      onNotify(wasStopped(err) ? "Stopped. Nothing was saved."
+        : err instanceof Error ? err.message : "Repository analysis failed", !wasStopped(err));
+    } finally {
+      runRef.current = null;
+      setRewriting(false);
     }
   };
 
+  const stopRewrite = () => void runRef.current?.stop();
+
   const saveAndReevaluate = async () => {
-    if (!draftMarkdown.trim()) return;
+    if (!draftMarkdown.trim() || rewriting) return;
     setSaveState("saving");
+    const run = newRun();
+    runRef.current = run;
+    setRewriting(true);
     try {
+      // The server reads the repository again and has the model rewrite the spec from these edits and answers.
       const next = await api<RequirementVersion>(`/api/tasks/${activeTask.task_id}/review/reevaluate`, {
         method: "POST",
         body: JSON.stringify({
           markdown: draftMarkdown,
           actor_user_id: activeTask.user_id,
         }),
+        ...run.init,
       });
       setSaveState("saved");
       setSelectedVersionId(next.requirement_version_id);
+      setEditedMarkdown(null);
+      setEditorMode("preview");
       setGeneratedDocs(null);
       setHandoffResult(null);
-      onNotify(`Saved and reevaluated as v${versionLabel(next)}`);
+      onNotify(`Rewritten from your edits as v${versionLabel(next)}`);
       await onRefreshAll();
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
-      setSaveState("failed");
-      onNotify(err instanceof Error ? err.message : "Failed to save review", true);
+      setSaveState(wasStopped(err) ? "idle" : "failed");
+      onNotify(wasStopped(err) ? "Stopped. Your edits are still in the editor."
+        : err instanceof Error ? err.message : "Failed to save review", !wasStopped(err));
+    } finally {
+      runRef.current = null;
+      setRewriting(false);
     }
   };
 
@@ -214,6 +247,8 @@ export function CopilotStream({
   };
 
   const generateDocuments = async () => {
+    if (actionBusy) return;
+    setActionBusy("documents");
     try {
       const res = await api<{ documents: { prd: string; architecture: string; sdd: string } }>(
         `/api/tasks/${activeTask.task_id}/generate-documents`,
@@ -224,10 +259,14 @@ export function CopilotStream({
       await onRefreshAll();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Document generation blocked", true);
+    } finally {
+      setActionBusy(null);
     }
   };
 
   const acceptAndHandoff = async () => {
+    if (actionBusy) return;
+    setActionBusy("handoff");
     try {
       const res = await api<Evaluation>(`/api/tasks/${activeTask.task_id}/handoff`, {
         method: "POST",
@@ -238,6 +277,8 @@ export function CopilotStream({
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Handoff blocked", true);
+    } finally {
+      setActionBusy(null);
     }
   };
 
@@ -320,15 +361,8 @@ export function CopilotStream({
       {/* Progress / Error State */}
       {analyzing && (
         <div className="copilot-turn">
-          <div className="assistant-row">
-            <div className="assistant-avatar">
-              <SparkleIcon size={16} />
-            </div>
-            <div className="assistant-card">
-              <span className="card-title">Analyzing repository &amp; generating Qwen review...</span>
-              <p className="muted-text">Reading authorized repository files and preparing structured Markdown review v1.0.</p>
-            </div>
-          </div>
+          <WorkingIndicator label="Agents are working on your request..."
+                            detail="Indexing the repository, classifying the request, researching where useful and drafting the spec. Local models can take a few minutes." />
         </div>
       )}
 
@@ -438,7 +472,7 @@ export function CopilotStream({
                     </button>
                   </div>
                   <span className={saveState === "failed" ? "badge err" : "muted-text"}>
-                    {saveState === "saving" && "Saving..."}
+                    {saveState === "saving" && "Re-reading the repository and rewriting..."}
                     {saveState === "saved" && "Saved"}
                     {saveState === "failed" && "Save failed"}
                   </span>
@@ -458,10 +492,19 @@ export function CopilotStream({
                   <MarkdownPreview markdown={draftMarkdown} />
                 )}
 
+                {rewriting && (
+                  <WorkingIndicator label="Rewriting the spec"
+                                    detail="Reading the repository again and applying your edits and answers" />
+                )}
                 <div className="btn-row">
-                  <button type="button" className="btn-secondary" onClick={() => void saveAndReevaluate()}>
-                    Save &amp; Reevaluate
-                  </button>
+                  {rewriting ? (
+                    <button type="button" className="btn-danger" onClick={stopRewrite}>Stop</button>
+                  ) : (
+                    <button type="button" className="btn-secondary" onClick={() => void saveAndReevaluate()}
+                            title="The model rewrites the spec from your edits and answers">
+                      Save &amp; Reevaluate
+                    </button>
+                  )}
                   {viewedVersion.approval_state === "PENDING" && (
                     <>
                       <button
@@ -557,32 +600,78 @@ export function CopilotStream({
               </span>
             </div>
             <p className="muted-text">
-              PRD, Architecture, and SDD documents are generated only after the current requirements review version is accepted. Harness handoff runs only after those documents are accepted.
+              {kind === "FIX" || kind === "CHANGE"
+                ? `This is a ${kind} request: you get a ${docLabel} and the agent workflow, not a PRD. They are generated after the spec is approved.`
+                : "PRD, Architecture, and SDD documents are generated only after the current requirements review version is accepted."}
+              {" "}Harness handoff runs only after those documents are accepted.
             </p>
+            <div className="kind-row">
+              <span className="badge accent">{kind}</span>
+              {latestVersion && activeTask && (
+                <FeedbackButton target={{ targetType: "SPEC", targetId: latestVersion.requirement_version_id,
+                                          taskId: activeTask.task_id, projectId: activeTask.project_id }}
+                                onDone={(m) => onNotify(m)} />
+              )}
+              {latestSpec.intent?.confidence !== undefined && (
+                <span className="muted-text">
+                  confidence {Math.round((latestSpec.intent.confidence ?? 0) * 100)}%
+                  {latestSpec.intent.evidence?.length ? ` · ${latestSpec.intent.evidence.slice(0, 3).join("; ")}` : ""}
+                </span>
+              )}
+            </div>
+            {latestSpec.located_code && latestSpec.located_code.length > 0 && (
+              <div className="sub-list">
+                <strong>Located code</strong>
+                <ul className="file-list">
+                  {latestSpec.located_code.slice(0, 8).map((hit) => (
+                    <li key={hit.path}><code>{hit.path}</code>{hit.symbols?.length ? ` — ${hit.symbols.slice(0, 4).join(", ")}` : ""}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {latestSpec.workflow && latestSpec.workflow.length > 0 && (
+              <table className="data-table compact" aria-label="Agent workflow">
+                <thead><tr><th>#</th><th>Step</th><th>Agent</th><th>What it does</th><th>May change</th></tr></thead>
+                <tbody>
+                  {latestSpec.workflow.map((step, i) => (
+                    <tr key={`${step.title}-${i}`}>
+                      <td>{i + 1}</td><td>{step.title}</td><td><span className="badge">{step.agent}</span></td>
+                      <td>{step.does}</td>
+                      <td>{step.write_paths.length ? step.write_paths.map((p) => <code key={p}>{p} </code>) : "read-only"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             <div className="btn-row">
               <button
                 type="button"
                 className="btn-primary"
-                disabled={!isLatestApproved}
+                disabled={!isLatestApproved || actionBusy !== null}
                 onClick={() => void generateDocuments()}
               >
-                Generate PRD / Architecture / SDD
+                {actionBusy === "documents" ? "Generating..." : `Generate ${docLabel}`}
               </button>
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={!isLatestApproved || !generatedDocs}
+                disabled={!isLatestApproved || !generatedDocs || actionBusy !== null}
                 onClick={() => void acceptAndHandoff()}
               >
-                Accept Documents &amp; Send to Harness
+                {actionBusy === "handoff" ? "Sending to harness..." : <>Accept Documents &amp; Send to Harness</>}
               </button>
             </div>
+
+            {actionBusy && (
+              <WorkingIndicator label={actionBusy === "documents" ? "Writing the documents..." : "Handing off to the agents..."}
+                                detail={actionBusy === "handoff" ? "Capturing the snapshot, planning the steps and assigning agents." : undefined} />
+            )}
 
             {generatedDocs && (
               <div className="sub-list">
                 <div className="sub-item">
                   <strong>Generated Documents Ready</strong>
-                  <MarkdownPreview markdown={`${generatedDocs.prd}\n${generatedDocs.architecture}\n${generatedDocs.sdd}`} />
+                  <MarkdownPreview markdown={Object.values(generatedDocs).join("\n\n")} />
                 </div>
               </div>
             )}

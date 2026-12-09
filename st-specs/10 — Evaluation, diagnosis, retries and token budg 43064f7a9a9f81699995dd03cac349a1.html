@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>10 — Evaluation, diagnosis, retries and token budgets</title><meta name="data-notion-page-icon" content="🧪"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%A7%AA%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-8169-9995-dd03cac349a1" class="page sans" data-notion-page-icon="🧪"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🧪"></span></div><h1 class="page-title" dir="auto">10 — Evaluation, diagnosis, retries and token budgets</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-8106-bcfd-ebe2de7a0e52" class="" dir="auto">Determine whether execution satisfies the approved requirement, explain deviations with evidence and correct only what is necessary within bounded budgets.</p><h2 id="43064f7a-9a9f-8137-bad8-f24c1973c233" class="" dir="auto">FINALIZED principles</h2><p id="43064f7a-9a9f-81d6-9dae-fee7eba4fc90" class="" dir="auto">Evaluate against exact baselined requirement and ACs. Keep evaluator signals separate. User dissatisfaction triggers evaluation but is not proof of failure. Deterministic evidence (tests, build/runtime, static/security checks) takes precedence. Semantic/model evaluation is only for criteria not deterministically decidable. Preserve UNKNOWN/INCONCLUSIVE and competing hypotheses. Mandatory/critical failure prevents PASS.</p><h2 id="43064f7a-9a9f-81ad-a10c-c73f7890d4bd" class="" dir="auto">Success dimensions</h2><p id="43064f7a-9a9f-81b3-a6db-d17038de434e" class="" dir="auto">Requirement satisfaction; AC pass rate; functional correctness; execution validity; constraint compliance; context compliance; completeness; security compliance; semantic/relevance alignment.</p><h2 id="43064f7a-9a9f-81bc-a4f0-e79afa215ff2" class="" dir="auto">Failure taxonomy</h2><p id="43064f7a-9a9f-81dd-a8d1-ed403df5b9d8" class="" dir="auto">Requirement; AC; functional; build/runtime; constraint; context; completeness; security; semantic; tooling/provider; infrastructure; concurrency/conflict; evaluator; insufficient evidence.</p><h2 id="43064f7a-9a9f-810c-8c9a-eb5809fef704" class="" dir="auto">Evaluation result</h2><p id="43064f7a-9a9f-8160-b61c-f0d704aa9608" class="" dir="auto">evaluation_run_id, execution_id, requirement_version/hash, snapshot_id, status PASS/FAIL/REVIEW, requirement status, per-criterion and per-dimension results, evidence refs/hashes, failure type, severity, confidence, evaluator/version, evidence source, token usage and timestamps. Criterion status: PASS/FAIL/PARTIAL/NOT_ASSESSED/CONFLICTING. Failure record = type + evidence + severity + confidence + hypotheses + status.</p><h2 id="43064f7a-9a9f-8128-a9b6-f51980f37f80" class="" dir="auto">Evaluation order</h2><p id="43064f7a-9a9f-8145-a01d-e79635bf0005" class="" dir="auto">Validate output/schema → deterministic tests → build/runtime → static/type/lint → secret/security → scope/constraint/completeness/context → semantic judge only for uncovered criteria → human review for high-risk/low-confidence/conflict → structured verdict.</p><h2 id="43064f7a-9a9f-81ab-bbae-eaac7a644bfb" class="" dir="auto">Retry/correction rules</h2><p id="43064f7a-9a9f-81ed-9e7d-e157809e091b" class="" dir="auto">Retry transient provider/network/timeouts with bounded backoff and idempotency. Do not retry deterministic test failures without changed input/patch/environment. Diagnosis uses compact evidence and preserves hypotheses. Each correction identifies failed criteria, affected files, proposed fix, regression scope and budget. Re-run failed and affected previously passing checks. Stop on PASS, cap, token/time budget, repeated identical failure, security gate or inconclusive evidence.<br/>Recommended default pending benchmark: max 2 correction attempts per task; one transient infrastructure retry per call class; no retry for authorization/security blocks.</p><h2 id="43064f7a-9a9f-8179-a759-f3ca2921f143" class="" dir="auto">Accounting</h2><p id="43064f7a-9a9f-819d-bf86-fd1cb7bafb48" class="" dir="auto">All lifecycle calls count: requirement, context, routing, generation, evaluation, diagnosis, correction and retries. Failed calls count. Central/local separate. NULL usage remains NULL. Compare estimated and reported usage.</p><h2 id="43064f7a-9a9f-817f-a527-c1310c7e5e65" class="" dir="auto">Acceptance criteria</h2><ul id="43064f7a-9a9f-8114-a936-c7c8330f947d" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">PASS requires every mandatory/critical AC with evidence.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81eb-a262-c52c07b72b88" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">FAIL requires demonstrable material violation.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-812b-afdf-d0ffca281f30" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">REVIEW used for missing/conflicting/inconclusive evidence.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81fc-aca1-c3b675e790b8" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">User complaint alone never produces FAIL.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81a8-9742-e9a4756e4345" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Evaluator outputs have provenance/version/evidence.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8154-a8fb-e119dfd5b7c6" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Retry cap and budget exhaustion deterministic.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-817d-ae48-f7e057f01685" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Correction reruns failed and affected passing checks.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81be-b523-dc36a6e2bf33" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Failed/retry/evaluator/diagnosis calls count.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8181-afc3-c0dce17704bb" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">UNKNOWN attribution supported.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-8196-aff3-d4e355504756" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-8137-a63d-fab48d27c438" class="" dir="auto">EVAL-01 aggregation; EVAL-02 confidence thresholds; EVAL-03 correction cap; EVAL-04 tool set; EVAL-05 judge calibration; EVAL-06 benchmark/quality guardrail.</p><h2 id="43064f7a-9a9f-81a9-b5d5-e69b9bf57ebb" class="" dir="auto">Repository implementation status — 2026-12-08</h2><p id="43064f7a-9a9f-8158-b68f-e1c23d1e443e" class="" dir="auto"><strong>PARTIAL.</strong> Later commits add evidence-based task evaluation: deterministic evidence decides, the model advises, mandatory/critical criteria gate success, per-criterion evidence and evaluation audit/history are persisted. This is stronger than the older Phase 0 audit describes.</p><p id="43064f7a-9a9f-81f8-a05a-cde65dc6a8de" class="" dir="auto"><strong>Still missing / not verified:</strong> full build/test/static/security evaluation pipeline, complete FDQEE causal investigation, correction/re-regression workflow, provider-call instrumentation, raw token usage persistence, central/local aggregation, latency totals and efficiency reporting. The repo&#x27;s <code>MODULE_STATUS.md</code> and <code>KNOWN_LIMITATIONS.md</code> explicitly identify these telemetry gaps.</p><p id="43064f7a-9a9f-81b2-9b6d-cd4916215761" class="" dir="auto">Finalize the accounting schema and instrument the provider adapter before optimizing prompts or routing. Failed calls, retries, evaluation, diagnosis and correction must all count. Missing usage must remain NULL/MISSING. Keep deterministic acceptance checks authoritative and model advice non-authoritative.</p><h2 id="43064f7a-9a9f-8101-9fdb-e73b4e34748a" class="" dir="auto">FINAL EVALUATION, TOKEN ACCOUNTING AND RECOVERY DECISIONS — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-8131-b258-ff082eaea474" class="" dir="auto">Evaluation authority</h3><p id="43064f7a-9a9f-817d-9416-e03bb3caee9d" class="" dir="auto">Deterministic evidence is authoritative for build, tests, schema, static checks, permissions, hashes and mandatory/critical ACs. Model evaluation is advisory for semantic relevance/completeness and must cite evidence. No model may set final PASS without deterministic gate. Missing evidence is NOT_ASSESSED, never PASS.</p><h3 id="43064f7a-9a9f-81a8-a0e5-fe82b8f3f882" class="" dir="auto">Evaluation sequence</h3><ol type="1" id="43064f7a-9a9f-811f-9e8a-d6340d864072" class="numbered-list" start="1" dir="auto"><li>Freeze post-snapshot and change manifest.</li></ol><ol type="1" id="43064f7a-9a9f-81ec-8400-cbd7e70e5424" class="numbered-list" start="2" dir="auto"><li>Map every AC to evidence and changed/unchanged status.</li></ol><ol type="1" id="43064f7a-9a9f-81dc-a3cb-e84b9e8581f2" class="numbered-list" start="3" dir="auto"><li>Run required deterministic checks: targeted tests, regression tests, build/typecheck/lint, migration checks, security/path/permission tests relevant to changed modules.</li></ol><ol type="1" id="43064f7a-9a9f-81d0-9677-dbd63840634c" class="numbered-list" start="4" dir="auto"><li>Evaluate each AC: PASS, FAIL, PARTIAL, NOT_ASSESSED, NOT_APPLICABLE.</li></ol><ol type="1" id="43064f7a-9a9f-81ca-8e9b-e4a534f13202" class="numbered-list" start="5" dir="auto"><li>Use semantic evaluator only for criteria that cannot be mechanically decided; include rubric, evidence refs, model/version and token cost.</li></ol><ol type="1" id="43064f7a-9a9f-81ee-9d2b-daec992078fc" class="numbered-list" start="6" dir="auto"><li>Apply gate: any mandatory/critical FAIL or NOT_ASSESSED =&gt; overall FAIL or REVIEW_BLOCKED; no automatic success. Noncritical partials may produce REVIEW_REQUIRED.</li></ol><ol type="1" id="43064f7a-9a9f-812c-b436-e4b277af37f1" class="numbered-list" start="7" dir="auto"><li>Persist evaluation, evidence, call usage and task outcome separately.</li></ol><h3 id="43064f7a-9a9f-81ad-823d-d446e8e79ed5" class="" dir="auto">Token accounting — mandatory architecture</h3><p id="43064f7a-9a9f-81e9-8e03-f43ea20a0b68" class="" dir="auto">Instrument the provider adapter/gateway boundary so every actual model request is recorded, including errors and retries. Do not infer usage from frontend or model response text.<br/><code>model_call</code>: call_id, project_id, task_id, execution_id, stage, agent_run_id, parent_call_id, provider, model, model_version, locality(CENTRAL/LOCAL), request_hash, prompt_packet_id/hash, prompt_template_version, request_started_at, response_at, latency_ms, status(SUCCEEDED/FAILED/TIMEOUT/CANCELLED), attempt, retry_of_call_id, usage_status(PROVIDER_REPORTED/ESTIMATED/UNAVAILABLE/NOT_APPLICABLE), input_tokens, output_tokens, cached_input_tokens, reasoning_tokens, other_billable_tokens, total_billable_tokens, tokenizer/method, provider_request_id, error_code, cost_amount nullable, cost_currency nullable.</p><ul id="43064f7a-9a9f-8180-9de9-ff934f660cf7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Actual provider usage values are stored exactly as returned with provider semantics documented. Do not double-count cached input if provider total already includes it; normalize into explicit non-overlapping billable components.</li></ul><ul id="43064f7a-9a9f-819e-afd4-f5763fdd6a32" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Missing usage = NULL and usage_status=UNAVAILABLE; estimated usage has usage_status=ESTIMATED and is never mixed with actual in headline totals.</li></ul><ul id="43064f7a-9a9f-81e7-9315-f27fe3683507" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Local Ollama calls are stored with locality=LOCAL and separate local token/compute totals; never count local tokens as central usage.</li></ul><ul id="43064f7a-9a9f-8136-ae02-e5f54c85478f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Count calls from intake, extraction, research, planning, prompt compression, implementation, tool reasoning, agent handoffs, evaluation, diagnosis, correction and final reporting.</li></ul><ul id="43064f7a-9a9f-8147-ba98-cac2b4e2eb99" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Failed provider calls with reported usage count. Retry is a new call linked to previous attempt. Cached calls count according to provider-reported billable usage.</li></ul><ul id="43064f7a-9a9f-8190-a986-c6441f6909c7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Persist tool execution separately: duration, exit, input/output bytes, sandbox mode, resource limits; these are not LLM tokens.</li></ul><h3 id="43064f7a-9a9f-811a-8538-fe8ccbb45a36" class="" dir="auto">Required reports</h3><p id="43064f7a-9a9f-8189-8514-f76dabcfe176" class="" dir="auto">Project/task dashboard must show central input/output/other tokens, local tokens, estimated vs actual vs unavailable, call count, failures/retries, stage/agent/provider/model breakdown, token budget vs consumed, latency, successful task count, critical AC pass rate and tokens per successful task.<br/>Primary metric: sum of actual central billable tokens for all lifecycle calls / number of tasks passing all mandatory/critical criteria. Display incomplete/unknown accounting coverage next to metric. Never compare runs with materially different acceptance quality as equivalent.</p><h3 id="43064f7a-9a9f-8140-83a5-f0f613c2857b" class="" dir="auto">Optimization benchmark</h3><p id="43064f7a-9a9f-81a1-b01b-c0513ffcdbb1" class="" dir="auto">Before optimization, run a fixed benchmark set of at least 10 representative tasks across small/medium/multi-file changes, with frozen requirement, repo commit, tests and provider/model versions. Record full-context baseline tokens, latency, tool calls and AC outcomes. Run optimized retrieval/packet/cache workflow on same tasks. Target &gt;=30% reduction in central tokens per successful task, with zero critical AC regressions and no lower mandatory/critical pass rate. Repeat each task twice where nondeterminism materially affects results. Report sample size and confidence limitations; do not market results from a single task.<br/>Optimization order: deterministic extraction → scoped retrieval → deduplication → content-hash cache → compact handoffs → stable prompt prefix/provider cache → local-model routing → bounded semantic evaluation. Quality gate stays fixed.</p><h3 id="43064f7a-9a9f-8122-9762-e16734a64436" class="" dir="auto">Failure taxonomy and diagnosis</h3><p id="43064f7a-9a9f-818a-a5f6-fff49d943093" class="" dir="auto">Requirement/AC mismatch; implementation defect; context stale/missing/conflict; tool/provider; infrastructure; sandbox; permission/security; concurrency/merge; evaluator; insufficient evidence; budget exhaustion. Diagnosis produces hypotheses with evidence and confidence, not invented root cause. Preserve UNKNOWN/INCONCLUSIVE when evidence is insufficient.</p><h3 id="43064f7a-9a9f-811e-9b13-c12cd94d660e" class="" dir="auto">Retry/correction policy</h3><ul id="43064f7a-9a9f-81c6-9342-ef5fae757c5f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Retry transient provider/network/worker errors at most 2 times with exponential backoff and jitter; idempotency required.</li></ul><ul id="43064f7a-9a9f-81e8-9720-d10a65c01d0f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not retry deterministic test failure blindly. Diagnose once, produce bounded correction plan, then allow at most 2 correction attempts.</li></ul><ul id="43064f7a-9a9f-815d-88bf-f34ecf6959ff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">After each correction, rerun failed AC tests plus impacted regression tests; rerun full suite before final PASS.</li></ul><ul id="43064f7a-9a9f-8190-8154-c749f7df97a7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Retry only failed stage, not whole pipeline, unless dependency hashes changed.</li></ul><ul id="43064f7a-9a9f-8134-a968-f107c64c412d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Budget reserve 20% for evaluation/recovery. Stop if reserve exhausted, repeated same failure occurs twice, requirement/snapshot becomes stale, safety boundary is breached, or conflict cannot be resolved automatically.</li></ul><ul id="43064f7a-9a9f-81bb-9732-ee312c394505" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human approval required for scope change, schema/security changes, waiver, uncertain root cause or exhausted budget.</li></ul><h3 id="43064f7a-9a9f-8139-91a0-ff1b4689c637" class="" dir="auto">Acceptance tests</h3><ul id="43064f7a-9a9f-81ce-8ab3-e86c309f628a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every model call including failed/retried calls is represented once and linked to task/stage/agent.</li></ul><ul id="43064f7a-9a9f-8106-be5d-fa96e5713d25" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Actual/estimated/unavailable usage is never conflated; central/local never conflated.</li></ul><ul id="43064f7a-9a9f-8154-82b8-faa8922e7f8b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Duplicate provider callback cannot double count.</li></ul><ul id="43064f7a-9a9f-810d-b540-d9d4553c5f3f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Mandatory/critical NOT_ASSESSED blocks PASS.</li></ul><ul id="43064f7a-9a9f-8186-bc89-c2591d1b8601" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Correction re-runs relevant regression tests.</li></ul><ul id="43064f7a-9a9f-8152-82de-ffaf04a15fce" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Budget exhaustion and retry cap terminate deterministically.</li></ul><ul id="43064f7a-9a9f-8143-ab6f-f6a1443206b4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Dashboard metric can be recomputed from raw call rows and successful task outcomes.</li></ul><h2 id="43064f7a-9a9f-81e0-80e9-c5385ee3c127" class="" dir="auto">FINAL EVALUATION AND RECOVERY CONTRACT — ATOMIC QUALITY GATES</h2><h3 id="43064f7a-9a9f-819b-818c-d6fe42e62246" class="" dir="auto">Authority hierarchy</h3><ul id="43064f7a-9a9f-81df-9499-fec7bfcb8f35" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic evidence decides build, test, lint, typecheck, schema, permission, hash, command and budget outcomes.</li></ul><ul id="43064f7a-9a9f-81b2-b99a-f391ab74dcc0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Semantic model evaluator is advisory for intent alignment, completeness and quality that cannot be tested mechanically.</li></ul><ul id="43064f7a-9a9f-814b-b863-f1867305cffc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human reviewer decides disputed product intent, ambiguous evidence and final acceptance when required.</li></ul><ul id="43064f7a-9a9f-81ac-8c15-f8ed0f09f92b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Model confidence never overrides a failed deterministic check.</li></ul><ul id="43064f7a-9a9f-815f-9220-cc6f3821ee0a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Missing evidence is NOT_ASSESSED; not PASS. Contradictory evidence is CONFLICTING; not average-scored into PASS.</li></ul><h3 id="43064f7a-9a9f-8128-a451-d99a5e9069ac" class="" dir="auto">Required evaluation matrix</h3><p id="43064f7a-9a9f-81fb-827c-e79db9a33ce8" class="" dir="auto">For every AC store: criterion ID, criticality, verification family, expected evidence, actual evidence refs/hash, status, evaluator type/version, timestamp, rationale and confidence if semantic.<br/>Statuses: PASS, FAIL, PARTIAL, NOT_ASSESSED, CONFLICTING, INCONCLUSIVE.<br/>Overall:</p><ul id="43064f7a-9a9f-8182-8996-c2b4a2a49ac3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">PASS only if every MANDATORY and CRITICAL AC is PASS, all required deterministic suites pass, no unresolved security/migration issue, and final POST snapshot is valid.</li></ul><ul id="43064f7a-9a9f-8103-b242-c542785f8da8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">FAIL if any mandatory/critical AC deterministically fails.</li></ul><ul id="43064f7a-9a9f-8167-a717-f7352ed42f6e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">REVIEW if noncritical criterion fails/partial, semantic disagreement or human review is pending.</li></ul><ul id="43064f7a-9a9f-818d-9ae3-f5b38f690799" class="bulleted-list" dir="auto"><li style="list-style-type:disc">INCONCLUSIVE if evidence cannot establish outcome after allowed checks.</li></ul><ul id="43064f7a-9a9f-8166-a68b-fe0966c4a030" class="bulleted-list" dir="auto"><li style="list-style-type:disc">PARTIAL is a task output state, never successful completion.</li></ul><ul id="43064f7a-9a9f-815a-b759-f8344cd96eee" class="bulleted-list" dir="auto"><li style="list-style-type:disc">NOT_ASSESSED mandatory/critical blocks PASS.</li></ul><h3 id="43064f7a-9a9f-8116-bf62-c29b54f045e0" class="" dir="auto">Evaluation sequence</h3><ol type="1" id="43064f7a-9a9f-81d4-be48-e0f1ad7380be" class="numbered-list" start="1" dir="auto"><li>Freeze POST snapshot and manifest.</li></ol><ol type="1" id="43064f7a-9a9f-81da-b833-f055dbaab3c5" class="numbered-list" start="2" dir="auto"><li>Map all changed files and task outputs to FR/AC.</li></ol><ol type="1" id="43064f7a-9a9f-8105-ac24-d55f1c5c9857" class="numbered-list" start="3" dir="auto"><li>Run targeted unit tests for changed module.</li></ol><ol type="1" id="43064f7a-9a9f-8194-8c03-dabdd2345457" class="numbered-list" start="4" dir="auto"><li>Run integration tests for changed interfaces and DB transactions.</li></ol><ol type="1" id="43064f7a-9a9f-818f-bc2d-d7a0802bb2c7" class="numbered-list" start="5" dir="auto"><li>Run migration upgrade/downgrade/re-upgrade tests where schema changed.</li></ol><ol type="1" id="43064f7a-9a9f-8109-acec-d0ab490af8d4" class="numbered-list" start="6" dir="auto"><li>Run full backend/frontend build/test/lint on final merge.</li></ol><ol type="1" id="43064f7a-9a9f-8192-b6d3-fa13a54c1714" class="numbered-list" start="7" dir="auto"><li>Run security checks relevant to change: RBAC/IDOR, secret scan, path/symlink, dependency checks, RLS and auth tests.</li></ol><ol type="1" id="43064f7a-9a9f-81b8-85d3-eab481c9c332" class="numbered-list" start="8" dir="auto"><li>Compare baseline failures; unchanged pre-existing failures are recorded but not attributed to current change.</li></ol><ol type="1" id="43064f7a-9a9f-81a4-8c72-fe8eb8b08c0d" class="numbered-list" start="9" dir="auto"><li>Invoke semantic evaluator only for non-deterministic ACs, using minimal diff + AC + evidence.</li></ol><ol type="1" id="43064f7a-9a9f-814c-9a47-ecb59677dd29" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Human reviewer inspects evidence and exact hash; accept/request changes/reject.</li></ol><h3 id="43064f7a-9a9f-8133-892d-d242cdfb303d" class="" dir="auto">Evaluator independence</h3><ul id="43064f7a-9a9f-81cf-a37c-f2a7a2369a8a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">TESTER and REVIEWER must not be same agent_run as IMPLEMENTER for the same task.</li></ul><ul id="43064f7a-9a9f-8116-a7ba-f2bb8133261e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic tests may be automated; reviewer may be agent or human but must have independent run identity.</li></ul><ul id="43064f7a-9a9f-81c6-95f3-f6cb199b9a68" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Evaluator prompt includes AC and evidence only; never ask it to reconstruct full task from conversation.</li></ul><ul id="43064f7a-9a9f-8128-991a-d3a3ed86d50e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">LLM judge output schema: criterion_id, result, evidence_refs, rationale_summary, confidence, limitations. Any missing evidence ref invalidates the judgement.</li></ul><ul id="43064f7a-9a9f-81c3-9981-cf765166f286" class="bulleted-list" dir="auto"><li style="list-style-type:disc">No weighted aggregate score can convert a failed mandatory/critical criterion to PASS.</li></ul><ul id="43064f7a-9a9f-8165-b80f-e7b630613b5f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Dimension weights remain advisory; initial demo reports per-dimension outcomes without a single composite quality score.</li></ul><h3 id="43064f7a-9a9f-811b-ae07-c66e3deb3bd1" class="" dir="auto">Failure taxonomy and diagnosis</h3><p id="43064f7a-9a9f-81be-801c-df17cc5d4f74" class="" dir="auto">Categories: REQUIREMENT_AMBIGUITY, REQUIREMENT_CONTRADICTION, CONTEXT_STALE, CONTEXT_MISSING, CONTEXT_CONFLICT, MODEL_OUTPUT, TOOL_FAILURE, PROVIDER_FAILURE, DEPENDENCY_ENVIRONMENT, IMPLEMENTATION_DEFECT, TEST_DEFECT, EVALUATOR_DEFECT, PERMISSION_DENIED, SECURITY_VIOLATION, CONCURRENCY_CONFLICT, SNAPSHOT_CORRUPTION, BUDGET_EXHAUSTED, UNKNOWN.</p><ul id="43064f7a-9a9f-810b-910c-ce701dd77b0a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Diagnosis records multiple hypotheses, evidence supporting/refuting each, confidence, status SUPPORTED/SUSPECTED/RULED_OUT/INCONCLUSIVE and next discriminating check.</li></ul><ul id="43064f7a-9a9f-817f-b3c3-ee35162cfbf8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Do not assign blame to user merely because R2 was approved. Approval proves agreement to requirement text, not correctness of model implementation.</li></ul><ul id="43064f7a-9a9f-811a-a000-f6514a126fc7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">UNKNOWN is valid final cause when evidence is insufficient.</li></ul><h3 id="43064f7a-9a9f-819b-ab0c-f4d3112bf87b" class="" dir="auto">Retry and correction limits</h3><ul id="43064f7a-9a9f-8123-a959-c1cbbb5eea0d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider/network transient error: maximum 2 retries after initial attempt, exponential backoff 1s then 4s plus jitter; retry only if request idempotency can be guaranteed.</li></ul><ul id="43064f7a-9a9f-81ed-b030-e638192de5ee" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Invalid structured model output: one schema-repair retry; if invalid again, stop and escalate.</li></ul><ul id="43064f7a-9a9f-8186-aa71-e0695b397af2" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic test failure: no blind retry. Diagnose once, create correction plan, maximum 2 correction attempts.</li></ul><ul id="43064f7a-9a9f-81e2-9fa7-e98532e7b141" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Tool failure: one retry only if read-only or operation idempotency key proves no mutation occurred.</li></ul><ul id="43064f7a-9a9f-8161-a6e0-db35bda5f86d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Worker crash: lease recovery; do not count recovery as correction attempt unless a new model/tool mutation occurs.</li></ul><ul id="43064f7a-9a9f-811a-a164-f7a3a9fea742" class="bulleted-list" dir="auto"><li style="list-style-type:disc">After correction, rerun failed AC tests + tests for impacted dependencies; run full regression before final PASS.</li></ul><ul id="43064f7a-9a9f-816b-a029-f94b8b663910" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Stop on repeated identical failure twice, budget exhausted, stale requirement/snapshot/grant, security breach, unresolved merge conflict or max correction attempts.</li></ul><ul id="43064f7a-9a9f-81b4-acff-cae9734436e8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">20% parent budget reserved for evaluation/diagnosis/correction; once reserve is consumed, human must approve additional budget or terminate.</li></ul><ul id="43064f7a-9a9f-8181-ad51-ece7cd7b3218" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every retry is a new model_call/tool operation with parent attempt link and full usage accounting.</li></ul><h3 id="43064f7a-9a9f-813d-9bc6-dbcac46ac62c" class="" dir="auto">Token accounting integrity</h3><ul id="43064f7a-9a9f-8181-824e-ec4a125aac0e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Instrument at provider adapter boundary before/after each call; insert model_call before network call, then finalize status and usage. Failed calls count if provider reports usage.</li></ul><ul id="43064f7a-9a9f-8144-b616-c1faa430326c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Central vs local is immutable execution_class. Local usage never contributes to central token metric.</li></ul><ul id="43064f7a-9a9f-812f-bd9a-f9c27c87fad5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider usage states: REPORTED, ZERO, NOT_REPORTED, UNAVAILABLE, NOT_APPLICABLE, PENDING, INVALID. Provenance: PROVIDER_REPORTED, ESTIMATED, MISSING, UNKNOWN.</li></ul><ul id="43064f7a-9a9f-8173-9ce0-ff77d9a1bc19" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Missing token values are NULL. Zero only when provider reports a real zero.</li></ul><ul id="43064f7a-9a9f-8102-b029-f31a74abbe00" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Raw provider usage JSON retained as protected artifact/JSONB, redacted of secrets.</li></ul><ul id="43064f7a-9a9f-81f1-888c-d602758c15a8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Normalize inclusive input/output/total; cached input and reasoning are subsets unless provider says otherwise. Never double-count subsets as additive totals.</li></ul><ul id="43064f7a-9a9f-81b7-ac78-ecf602ec7b29" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Cost is a separate estimate based on versioned rate schedule; it is not actual invoice cost.</li></ul><ul id="43064f7a-9a9f-8187-8fff-d40b43303a40" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Dashboard metric = sum central inclusive billable tokens across every lifecycle call / count tasks with final PASS. Show accounting coverage and unknown-call count beside metric.</li></ul><ul id="43064f7a-9a9f-817c-b446-ce77fd7fafed" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Report central input/output/other, local input/output, estimated, missing, failures/retries, calls, latency and tool compute separately.</li></ul><h3 id="43064f7a-9a9f-8177-847e-c50caf154799" class="" dir="auto">Benchmark and optimization acceptance</h3><ul id="43064f7a-9a9f-8199-b915-faa50ed7061c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Freeze at least 10 representative tasks (atomic fix, tests, API, schema, multi-file feature, security, docs, ambiguous request, context-heavy task, recovery case) with same repository commit, requirement versions and tests.</li></ul><ul id="43064f7a-9a9f-817d-90a1-e247f9e6780c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Run baseline with full-context strategy and optimized retrieval strategy. Each task twice where nondeterminism is material.</li></ul><ul id="43064f7a-9a9f-8116-8682-e8f15be16d79" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Target &gt;=30% reduction in central tokens per successful task; zero critical AC regression; no lower mandatory/critical pass rate; record latency and task success rate.</li></ul><ul id="43064f7a-9a9f-8122-84bf-f0b12ce0c82f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">If quality drops, reject optimization even if tokens fall.</li></ul><ul id="43064f7a-9a9f-81de-a0a4-f8c4095d03f8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Report sample size, missing provider usage and confidence limitations. Never extrapolate single-run results.</li></ul><h2 id="43064f7a-9a9f-8171-baca-d5b3277abd2d" class="" dir="auto">CLOSED EXPERIMENTAL DEFAULTS — ROUTING, CLARIFICATION AND EVALUATION</h2><p id="43064f7a-9a9f-81c7-a316-f1d13b022c6b" class="" dir="auto">The initial values are now fixed for the demo. Do not reopen them during design unless a benchmark demonstrates failure.</p><h3 id="43064f7a-9a9f-8170-88ec-fb62557a2433" class="" dir="auto">Routing v1</h3><ul id="43064f7a-9a9f-811b-b624-f3e923d80a2c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Hard reject candidates failing privacy class, required capability, context window, tool/structured-output support or availability.</li></ul><ul id="43064f7a-9a9f-81d5-826e-fd5d24406bac" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Score remaining candidates: benchmark quality 0.40 + expected central-token efficiency 0.25 + latency 0.20 + availability 0.10 + context fit 0.05.</li></ul><ul id="43064f7a-9a9f-8149-b447-d807b9a706a3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">For low-risk classification/summarization, local model may be selected only if mandatory/critical benchmark pass rate is at least 95% of best central baseline and semantic quality is within 0.05.</li></ul><ul id="43064f7a-9a9f-8131-921e-d3e7ebc8e836" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Auth/RBAC/security/schema migration and secret-handling decisions cannot be local-only.</li></ul><ul id="43064f7a-9a9f-81d0-894e-d93bfab04cdd" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One fallback maximum per stage. No dynamic switching mid-call. Every fallback has a reason and separate route event.</li></ul><h3 id="43064f7a-9a9f-8171-b230-d4b62b3b2f5c" class="" dir="auto">Clarification v1</h3><p id="43064f7a-9a9f-81a6-aebb-f2c517333dc1" class="" dir="auto">Rank a candidate question by impact 0.40, wrong-assumption likelihood 0.30, rework cost 0.20 and answerability 0.10. Ask only if composite risk &gt;=0.60. Maximum 3 related blocking questions in one turn. If risk is below threshold, preserve as explicit assumption for user approval in R2.</p><h3 id="43064f7a-9a9f-8143-aac5-d28dbd1ce1c9" class="" dir="auto">Semantic evaluator v1</h3><p id="43064f7a-9a9f-81f1-b562-c81e4a829818" class="" dir="auto">Rubric weights: intent alignment 0.35, completeness 0.25, constraint adherence 0.25, clarity 0.15. Score &gt;=0.85 and confidence &gt;=0.80 is advisory PASS; score 0.70–0.849 or confidence below 0.80 routes HUMAN_REVIEW; score below 0.70 is advisory FAIL. It cannot override deterministic evidence or hard AC gate.</p><h3 id="43064f7a-9a9f-813c-bda2-e1c307e00a82" class="" dir="auto">Retry v1</h3><p id="43064f7a-9a9f-81f2-887b-fbe6c2fb149d" class="" dir="auto">Provider transient: max 2 retries after initial attempt. Structured output repair: max 1. Read-only/idempotent tool: max 1. Diagnosis-triggered correction: max 2. Same failure repeated twice stops. 20% parent budget is reserved for evaluation and recovery. These caps are hard limits, not suggestions.</p><h2 id="43064f7a-9a9f-8182-adac-ce15c40da8c3" class="" dir="auto">SUPERSEDING DECISIONS — KPI, TOKEN ACCOUNTING AND EVALUATION MEASUREMENT V1</h2><h3 id="43064f7a-9a9f-81d7-a46c-c0ee15e7ef2a" class="" dir="auto">Canonical token accounting</h3><ul id="43064f7a-9a9f-816f-9b0a-c4974a17c9c0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Instrument at ProviderGateway/model adapter boundary so no model call bypasses metering.</li></ul><ul id="43064f7a-9a9f-8104-a1a4-d8b46c8904a3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Persist one immutable model_call per attempt and one usage record per response/terminal outcome.</li></ul><ul id="43064f7a-9a9f-81c6-91a7-f5ab51fd37aa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Capture provider raw usage, provider schema/version, input/output/total, cached input, reasoning, modality usage, latency, retry lineage, request/response hashes, task/execution/stage/agent/model/route/packet IDs.</li></ul><ul id="43064f7a-9a9f-81d5-84b3-d31c2aff23da" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Normalized total consumed = input + output, with cached input and reasoning treated as subsets where provider semantics say so. Do not double count.</li></ul><ul id="43064f7a-9a9f-8129-931d-f4d68a77d984" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Store estimated_input/output separately from actual reported usage. usage_status = REPORTED, ESTIMATED, MISSING or INVALID. Never convert NULL to 0.</li></ul><ul id="43064f7a-9a9f-8137-9dd5-da79f274bdd9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Failed, timed-out, retried, evaluator and diagnosis calls count. Calls with missing usage remain visible and reduce usage coverage.</li></ul><ul id="43064f7a-9a9f-816f-babf-de7289c135c8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Provider usage is authoritative for central models. Local usage uses exact model tokenizer where available; otherwise estimate and label. CPU/GPU/RAM/time are separate metrics.</li></ul><ul id="43064f7a-9a9f-8144-a4dd-c14245edd6f5" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Usage coverage = calls with REPORTED usage / all model calls. Certification target &gt;=98%.</li></ul><h3 id="43064f7a-9a9f-81ba-a4be-e4f8b6e3304e" class="" dir="auto">KPI formulas</h3><ol type="1" id="43064f7a-9a9f-8130-afcf-ea236ab68c5d" class="numbered-list" start="1" dir="auto"><li>Central tokens per accepted successful task = sum of central input+output tokens for all attempts in cohort / count of tasks finally accepted in cohort. Failed and abandoned execution tokens remain in numerator.</li></ol><ol type="1" id="43064f7a-9a9f-8127-b0d9-fb970cb12509" class="numbered-list" start="2" dir="auto"><li>Central tokens per attempted task = central tokens / all tasks that started execution.</li></ol><ol type="1" id="43064f7a-9a9f-8115-a2f0-d3bd61f4c138" class="numbered-list" start="3" dir="auto"><li>Central tokens per accepted AC = central tokens / number of accepted ACs.</li></ol><ol type="1" id="43064f7a-9a9f-8124-84d3-f121ae8745b7" class="numbered-list" start="4" dir="auto"><li>Retry waste ratio = tokens consumed by retry/correction attempts / all central tokens consumed.</li></ol><ol type="1" id="43064f7a-9a9f-8109-b7cc-c8c8fc4a1333" class="numbered-list" start="5" dir="auto"><li>Evaluation overhead ratio = evaluator/diagnosis tokens / all central tokens.</li></ol><ol type="1" id="43064f7a-9a9f-817a-ba5d-d6ece920705c" class="numbered-list" start="6" dir="auto"><li>Context efficiency = relevant source tokens included / total retrieved source tokens; pair with Recall@10 so a smaller packet cannot game the metric.</li></ol><ol type="1" id="43064f7a-9a9f-81b1-803d-da45534e8b9a" class="numbered-list" start="7" dir="auto"><li>Token reduction = (baseline central tokens - optimized central tokens) / baseline central tokens × 100.</li></ol><ol type="1" id="43064f7a-9a9f-8178-a37f-c53dd169c84b" class="numbered-list" start="8" dir="auto"><li>Task success rate = finally accepted tasks / tasks that started execution.</li></ol><ol type="1" id="43064f7a-9a9f-815e-8e92-e90516561146" class="numbered-list" start="9" dir="auto"><li>First-pass acceptance = tasks accepted without correction / tasks submitted for execution.</li></ol><ol type="1" id="43064f7a-9a9f-81f1-b3fb-e2ca1c5199f5" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Requirement F1 = harmonic mean of field-level precision and recall against human-labelled expected contract.</li></ol><ol type="1" id="43064f7a-9a9f-8114-98b6-e03ce25087ff" class="numbered-list numbered-list-digits-2" start="11" dir="auto"><li>Critical constraint recall = critical constraints correctly captured / all critical constraints in ground truth.</li></ol><ol type="1" id="43064f7a-9a9f-8131-bbf4-f574cf0653d3" class="numbered-list numbered-list-digits-2" start="12" dir="auto"><li>Retrieval Precision@5 / Recall@10 = relevance-labelled retrieved sources at those cutoffs.</li></ol><ol type="1" id="43064f7a-9a9f-8111-8aa5-da8d43c5e986" class="numbered-list numbered-list-digits-2" start="13" dir="auto"><li>Recovery success = recoverable failures resumed to correct terminal state / recoverable failures.</li></ol><ol type="1" id="43064f7a-9a9f-81b8-8c0f-d7f5fc12f540" class="numbered-list numbered-list-digits-2" start="14" dir="auto"><li>Handoff rejection rate = rejected agent handoffs / all handoffs.</li></ol><ol type="1" id="43064f7a-9a9f-81bb-a77a-f8f25592d8ee" class="numbered-list numbered-list-digits-2" start="15" dir="auto"><li>File conflict rate = conflicting write attempts / concurrent write attempts.</li></ol><ol type="1" id="43064f7a-9a9f-8184-9c26-c675cb44bcd3" class="numbered-list numbered-list-digits-2" start="16" dir="auto"><li>Unauthorized access/operation count and cross-project leakage count are hard-zero security invariants.</li></ol><h3 id="43064f7a-9a9f-81d3-91e5-c25bf20288c5" class="" dir="auto">Quality guardrails</h3><ul id="43064f7a-9a9f-8102-af28-d516f5d9438a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic mandatory/critical AC failures block PASS.</li></ul><ul id="43064f7a-9a9f-8131-a849-f64185c878e0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Missing evidence is NOT_ASSESSED, never PASS.</li></ul><ul id="43064f7a-9a9f-810c-a97d-fc6e8dd73ec6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Semantic evaluator is advisory; its output cannot override deterministic evidence or human approval.</li></ul><ul id="43064f7a-9a9f-8114-adb0-eaf4fe00dcb6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human review adjudicates evaluator disagreements and seeds calibration labels.</li></ul><ul id="43064f7a-9a9f-810a-adcb-d102b270026e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Initial rubric: intent alignment 0.35, completeness 0.25, constraint adherence 0.25, clarity 0.15. Thresholds in prior text are provisional until calibration on labelled cases; do not call them validated.</li></ul><ul id="43064f7a-9a9f-81c9-80be-d42d32d478c8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Track false PASS and false FAIL separately. False PASS on a critical criterion is a release blocker.</li></ul><h3 id="43064f7a-9a9f-8192-b600-cb8e5a26117c" class="" dir="auto">Frozen benchmark and reporting</h3><p id="43064f7a-9a9f-8113-9294-e86c01b1b9ee" class="" dir="auto">Use 30 cases (10 simple, 10 moderate, 10 complex), human-labelled and hash-pinned; run baseline and optimized workflows 3 times each on same commit/configuration. Report mean, median, p90 and per-class metrics. Acceptance: &gt;=30% central token reduction; zero critical-constraint misses; no mandatory/critical AC regression; overall task success no worse than 2 percentage points; usage coverage &gt;=98%; zero unauthorized retrieval or cross-project leakage.</p><h3 id="43064f7a-9a9f-8124-a17d-e0140b0dbb12" class="" dir="auto">Dashboard requirements</h3><p id="43064f7a-9a9f-81e9-86b9-fd0f7fe3b97d" class="" dir="auto">Show project/task/agent/provider/stage breakdowns; central vs local usage; actual vs estimated vs missing; failed/retry/evaluation consumption; cost where provider pricing is known; latency; retrieval packet size; cache hits; requirement quality; AC pass rates; and benchmark comparison. OWNER/ADMIN see project-wide details; MEMBER sees own tasks and permitted shared aggregates; VIEWER sees aggregate read-only metrics. Never expose private prompts or another member&#x27;s private memory.</p><h2 id="43064f7a-9a9f-811b-98b9-c7dadf721fac" class="" dir="auto">DECISION ADDENDUM — EVALUATOR CALIBRATION, FAILURE RECOVERY AND STOP CONDITIONS</h2><h3 id="43064f7a-9a9f-816a-8bf6-e02aecd4fdb5" class="" dir="auto">Ground-truth evaluation set</h3><ul id="43064f7a-9a9f-81bc-805a-f6b8ed676e1b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Reuse the 30 frozen end-to-end benchmark cases and create criterion-level labels for expected behavior, mandatory/critical status, verification family and required evidence.</li></ul><ul id="43064f7a-9a9f-8141-b0c8-e0f60f9e7628" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Add seeded negative cases: missing evidence, stale context, unauthorized access attempt, conflicting requirements, flaky test, malformed output, provider timeout, duplicate event, lock expiry and partial execution.</li></ul><ul id="43064f7a-9a9f-81d9-ae86-c99c0ccbef11" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human reviewers label each criterion PASS/FAIL/PARTIAL/NOT_ASSESSED/CONFLICTING. Two reviewers independently label critical cases; disagreements are adjudicated and recorded.</li></ul><ul id="43064f7a-9a9f-8185-9566-f704817233d4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Freeze labels and dataset hash. Evaluator/prompt/model changes create a new evaluation version and must be compared against the same labels.</li></ul><h3 id="43064f7a-9a9f-8150-a9fb-d3ad16b7caac" class="" dir="auto">Evaluation authority</h3><ul id="43064f7a-9a9f-81c3-a5d2-e2707b27ad24" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deterministic checks decide objective conditions: schema validity, tests, build, type checks, lint, security scanners, ACL decisions, snapshot integrity, hashes and state transitions.</li></ul><ul id="43064f7a-9a9f-81c3-9f50-ddb74c60ba11" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Model evaluator may assess semantic alignment, completeness, clarity and requirement relevance only where deterministic evidence is insufficient.</li></ul><ul id="43064f7a-9a9f-8162-a6af-e3fa7df26320" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Model evaluator must cite exact requirement IDs and evidence references for every verdict. No evidence means NOT_ASSESSED, never PASS.</li></ul><ul id="43064f7a-9a9f-8134-8826-c0bd1cdae816" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Evaluator cannot override failed deterministic checks, critical security rules, missing mandatory evidence or human approval.</li></ul><ul id="43064f7a-9a9f-81f2-bfe8-efaf2474c5ce" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Human reviewer resolves evaluator disagreement on critical or low-confidence criteria.</li></ul><ul id="43064f7a-9a9f-8150-bfe0-cc274eef99d4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Track false PASS and false FAIL independently. Any false PASS on a critical criterion blocks release.</li></ul><h3 id="43064f7a-9a9f-81d5-8460-dcba61a519b3" class="" dir="auto">Calibration metrics</h3><p id="43064f7a-9a9f-8115-a46c-d2894ac21cce" class="" dir="auto">Measure per-criterion accuracy, precision, recall, F1, false-pass rate, false-fail rate, inter-reviewer agreement (Cohen&#x27;s kappa for two reviewers where applicable), evaluator-human agreement, confidence calibration and disagreement rate.<br/>Initial target: &gt;=0.90 F1 on non-critical semantic criteria and zero false PASS on critical seeded cases. Thresholds are acceptance targets; calibrate on held-out cases before claiming validity.</p><h3 id="43064f7a-9a9f-8121-973e-faabbcd567b6" class="" dir="auto">Failure taxonomy and recovery policy</h3><p id="43064f7a-9a9f-8168-b518-d696bc0bbb6e" class="" dir="auto">Failure classes: INPUT_INVALID, REQUIREMENT_AMBIGUOUS, REQUIREMENT_CONFLICT, PERMISSION_DENIED, CONTEXT_STALE, MODEL_TIMEOUT, MODEL_RATE_LIMIT, MODEL_UNAVAILABLE, OUTPUT_SCHEMA_INVALID, TOOL_FAILURE, TEST_FAILURE, BUILD_FAILURE, SECURITY_FAILURE, FILE_CONFLICT, LOCK_EXPIRED, DEPENDENCY_FAILED, EVALUATOR_DISAGREEMENT, EVIDENCE_MISSING, STORAGE_FAILURE, SNAPSHOT_FAILURE, BUDGET_EXCEEDED, USER_CANCELLED, INTERNAL_ERROR.<br/>Each failure record stores failure_id, class, stage, task/execution, actor/agent, retryability, severity, evidence refs, attempt number, detected_at, recovery action, outcome and terminal reason.</p><h3 id="43064f7a-9a9f-81fc-9ccd-c383811052d7" class="" dir="auto">Retry and stop rules</h3><ul id="43064f7a-9a9f-81f2-86b7-f5aa7c48d7f9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Retry only transient failures: network/provider timeout, rate limit, temporary service unavailability and recoverable infrastructure errors.</li></ul><ul id="43064f7a-9a9f-81c2-a7c7-c4fb142db4ff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Default transient retry: maximum 2 retries after initial attempt, exponential backoff with jitter; respect provider Retry-After. Each attempt is a separate usage/audit record.</li></ul><ul id="43064f7a-9a9f-81d2-9fb4-e62e204c1c8c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never blindly retry permission denial, invalid input, requirement conflict, deterministic test/build/security failure, stale context, budget exceeded or user cancellation. These require correction, reapproval, rebase or escalation.</li></ul><ul id="43064f7a-9a9f-819c-a756-edabf516474a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A deterministic failure can be retried only after a changed patch/input/environment and a new attempt ID; do not rerun unchanged failing work.</li></ul><ul id="43064f7a-9a9f-812a-94d4-ccdcdfb25874" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One diagnosis pass per failed task; one correction cycle for the demo by default. A second failure moves task to HUMAN_REVIEW_REQUIRED unless an explicit owner-approved policy permits another cycle within remaining budget.</li></ul><ul id="43064f7a-9a9f-8130-adb8-c2034e5d251e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Stop immediately on permission/security violation, suspected cross-project data exposure, corrupted snapshot/hash mismatch, unauthorized tool action or exhausted hard token/time budget.</li></ul><ul id="43064f7a-9a9f-817a-94c4-f50aa856fe7a" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Recovery must be idempotent: persist checkpoint, verify workspace/lock state, restore only from validated snapshot, revalidate dependencies, then resume from last safe state. Never replay non-idempotent side effects without deduplication key.</li></ul><ul id="43064f7a-9a9f-819d-bcc9-eb26ec746022" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Terminal states: COMPLETED, FAILED_FINAL, CANCELLED, BLOCKED_HUMAN, BUDGET_EXHAUSTED. Every terminal state includes reason, evidence and actor.</li></ul><ul id="43064f7a-9a9f-81ca-aa20-ee1b59350726" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Recovery success = recoverable failures resumed to correct terminal state / all recoverable failures. Also report time-to-recovery, repeated-failure rate, retry token waste and unrecovered failure rate.</li></ul><h2 id="43064f7a-9a9f-8122-8bd6-fe3848c517fb" class="" dir="auto">Pool failure attribution and usage contract — synchronized 2026-12-08</h2><p id="43064f7a-9a9f-8122-a922-d69c156d7828" class="" dir="auto">Core failure classification, retry and token-budget logic remain independent of Pool adjudication. The Pool uses only the eligibility taxonomy and deterministic causal-attribution rules in <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">Child 16 — authoritative provider and claim contract</a>. A failure category alone is insufficient: eligible central-provider usage must be linked by deterministic event references to a covered failure. Ambiguous or mixed attribution routes to manual review; do not invent proportional allocation.</p><p id="43064f7a-9a9f-8141-a667-f8b291d4f0ec" class="" dir="auto">Count only verified central-provider billable tokens for Pool calculations. Exclude local-model usage. Missing/estimated usage is unknown, not zero, and blocks auto-approval. Pool approval/settlement cannot change Core retry counts, token budgets, evaluation outcomes or task terminal state.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

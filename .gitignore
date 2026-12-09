@@ -27,3 +27,4 @@ e2e/.seed.json
 test-results/
 playwright-report/
 e2e/.totp.json
+.st_mail/

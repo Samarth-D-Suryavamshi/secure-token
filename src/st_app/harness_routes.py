@@ -5,13 +5,15 @@ plan task is re-checked to belong to that task, so IDs from another project retu
 """
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .agents import agent_metrics
-from .authz import Principal, require_project_role
+from .authz import Principal, current_principal, require_project_role
 from .database import get_db
 from .harness import (
     HarnessError,
@@ -190,6 +192,44 @@ def cancel(task_id: str, plan_task_id: str, principal: Principal = Depends(requi
     return task_view(db, row)
 
 
+@router.post("/api/v1/tasks/{task_id}/stop")
+def stop_task(task_id: str, principal: Principal = Depends(require_project_role(*WRITERS)),
+              db: Session = Depends(get_db)):
+    """Stop button: stop every agent step still running or waiting on this task, and any model call this task's
+    API requests are waiting on. Steps already finished are left as they are."""
+    from .authz import task_in_scope
+    from .cancellation import cancel_task_runs
+    from .harness_models import TERMINAL_STATES
+
+    task = task_in_scope(db, principal, task_id)
+    if principal.project_role == "MEMBER" and task.user_id != principal.user_id:
+        raise HTTPException(403, "FORBIDDEN: members can stop only their own tasks")
+    stopped: list[str] = []
+    rows = db.scalars(select(PlanTask).join(ExecutionPlan, ExecutionPlan.plan_id == PlanTask.plan_id)
+                      .where(ExecutionPlan.task_id == task_id, PlanTask.state.notin_(TERMINAL_STATES))
+                      .with_for_update(of=PlanTask)).all()
+    for row in rows:
+        if row.cancel_requested_at is not None:
+            continue
+        try:
+            request_cancel(db, row, actor_type="USER", actor_id=principal.user_id, reason="stopped by the user")
+            stopped.append(row.plan_task_id)
+        except HarnessError:
+            continue  # finished in the meantime
+    db.commit()
+    return {"task_id": task_id, "stopped_steps": stopped, "stopped_requests": cancel_task_runs(task_id)}
+
+
+@router.post("/api/v1/runs/{run_id}/cancel")
+def stop_run(run_id: str, principal: Principal = Depends(current_principal)):
+    """Stop one in-flight API request (chat reply, spec analysis, re-evaluation) the caller started."""
+    from .cancellation import cancel
+
+    if len(run_id) > 64 or not cancel(run_id, principal.user_id):
+        raise HTTPException(403, "FORBIDDEN: you can stop only your own runs")
+    return {"run_id": run_id, "stopped": True}
+
+
 @router.post("/api/v1/tasks/{task_id}/plan-tasks/{plan_task_id}/recover")
 def recover(task_id: str, plan_task_id: str, body: Decision,
             principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
@@ -262,11 +302,115 @@ def plan_activity(task_id: str, plan_id: str, principal: Principal = Depends(req
                       "hop_count": x.hop_count, "decision_reason": x.decision_reason, "payload_hash": x.payload_hash}
                      for x in handoffs],
         "merges": [{"sequence_no": m.sequence_no, "status": m.status, "files": [c["path"] for c in m.changed_files],
-                    "conflicts": m.conflicts} for m in merges],
+                    "conflicts": m.conflicts, "git": _merge_git(db, m.plan_task_id)} for m in merges],
     }
+
+
+def _merge_git(db: Session, plan_task_id: str) -> dict | None:
+    """Branch and commit the merged change landed on in the local clone (git_ops), when it was committed."""
+    event = db.scalar(select(TaskEvent).where(TaskEvent.plan_task_id == plan_task_id, TaskEvent.to_state == "SUCCEEDED")
+                      .order_by(TaskEvent.occurred_at.desc()))
+    git = (event.evidence or {}).get("git") if event is not None else None
+    return git if isinstance(git, dict) else None
 
 
 @router.get("/api/v1/projects/{project_id}/agent-metrics")
 def project_agent_metrics(project_id: str, principal: Principal = Depends(require_project_role(*READERS)),
                           db: Session = Depends(get_db)):
     return agent_metrics(db, project_id)
+
+
+# ------------------------------------------------------------------ live agent feed
+FEED_LIMIT = 300
+
+
+def agent_feed(db: Session, task_id: str, after: str | None = None) -> dict:
+    """Everything the agents did for one task, in order: state changes, each agent step (its summary, the tools it
+    called on which targets, the result line), tool calls, verification and merges, joined with the model used and
+    the provider-reported tokens. ``after`` is the cursor from the previous call (an ISO timestamp)."""
+    from datetime import datetime
+
+    from .models import ModelCall, TokenUsageSnapshot
+
+    tasks = {t.plan_task_id: t for t in db.scalars(select(PlanTask).join(
+        ExecutionPlan, ExecutionPlan.plan_id == PlanTask.plan_id).where(ExecutionPlan.task_id == task_id))}
+    if not tasks:
+        return {"items": [], "cursor": after, "active": False, "steps_total": 0, "steps_done": 0}
+    stmt = select(TaskEvent).where(TaskEvent.plan_task_id.in_(tasks)).order_by(TaskEvent.occurred_at)
+    if after:
+        stmt = stmt.where(TaskEvent.occurred_at > datetime.fromisoformat(after))
+    events_rows = db.scalars(stmt.limit(FEED_LIMIT)).all()
+    call_ids = [e.evidence.get("model_call_id") for e in events_rows if (e.evidence or {}).get("model_call_id")]
+    calls = {c.model_call_id: (c, u) for c, u in db.execute(
+        select(ModelCall, TokenUsageSnapshot).outerjoin(
+            TokenUsageSnapshot, TokenUsageSnapshot.model_call_id == ModelCall.model_call_id)
+        .where(ModelCall.model_call_id.in_(call_ids)))} if call_ids else {}
+    items = []
+    for event in events_rows:
+        row = tasks[event.plan_task_id]
+        evidence = event.evidence or {}
+        item: dict[str, Any] = {"at": event.occurred_at.isoformat(), "type": event.event_type,
+                                "plan_task_id": row.plan_task_id,
+                "step_title": row.title, "role": row.role, "from": event.from_state, "to": event.to_state,
+                "reason": event.reason}
+        if event.event_type == "AGENT_STEP":
+            call, usage = calls.get(str(evidence.get("model_call_id")), (None, None))  # type: ignore[arg-type]
+            item.update({"step": evidence.get("step"), "summary": evidence.get("summary") or event.reason,
+                         "actions": evidence.get("actions") or [{"tool": o.get("tool"), "status": o.get("status")
+                                                                 or o.get("refused"), "target": "", "result": ""}
+                                                                for o in evidence.get("observations", [])],
+                         "done": evidence.get("done"),
+                         "model": call.model_id if call else None, "latency_ms": call.latency_ms if call else None,
+                         "tokens": ({"input": usage.input_tokens, "output": usage.output_tokens}
+                                    if usage is not None else None)})
+        elif event.event_type == "TOOL_CALL":
+            item.update({"tool": evidence.get("tool"), "status": evidence.get("status")})
+        elif evidence:
+            item["evidence"] = {k: v for k, v in evidence.items() if k in ("git", "passed", "exit_code", "files",
+                                                                              "summary", "command")}
+        items.append(item)
+    done_states = {"SUCCEEDED", "FAILED", "CANCELLED", "SKIPPED"}
+    active = any(t.state not in done_states and t.state != "PLANNED" for t in tasks.values())
+    return {"items": items, "cursor": items[-1]["at"] if items else after, "active": active,
+            "steps_total": len(tasks), "steps_done": sum(1 for t in tasks.values() if t.state in done_states),
+            "steps": [{"plan_task_id": t.plan_task_id, "title": t.title, "role": t.role, "state": t.state}
+                      for t in sorted(tasks.values(), key=lambda t: t.created_at)]}
+
+
+@router.get("/api/v1/tasks/{task_id}/agent-feed")
+def get_agent_feed(task_id: str, after: str | None = None,
+                   principal: Principal = Depends(require_project_role(*READERS)), db: Session = Depends(get_db)):
+    return agent_feed(db, task_id, after)
+
+
+@router.get("/api/v1/tasks/{task_id}/agent-feed/stream")
+async def stream_agent_feed(task_id: str, after: str | None = None,
+                            principal: Principal = Depends(require_project_role(*READERS))):
+    """Server-sent events: one ``feed`` event whenever new items exist, a comment heartbeat every 15 s.
+    Stops once no plan task is active and nothing new arrived for a minute."""
+    import asyncio
+    import json as _json
+
+    from fastapi.responses import StreamingResponse
+
+    from .database import SessionLocal
+
+    async def events():
+        cursor, idle = after, 0
+        while True:
+            with SessionLocal() as db:
+                feed = agent_feed(db, task_id, cursor)
+            if feed["items"]:
+                cursor, idle = feed["cursor"], 0
+                yield f"event: feed\ndata: {_json.dumps(feed, default=str)}\n\n"
+            else:
+                idle += 1
+                if idle % 15 == 0:
+                    yield ": heartbeat\n\n"
+                if not feed["active"] and idle >= 60:
+                    yield "event: end\ndata: {}\n\n"
+                    return
+            await asyncio.sleep(1)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

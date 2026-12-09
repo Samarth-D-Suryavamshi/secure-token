@@ -4,13 +4,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import identity as svc
 from .authz import (
+    CAPABILITIES,
     CSRF_COOKIE,
     SESSION_COOKIE,
     Principal,
@@ -30,11 +31,13 @@ from .models import ModelCall, Project, Task, TokenUsageSnapshot, WorkflowExecut
 router = APIRouter(prefix="/api/v1")
 COOKIE_SECURE = os.getenv("ST_COOKIE_SECURE", "false").lower() == "true"
 DASHBOARD_PATHS = {"OWNER": "owner", "ADMIN": "admin", "MEMBER": "work", "VIEWER": "read"}
-NAVIGATION = {
-    "OWNER": ["overview", "tasks", "members", "invitations", "agents", "usage", "security", "settings"],
-    "ADMIN": ["overview", "tasks", "members", "invitations", "agents", "usage", "security", "settings"],
-    "MEMBER": ["overview", "tasks", "reviews", "usage"],
-    "VIEWER": ["overview", "tasks", "usage"],
+NAVIGATION = {  # same views as consoleFor() in src/frontend/rbac.ts
+    "OWNER": ["overview", "workspace", "tasks", "approvals", "projects", "team", "agents", "usage", "security",
+              "feedback", "insurance"],
+    "ADMIN": ["overview", "tasks", "approvals", "workspace", "team", "agents", "usage", "security", "feedback",
+              "insurance", "projects"],
+    "MEMBER": ["workspace", "overview", "tasks", "approvals", "usage", "feedback", "team", "agents", "projects"],
+    "VIEWER": ["overview", "tasks", "approvals", "usage", "feedback", "projects"],
 }
 
 
@@ -63,6 +66,15 @@ class PasswordChangeIn(BaseModel):
 class ReauthIn(BaseModel):
     password: str = Field(min_length=1, max_length=256)
     totp: str | None = Field(default=None, max_length=12)
+
+
+class ResetRequestIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class ResetConfirmIn(BaseModel):
+    token: str = Field(min_length=10, max_length=512)
+    new_password: str = Field(min_length=1, max_length=256)
 
 
 class TotpConfirmIn(BaseModel):
@@ -136,7 +148,8 @@ def _account(db: Session, user) -> dict:
 def _project_entries(db: Session, user_id: str) -> list[dict]:
     return [
         {"project_id": project.project_id, "name": project.name, "role": membership.role,
-         "dashboard_route": f"/p/{project.project_id}/{DASHBOARD_PATHS[membership.role]}"}
+         "dashboard_route": f"/p/{project.project_id}/{DASHBOARD_PATHS[membership.role]}",
+         "capabilities": sorted(CAPABILITIES[membership.role]), "navigation": NAVIGATION[membership.role]}
         for membership, project in svc.memberships_for(db, user_id)
     ]
 
@@ -191,18 +204,47 @@ def reauthenticate(payload: ReauthIn, request: Request, db: Session = Depends(ge
     return {"status": "REAUTHENTICATED", "valid_for_seconds": int(svc.REAUTH_WINDOW.total_seconds())}
 
 
+@router.post("/auth/password-reset/request", status_code=202)
+def password_reset_request(payload: ResetRequestIn, db: Session = Depends(get_db)):
+    svc.request_password_reset(db, payload.email)
+    db.commit()
+    return {"status": "If the account exists, a reset link was sent."}
+
+
+@router.post("/auth/password-reset/confirm")
+def password_reset_confirm(payload: ResetConfirmIn, db: Session = Depends(get_db)):
+    svc.reset_password(db, payload.token, payload.new_password)
+    db.commit()
+    return {"status": "PASSWORD_RESET"}
+
+
 @router.post("/auth/totp/enroll")
 def totp_enroll(request: Request, db: Session = Depends(get_db)):
-    result = svc.begin_totp_enrollment(db, _resolved(request).user)
+    resolved = _resolved(request)
+    if svc.totp_enabled(db, resolved.user.user_id):
+        # Replacing an existing authenticator needs a fresh password re-auth.
+        reauth = resolved.session.reauthenticated_at
+        if reauth is None or svc.utcnow() - reauth > svc.REAUTH_WINDOW:
+            raise svc.IdentityError(403, "REAUTHENTICATION_REQUIRED", "re-enter your password to replace your authenticator")
+    try:
+        result = svc.begin_totp_enrollment(db, resolved.user)
+    except RuntimeError as exc:
+        raise HTTPException(503, f"encryption key unavailable: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(503, "the data key file cannot be read or written") from exc
     db.commit()
     return result
 
 
 @router.post("/auth/totp/confirm")
 def totp_confirm(payload: TotpConfirmIn, request: Request, db: Session = Depends(get_db)):
-    svc.confirm_totp_enrollment(db, _resolved(request).user, payload.code)
+    user = _resolved(request).user
+    svc.confirm_totp_enrollment(db, user, payload.code)
     db.commit()
-    return {"status": "TOTP_ENABLED"}
+    from . import mailer
+
+    delivery = mailer.send_mfa_enabled(user.email).status if user.email else "SKIPPED"
+    return {"status": "TOTP_ENABLED", "notification": delivery}
 
 
 @router.get("/me")
@@ -220,11 +262,30 @@ def list_projects(principal: Principal = Depends(current_principal), db: Session
 @router.post("/projects", status_code=201)
 def create_project(payload: ProjectIn, principal: Principal = Depends(current_principal),
                    db: Session = Depends(get_db)):
-    repository_path = payload.repository_path.strip()
-    project = Project(owner_user_id=principal.user_id, name=payload.name.strip(),
-                      repository_path=repository_path or str(Path.cwd()), is_authorized=bool(repository_path))
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "enter a project name")
+    raw_path = payload.repository_path.strip()
+    project = Project(owner_user_id=principal.user_id, name=name, repository_path="", is_authorized=True)
+    if raw_path:
+        try:
+            resolved = Path(raw_path).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(422, "the folder does not exist on the server") from exc
+        if not resolved.is_dir():
+            raise HTTPException(422, "choose a folder")
+        project.repository_path = str(resolved)
     db.add(project)
     db.flush()
+    if not raw_path:
+        # No repository yet: give the project its own empty workspace, never the server's working folder.
+        root = Path(os.getenv("ST_REPOSITORY_ROOT") or Path(__file__).resolve().parents[2] / ".st_repositories")
+        workspace = root.expanduser().resolve() / f"workspace-{project.project_id}"
+        try:
+            workspace.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HTTPException(422, f"cannot create the project workspace: {exc.strerror or exc}") from exc
+        project.repository_path = str(workspace)
     svc.add_owner_membership(db, project, principal.user_id)  # same transaction (child 14)
     svc.audit(db, "PROJECT_CREATED", "project", project.project_id, actor_id=principal.user_id,
               project_id=project.project_id)
@@ -300,9 +361,47 @@ def invite(project_id: str, payload: InvitationIn, request: Request,
     invitation, raw = svc.create_invitation(db, _resolved(request), project_id, principal.role,
                                             payload.email, payload.role)
     db.commit()
-    # Demo has no mail delivery: the one-time token is shown once to the inviter, never stored raw.
+    # The one-time token is also shown once to the inviter (never stored raw) in case email is not configured.
+    return _send_invitation(db, request, project_id, invitation, raw)
+
+
+class MemberAddIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    role: str = Field(pattern="^(ADMIN|MEMBER|VIEWER)$")
+
+
+def _send_invitation(db: Session, request: Request, project_id: str, invitation, raw: str) -> dict:
+    from . import mailer
+
+    project = db.get(Project, project_id)
+    delivery = mailer.send_invitation(invitation.email_normalized, project.name if project else "a project",
+                                      invitation.role, _resolved(request).user.display_name, raw)
     return {"invitation_id": invitation.invitation_id, "email": invitation.email_normalized,
-            "role": invitation.role, "expires_at": invitation.expires_at, "token": raw}
+            "role": invitation.role, "expires_at": invitation.expires_at, "token": raw,
+            "delivery": delivery.status, "link": f"{mailer.app_url()}/?invitation={raw}"}
+
+
+@router.post("/projects/{project_id}/members", status_code=201)
+def add_member(project_id: str, payload: MemberAddIn, request: Request,
+               principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
+    """Add by email: an existing account joins immediately; anyone else gets an invitation."""
+    membership = svc.add_existing_member(db, _resolved(request), project_id, principal.role, payload.email,
+                                         payload.role)
+    if membership is not None:
+        db.commit()
+        return {"result": "ADDED", "user_id": membership.user_id, "role": membership.role}
+    invitation, raw = svc.create_invitation(db, _resolved(request), project_id, principal.role,
+                                            payload.email, payload.role)
+    db.commit()
+    return {"result": "INVITED", **_send_invitation(db, request, project_id, invitation, raw)}
+
+
+@router.post("/projects/{project_id}/invitations/{invitation_id}/resend", status_code=201)
+def resend(project_id: str, invitation_id: str, request: Request,
+           principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
+    invitation, raw = svc.resend_invitation(db, _resolved(request), project_id, principal.role, invitation_id)
+    db.commit()
+    return _send_invitation(db, request, project_id, invitation, raw)
 
 
 @router.get("/projects/{project_id}/invitations")

@@ -299,20 +299,21 @@ def test_finalized_calls_and_usage_rows_are_immutable(world):
 
 # ------------------------------------------------------------------ Core helpers are metered
 def test_core_helpers_go_through_the_gateway(world, monkeypatch):
-    adapter = ScriptedAdapter([{"response": "<think>hidden</think> answer", "prompt_eval_count": 5, "eval_count": 3},
-                               {"response": "<think>only</think>", "prompt_eval_count": 5, "eval_count": 3},
-                               {"response": "<think>only</think>", "prompt_eval_count": 5, "eval_count": 3},
-                               {"response": json.dumps({"documents": [{"document_type": "PRD"}]})},
-                               {"response": json.dumps({"documents": [{"document_type": "PRD"}]})}])
+    adapter = ScriptedAdapter([{"response": json.dumps({"x": 1}),
+                                "prompt_eval_count": 5, "eval_count": 3},
+                               {"response": "not json", "prompt_eval_count": 5, "eval_count": 3},
+                               {"response": "still not json", "prompt_eval_count": 5, "eval_count": 3}])
     monkeypatch.setattr(core_llm, "GATEWAY", gateway(adapter))
     ctx = core_llm.ModelContext(project_id=world["project_id"], task_id=world["task_id"])
-    assert asyncio.run(core_llm.respond_to_task_with_ollama("hi", ctx=ctx))["response"] == "answer"
-    with pytest.raises(ValueError):  # private reasoning only: empty after stripping, then one repair, then stop
-        asyncio.run(core_llm.respond_to_task_with_ollama("hi", ctx=ctx))
-    with pytest.raises(ValueError, match="invalid project documents"):
-        asyncio.run(core_llm.generate_project_documents_with_ollama({}, ctx=ctx))
+    schema = {"type": "object", "required": ["x"]}
+    ok = asyncio.run(core_llm.generate(ctx, stage="INTAKE", task_class="EXTRACT", prompt="hi",
+                                       call_role="REQUIREMENT_ANALYST", schema=schema, template_version="t/v1"))
+    assert json.loads(ok.text) == {"x": 1}
+    with pytest.raises(ValueError):  # output that never matches the schema: one repair, then stop
+        asyncio.run(core_llm.generate(ctx, stage="ARTIFACT_GENERATION", task_class="EXTRACT", prompt="docs",
+                                      call_role="DOC_GENERATOR", schema=schema, template_version="docs/v1"))
     rows = calls_for(world["task_id"])
-    assert len(rows) == 5 and {c.execution_class for c, _ in rows} == {"LOCAL"}
+    assert len(rows) == 3 and {c.execution_class for c, _ in rows} == {"LOCAL"}
     assert {c.stage for c, _ in rows} == {"INTAKE", "ARTIFACT_GENERATION"}
 
 

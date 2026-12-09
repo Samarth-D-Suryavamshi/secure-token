@@ -429,6 +429,19 @@ def test_worker_runs_agent_loop_verifies_and_waits_for_independent_review(ctx, m
             steps = db.scalars(select(TaskEvent).where(TaskEvent.plan_task_id == task.plan_task_id,
                                                        TaskEvent.event_type == "AGENT_STEP")).all()
             assert steps[0].evidence["observations"][1] == {"tool": "run_command", "refused": "TOOL_NOT_ALLOWED"}
+            # readable trace for the live feed: summary, tool + target, status
+            shown = steps[0].evidence["actions"]
+            assert steps[0].evidence["summary"] == "constant-time compare"
+            assert shown[0]["tool"] == "apply_patch" and shown[0]["target"] == "src/auth.py"
+            assert shown[1]["status"] == "TOOL_NOT_ALLOWED"
+            from src.st_app.harness_routes import agent_feed
+
+            plan_row = db.get(h.ExecutionPlan, plan_id)
+            feed = agent_feed(db, plan_row.task_id)
+            step_items = [i for i in feed["items"] if i["type"] == "AGENT_STEP"]
+            assert step_items and step_items[0]["summary"] == "constant-time compare"
+            assert step_items[0]["tokens"] is not None and feed["steps_total"] >= 1
+            assert agent_feed(db, plan_row.task_id, feed["cursor"])["items"] == []
             with pytest.raises(h.HarnessError):  # the authoring agent cannot approve itself
                 h.review_and_merge(db, task, reviewer_type="AGENT", reviewer_id=agent_id, approve=True, notes="")
             out = h.review_and_merge(db, task, reviewer_type="USER", reviewer_id="human-reviewer", approve=True,

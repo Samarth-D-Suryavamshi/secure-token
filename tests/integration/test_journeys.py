@@ -384,12 +384,12 @@ def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer):
     plan = auto_plan(team, seeded["task_id"])
     assert plan["mode"] == "DEBUG" and plan["source"] == "TEMPLATE"
     keys = {t["task_key"]: t for t in plan["tasks"]}
-    assert set(keys) == {"discover", "fix", "verify"}
+    assert set(keys) == {"discover", "fix", "review", "verify"}
     assert keys["fix"]["write_paths"] == ["src/pager.py"]  # localized from the snapshot, not guessed
     assert keys["discover"]["write_paths"] == [] and all(t["owner_type"] == "AGENT" for t in plan["tasks"])
 
     rows = drive(team, seeded["task_id"], plan["plan_id"])
-    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED",
+    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "review": "SUCCEEDED",
                                                      "verify": "SUCCEEDED"}
     assert run_unittests(team["repo"]) == 0  # merged into the project tree; the failing test passes
     assert "(total + per_page - 1) // per_page" in (team["repo"] / "src" / "pager.py").read_text()
@@ -398,9 +398,9 @@ def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer):
     assert "floor division" in fix_prompts[0]  # discovery findings arrived through the handoff
     with SessionLocal() as db:
         handoffs = db.scalars(select(AgentHandoff).where(AgentHandoff.plan_id == plan["plan_id"])).all()
-        assert {h.status for h in handoffs} == {"ACCEPTED"} and len(handoffs) == 2
+        assert {h.status for h in handoffs} == {"ACCEPTED"} and len(handoffs) == 3  # discover->fix->review->verify
     quality = team["viewer"].get(f"/api/v1/projects/{team['project_id']}/quality")
-    assert quality.status_code == 200 and quality.json()["task_success_rate"]["numerator"] == 3
+    assert quality.status_code == 200 and quality.json()["task_success_rate"]["numerator"] == 4
     usage = team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/usage-by-stage")
     assert usage.status_code == 200
 
@@ -427,7 +427,7 @@ def test_uc3_slow_model_calls_keep_their_leases_alive(tmp_path, engineer, monkey
     provision_agents(team, ["CONTEXT_CURATOR", "IMPLEMENTER", "TESTER"], seeded["task_id"])
     plan = auto_plan(team, seeded["task_id"])
     rows = drive(team, seeded["task_id"], plan["plan_id"])
-    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "verify": "SUCCEEDED"}
+    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "review": "SUCCEEDED", "verify": "SUCCEEDED"}
     assert all(r.attempt_no == 1 for r in rows.values())  # no lease loss, no recovery, no retry
     assert run_unittests(team["repo"]) == 0
 
@@ -450,7 +450,7 @@ def test_uc3_malformed_tool_arguments_are_fed_back_not_fatal(tmp_path, engineer)
     provision_agents(team, ["CONTEXT_CURATOR", "IMPLEMENTER", "TESTER"], seeded["task_id"])
     plan = auto_plan(team, seeded["task_id"])
     rows = drive(team, seeded["task_id"], plan["plan_id"])
-    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "verify": "SUCCEEDED"}
+    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "review": "SUCCEEDED", "verify": "SUCCEEDED"}
     feedback = next(p for p in scripted.prompts if "rejected:" in p)
     assert "pattern: missing" in feedback and "search_code(path?: str, pattern: str" in feedback
     assert "page_count" not in feedback.split("rejected:", 1)[1].split("\n", 1)[0]  # values are never echoed
@@ -470,7 +470,7 @@ def test_uc4_build_journey_researches_designs_builds_tests_and_verifies(tmp_path
     plan = auto_plan(team, seeded["task_id"], who="owner")
     assert plan["mode"] == "BUILD"
     assert [t["task_key"] for t in sorted(plan["tasks"], key=lambda t: t["task_key"])] == \
-        ["design", "impl-todo", "research", "tests", "verify"]
+        ["design", "impl-todo", "research", "review", "tests", "verify"]
 
     rows = drive(team, seeded["task_id"], plan["plan_id"])
     assert all(r.state == "SUCCEEDED" for r in rows.values()), {k: (r.state, r.failure_code, r.blocker_type) for k, r in rows.items()}

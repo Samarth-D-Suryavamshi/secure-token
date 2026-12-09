@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from . import core_llm
+from .agent_catalog import active_grant
 from .agents import (
     accept_handoff,
     agent_gateway_preflight,
@@ -57,7 +58,6 @@ from .harness_models import (
     PlanTask,
     PlanTaskDependency,
 )
-from .identity_models import AgentGrant
 from .tools import ARGUMENT_TYPES, ToolError
 
 MAX_AGENT_STEPS = 6
@@ -104,9 +104,7 @@ def verify(db, task: PlanTask, worker_id: str, agent_run_id: str | None = None) 
 
 def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
     plan = db.get(ExecutionPlan, task.plan_id)
-    grant = db.scalar(select(AgentGrant).where(AgentGrant.agent_id == task.owner_id,
-                                               AgentGrant.project_id == task.project_id,
-                                               AgentGrant.revoked_at.is_(None)).order_by(AgentGrant.created_at.desc()))
+    grant = active_grant(db, agent_id=task.owner_id, project_id=task.project_id, task_id=plan.task_id)
     if grant is None:
         transition(db, task, "BLOCKED", actor_type="WORKER", actor_id=worker_id, reason="no active grant for agent",
                    blocker_type="AGENT_GRANT_MISSING", blocker_next_actor="PROJECT_OWNER")
@@ -140,6 +138,8 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
         prompt = (f"{packet['text']}\n\n# Task\n{task.objective}\n"
                   f"Allowed tools and their arguments:\n{_tool_signatures(task.allowed_tools)}\n"
                   f"Write paths: {', '.join(task.write_paths) or 'none (read-only)'}\n"
+                  "Shared memory: use recall/find_symbol/index_search before reading whole files, and remember "
+                  "facts or decisions the next agent will need (no secrets, no file contents).\n"
                   f"Findings handed off by prerequisite tasks: {json.dumps(findings) if findings else 'none'}\n"
                   f"Previous tool results: {json.dumps(observations[-6:])}\n"
                   f"Latest tool output (redacted, truncated):\n{latest}\n"
@@ -152,13 +152,16 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                 max_output_tokens=2048, idempotency_key=f"{task.idempotency_key}:a{task.attempt_no}:s{step}",
                 # operator pin (e.g. a local qwen3:4b); routing records PINNED_BY_CONFIG, grants and budgets still apply
                 pinned_model_key=os.getenv("ST_AGENT_MODEL") or None,
-                timeout_seconds=float(os.getenv("ST_AGENT_TIMEOUT_SECONDS", "300")),
+                timeout_seconds=float(os.getenv("ST_AGENT_TIMEOUT_SECONDS", "600")),
                 preflight=[agent_gateway_preflight(SessionLocal, run.agent_run_id, task.plan_task_id)],
+                cancel_check=_stop_requested(task.plan_task_id),
                 budget=TaskBudget(SessionLocal, task.plan_task_id, "IMPLEMENTATION")))
         db.refresh(task)
         decision = json.loads(result.text)
         locks = {lock.resource_key: lock.fencing_token for lock in _locks(db, task)}
+        steps_shown: list[dict] = []  # readable trace for the live feed: tool + target + one redacted result line
         for action in decision["actions"][:10]:
+            before = len(observations)
             path = action["arguments"].get("path", "")
             try:
                 out = run_tool(db, task, worker_id=worker_id, tool_name=action["tool"], arguments=action["arguments"],
@@ -173,17 +176,53 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                 observations.append({"tool": action["tool"], "refused": error.code})
                 if error.code in ("PERMISSION_DENIED", "LEASE_LOST", "CANCELLED"):
                     raise
+            finally:
+                observed = observations[before] if len(observations) > before else {"refused": "ERROR"}
+                steps_shown.append({"tool": action["tool"], "target": _target(action.get("arguments") or {}),
+                                    "status": observed.get("status") or observed.get("refused"),
+                                    "result": redact(excerpts[-1] if excerpts and "refused" not in observed
+                                                     else observed.get("refused", ""))[:300]})
         record_event(db, task, "AGENT_STEP", actor_type="AGENT", actor_id=run.agent_run_id,
-                     reason=decision.get("summary", "")[:255], evidence={"step": step, "observations": observations[-10:],
-                                                                          "model_call_id": result.model_call_id})
+                     reason=decision.get("summary", "")[:255],
+                     evidence={"step": step, "observations": observations[-10:], "model_call_id": result.model_call_id,
+                               "summary": redact(str(decision.get("summary", "")))[:2000], "actions": steps_shown,
+                               "done": bool(decision.get("done"))})
         db.commit()
         summaries.append(str(decision.get("summary", "")))
         if decision["done"]:
             break
     _send_handoffs(db, task, run, summaries, observations)
+    _remember_run(db, task, run, summaries)
     end_agent_run(db, run, "SUCCEEDED", "proposal ready for verification")
     submit_for_verification(db, task, worker_id=worker_id, summary=f"agent proposal after {len(observations)} actions")
     verify(db, task, worker_id, run.agent_run_id)
+
+
+def _target(arguments: dict) -> str:
+    """What an action points at (a path, query or command), never file contents."""
+    for key in ("path", "query", "symbol", "name", "pattern", "command", "kind"):
+        value = arguments.get(key)
+        if value:
+            text = " ".join(value) if isinstance(value, list) else str(value)
+            return redact(text)[:200]
+    return ""
+
+
+def _remember_run(db, task: PlanTask, run, summaries: list[str]) -> None:
+    """Persist what this run concluded as EPISODIC project memory, so later agents (and later tasks) see it in
+    their context packets. Roles that may not write EPISODIC memory skip this; a refused write never fails a run."""
+    from .agent_catalog import CATALOG
+    from .context_service import ContextError, create_memory
+
+    text = " ".join(s.strip() for s in summaries if s.strip())[:1500]
+    if not text or "EPISODIC" not in CATALOG.get(task.role, CATALOG["COORDINATOR"]).memory_kinds:
+        return
+    try:
+        create_memory(db, actor_type="AGENT", actor_id=run.agent_run_id, content=f"[{task.task_key}] {text}",
+                      memory_kind="EPISODIC", project_id=task.project_id, change_reason=f"{task.role} run summary",
+                      source_refs=[{"plan_task_id": task.plan_task_id, "agent_run_id": run.agent_run_id}])
+    except ContextError:
+        return
 
 
 def _tool_signatures(tools: list[str]) -> str:
@@ -206,6 +245,22 @@ def _argument_problem(error: ToolError) -> str:
     if isinstance(cause, ValidationError):
         return "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['type']}" for e in cause.errors())[:400]
     return "invalid arguments"
+
+
+def _stop_requested(plan_task_id: str, every: float = 1.0):
+    """Polled by the gateway during a model call: has the user pressed Stop? Reads the flag at most once a second."""
+    state = {"at": 0.0, "stop": False}
+
+    def check() -> bool:
+        now = time.monotonic()
+        if not state["stop"] and now - state["at"] >= every:
+            state["at"] = now
+            with SessionLocal() as db:
+                state["stop"] = db.scalar(select(PlanTask.cancel_requested_at)
+                                          .where(PlanTask.plan_task_id == plan_task_id)) is not None
+        return bool(state["stop"])
+
+    return check
 
 
 @contextmanager
@@ -321,6 +376,10 @@ def execute(db, task: PlanTask, worker_id: str) -> PlanTask:
         db.rollback()
         db.refresh(task)
         code = getattr(error, "error_class", None) or getattr(error, "code", "WORKER_ERROR")
+        if code == "CANCELLED" and task.cancel_requested_at is not None and task.state in ("RUNNING", "VERIFYING"):
+            finish_cancel(db, task, worker_id, {"state_at_checkpoint": task.state, "stopped_mid_call": True})
+            db.commit()
+            return task
         if task.state in ("RUNNING", "VERIFYING"):
             if code in ("PERMISSION_DENIED", "HUMAN_REQUIRED") or str(code).startswith("STALE_BASELINE"):
                 transition(db, task, "BLOCKED", actor_type="WORKER", actor_id=worker_id, reason=str(error)[:255],

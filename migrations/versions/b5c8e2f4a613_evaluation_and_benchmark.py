@@ -3,7 +3,8 @@
 Revision ID: b5c8e2f4a613
 Revises: a3b7d9e1f024
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "b5c8e2f4a613"
 down_revision = "a3b7d9e1f024"
@@ -30,20 +31,20 @@ APPEND_ONLY = ("plan_evaluation", "criterion_result", "diagnosis_hypothesis", "b
 
 def upgrade() -> None:
     for statement in DDL:
-        op.execute(statement)
-    op.execute("""CREATE FUNCTION st_quality_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+        execute(statement)
+    execute("""CREATE FUNCTION st_quality_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
     END $$""")
     for table in APPEND_ONLY:
-        op.execute(f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
+        execute(f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
                    "FOR EACH ROW EXECUTE FUNCTION st_quality_append_only()")
 
 
 def downgrade() -> None:
     for table in APPEND_ONLY:
-        op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_append_only ON {table}")
-    op.execute("DROP FUNCTION IF EXISTS st_quality_append_only()")
+        execute(f"DROP TRIGGER IF EXISTS trg_{table}_append_only ON {table}")
+    execute("DROP FUNCTION IF EXISTS st_quality_append_only()")
     for table in ("benchmark_result", "benchmark_run", "benchmark_case", "benchmark_suite", "correction_plan",
                   "diagnosis_hypothesis", "failure_event", "criterion_result", "plan_evaluation"):
-        op.execute(f"DROP TABLE IF EXISTS {table}")
+        execute(f"DROP TABLE IF EXISTS {table}")

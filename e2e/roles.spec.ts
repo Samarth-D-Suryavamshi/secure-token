@@ -1,57 +1,64 @@
 import { expect, test } from "@playwright/test";
 import { openPage, Role, seed, signIn } from "./helpers";
 
-const ORDER: Record<Role, string[]> = {
-  OWNER: ["Workspace", "Projects", "Team", "Governance", "Insurance"],
-  ADMIN: ["Workspace", "Projects", "Team", "Governance", "Insurance"],
-  MEMBER: ["Workspace", "Governance", "Projects", "Team", "Insurance"],
-  VIEWER: ["Projects", "Workspace", "Governance", "Team", "Insurance"],
+// Each role gets its own console: different pages, names and order (rbac.consoleFor).
+const CONSOLES: Record<Role, string[]> = {
+  OWNER: ["Overview", "Agent workspace", "Task board", "Approvals", "Projects", "Team & roles", "Agents",
+          "Usage & spend", "Security", "Feedback", "Insurance"],
+  ADMIN: ["Overview", "Task board", "Approvals queue", "Agent workspace", "Team", "Agents", "Usage", "Security",
+          "Feedback", "Insurance", "Projects"],
+  MEMBER: ["Agent workspace", "Home", "My tasks", "Reviews & plans", "My usage", "My feedback", "Team directory",
+           "Agents", "Projects"],
+  VIEWER: ["Overview", "Tasks", "Artifacts & snapshots", "Usage", "My feedback", "Projects"],
 };
 
-for (const role of Object.keys(ORDER) as Role[]) {
-  test(`${role} sees its own page order and role badge`, async ({ page }) => {
+for (const role of Object.keys(CONSOLES) as Role[]) {
+  test(`${role} gets its own console navigation and role badge`, async ({ page }) => {
     await signIn(page, role);
     const nav = page.getByRole("navigation", { name: "Pages" }).getByRole("button");
-    await expect(nav).toHaveText(ORDER[role]);
+    await expect(nav).toHaveText(CONSOLES[role]);
     await openPage(page, "Projects");
     await expect(page.getByLabel("Project list")).toContainText(role);
   });
 }
 
-test("VIEWER cannot start tasks: the composer is replaced by a read-only notice", async ({ page }) => {
+test("VIEWER has no agent workspace and no task composer", async ({ page }) => {
   await signIn(page, "VIEWER");
-  await openPage(page, "Workspace");
-  await expect(page.getByRole("note")).toContainText("Read-only role");
+  const nav = page.getByRole("navigation", { name: "Pages" });
+  await expect(nav.getByRole("button", { name: "Agent workspace" })).toHaveCount(0);
   await expect(page.getByPlaceholder(/Describe|Ask|task/i)).toHaveCount(0);
+  await openPage(page, "Tasks");
+  await expect(page.getByLabel("Task list")).toBeVisible();
 });
 
-test("Team page: OWNER manages people and agents, MEMBER only reads", async ({ page, browser }) => {
+test("OWNER manages people and agents; MEMBER only reads", async ({ page, browser }) => {
   await signIn(page, "OWNER");
-  await openPage(page, "Team");
-  await expect(page.getByRole("button", { name: "Invite" })).toBeVisible();
+  await openPage(page, "Team & roles");
+  await expect(page.getByRole("button", { name: "Add or invite" })).toBeVisible();
+  await openPage(page, "Agents");
   await expect(page.getByRole("button", { name: "Create agent" })).toBeVisible();
 
   const memberContext = await browser.newContext();
   const member = await memberContext.newPage();
   await signIn(member, "MEMBER");
-  await openPage(member, "Team");
+  await openPage(member, "Team directory");
+  await expect(member.getByRole("button", { name: "Add or invite" })).toHaveCount(0);
+  await openPage(member, "Agents");
   await expect(member.getByLabel("Agents")).toBeVisible();
-  await expect(member.getByRole("button", { name: "Invite" })).toHaveCount(0);
   await expect(member.getByRole("button", { name: "Create agent" })).toHaveCount(0);
   await memberContext.close();
 });
 
-test("Insurance page: only the owner is offered claim filing", async ({ page, browser }) => {
+test("Insurance filing belongs to owners and admins; members do not get the page", async ({ page, browser }) => {
   await signIn(page, "OWNER");
   await openPage(page, "Insurance");
-  await expect(page.getByText("As project owner you can consent")).toBeVisible();
+  await expect(page.getByText("File a claim for a finished task")).toBeVisible();
   await expect(page.getByText("SIMULATION", { exact: true })).toBeVisible();
 
   const ctx = await browser.newContext();
   const member = await ctx.newPage();
   await signIn(member, "MEMBER");
-  await openPage(member, "Insurance");
-  await expect(member.getByText("Claim filing is reserved for the project owner")).toBeVisible();
+  await expect(member.getByRole("navigation", { name: "Pages" }).getByRole("button", { name: "Insurance" })).toHaveCount(0);
   await ctx.close();
 });
 

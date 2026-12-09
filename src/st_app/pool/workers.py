@@ -66,8 +66,16 @@ def _callback_body(db, event: ProviderOutboxEvent) -> tuple[str | None, dict | N
         ProviderSigningKey.status == "ACTIVE"))
     if integration is None or not integration.callback_url or key is None or claim is None:
         return None, None
-    # Status only: never evidence, scores, reviewer identity or ledger detail.
+    # Status and amounts only: never evidence, scores, reviewer identity or ledger detail.
+    from .models import PoolClaimCalculation
+    from .service import _paid_totals
+
+    calculation = db.get(PoolClaimCalculation, claim.current_calculation_id) if claim.current_calculation_id else None
+    _debit, settled = _paid_totals(db, claim.claim_id)
     payload = {"event_id": event.event_id, "provider_org_id": event.provider_org_id,
+               "credit_quantity": str(calculation.credit_quantity) if calculation else None,
+               "settled_credits": str(settled), "currency": calculation.currency if calculation else None,
+               "reason_code": claim.reason_code,
                "integration_id": event.integration_id, "claim_id": event.claim_id, "export_id": claim.export_id,
                "state_version": event.state_version, "status": event.status, "decision_id": event.decision_id,
                "policy_version_id": event.policy_version_id, "occurred_at": event.occurred_at.isoformat(),

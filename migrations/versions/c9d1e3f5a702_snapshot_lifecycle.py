@@ -7,7 +7,8 @@ immutable at the database level; only lifecycle columns may change.
 Revision ID: c9d1e3f5a702
 Revises: b5c8e2f4a613
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "c9d1e3f5a702"
 down_revision = "b5c8e2f4a613"
@@ -16,20 +17,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TABLE project_snapshot ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'CAPTURED'")
-    op.execute("ALTER TABLE project_snapshot ALTER COLUMN status DROP DEFAULT")
-    op.execute("ALTER TABLE project_snapshot ADD COLUMN status_reason VARCHAR(255)")
-    op.execute("ALTER TABLE project_snapshot ADD COLUMN manifest_hash VARCHAR(64)")
-    op.execute("ALTER TABLE project_snapshot ADD COLUMN baseline_health JSON NOT NULL DEFAULT '{}'::json")
-    op.execute("ALTER TABLE project_snapshot ALTER COLUMN baseline_health DROP DEFAULT")
-    op.execute("ALTER TABLE project_snapshot ADD COLUMN approved_by_user_id VARCHAR(36) REFERENCES user_account (user_id)")
-    op.execute("ALTER TABLE project_snapshot ADD COLUMN approved_at TIMESTAMP WITH TIME ZONE")
-    op.execute("ALTER TABLE project_snapshot ADD CONSTRAINT ck_project_snapshot_status CHECK (status IN "
+    execute("ALTER TABLE project_snapshot ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'CAPTURED'")
+    execute("ALTER TABLE project_snapshot ALTER COLUMN status DROP DEFAULT")
+    execute("ALTER TABLE project_snapshot ADD COLUMN status_reason VARCHAR(255)")
+    execute("ALTER TABLE project_snapshot ADD COLUMN manifest_hash VARCHAR(64)")
+    execute("ALTER TABLE project_snapshot ADD COLUMN baseline_health JSON NOT NULL DEFAULT '{}'::json")
+    execute("ALTER TABLE project_snapshot ALTER COLUMN baseline_health DROP DEFAULT")
+    execute("ALTER TABLE project_snapshot ADD COLUMN approved_by_user_id VARCHAR(36) REFERENCES user_account (user_id)")
+    execute("ALTER TABLE project_snapshot ADD COLUMN approved_at TIMESTAMP WITH TIME ZONE")
+    execute("ALTER TABLE project_snapshot ADD CONSTRAINT ck_project_snapshot_status CHECK (status IN "
                "('CAPTURED','AWAITING_APPROVAL','APPROVED','STALE','REJECTED','FAILED','CORRUPT','PARTIAL'))")
-    op.execute("ALTER TABLE project_snapshot ADD CONSTRAINT ck_project_snapshot_approval CHECK (status <> 'APPROVED' "
+    execute("ALTER TABLE project_snapshot ADD CONSTRAINT ck_project_snapshot_approval CHECK (status <> 'APPROVED' "
                "OR (snapshot_kind = 'PRE' AND approved_by_user_id IS NOT NULL AND approved_at IS NOT NULL "
                "AND manifest_hash IS NOT NULL))")
-    op.execute("""CREATE FUNCTION st_snapshot_content_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+    execute("""CREATE FUNCTION st_snapshot_content_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         IF TG_OP = 'DELETE' THEN
             RAISE EXCEPTION 'project_snapshot is immutable' USING ERRCODE = 'restrict_violation';
@@ -46,14 +47,14 @@ def upgrade() -> None:
         END IF;
         RETURN NEW;
     END $$""")
-    op.execute("CREATE TRIGGER trg_project_snapshot_immutable BEFORE UPDATE OR DELETE ON project_snapshot "
+    execute("CREATE TRIGGER trg_project_snapshot_immutable BEFORE UPDATE OR DELETE ON project_snapshot "
                "FOR EACH ROW EXECUTE FUNCTION st_snapshot_content_immutable()")
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_project_snapshot_immutable ON project_snapshot")
-    op.execute("DROP FUNCTION IF EXISTS st_snapshot_content_immutable()")
-    op.execute("ALTER TABLE project_snapshot DROP CONSTRAINT IF EXISTS ck_project_snapshot_approval")
-    op.execute("ALTER TABLE project_snapshot DROP CONSTRAINT IF EXISTS ck_project_snapshot_status")
+    execute("DROP TRIGGER IF EXISTS trg_project_snapshot_immutable ON project_snapshot")
+    execute("DROP FUNCTION IF EXISTS st_snapshot_content_immutable()")
+    execute("ALTER TABLE project_snapshot DROP CONSTRAINT IF EXISTS ck_project_snapshot_approval")
+    execute("ALTER TABLE project_snapshot DROP CONSTRAINT IF EXISTS ck_project_snapshot_status")
     for column in ("approved_at", "approved_by_user_id", "baseline_health", "manifest_hash", "status_reason", "status"):
-        op.execute(f"ALTER TABLE project_snapshot DROP COLUMN IF EXISTS {column}")
+        execute(f"ALTER TABLE project_snapshot DROP COLUMN IF EXISTS {column}")

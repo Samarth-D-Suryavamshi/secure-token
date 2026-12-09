@@ -1,10 +1,12 @@
 /**
- * Which actions a project role is offered in the UI. This only hides controls a role cannot use; every action is
- * still authorized by the server (authz.require_project_role / enforce_core_access), which is the enforcement point.
- * Keep in step with identity_routes.NAVIGATION and the route guards.
+ * Role model for the UI: which console each project role gets, what it navigates, and which actions it is offered.
+ * This only shapes the interface; every action is still authorized by the server (authz.require_project_role /
+ * enforce_core_access), which is the enforcement point. Keep in step with identity_routes.NAVIGATION.
  */
 export type Role = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
-export type Page = "workspace" | "projects" | "team" | "insurance" | "governance";
+export type View =
+  | "overview" | "workspace" | "tasks" | "approvals" | "projects" | "team" | "agents" | "usage" | "security" | "insurance"
+  | "feedback";
 
 export type Capabilities = {
   createTask: boolean;
@@ -12,6 +14,7 @@ export type Capabilities = {
   viewMembers: boolean;
   manageTeam: boolean;
   inviteAdmin: boolean;
+  transferOwnership: boolean;
   manageAgents: boolean;
   viewAgents: boolean;
   approveSnapshot: boolean;
@@ -28,23 +31,23 @@ export type Capabilities = {
 
 const NONE: Capabilities = {
   createTask: false, connectRepository: false, viewMembers: false, manageTeam: false, inviteAdmin: false,
-  manageAgents: false, viewAgents: false, approveSnapshot: false, waiveArtifact: false, acceptArtifact: false,
-  createPlan: false, review: false, approveCorrection: false, fileClaim: false, viewUsage: false,
-  viewSecurityEvents: false, readOnly: true,
+  transferOwnership: false, manageAgents: false, viewAgents: false, approveSnapshot: false, waiveArtifact: false,
+  acceptArtifact: false, createPlan: false, review: false, approveCorrection: false, fileClaim: false,
+  viewUsage: false, viewSecurityEvents: false, readOnly: true,
 };
 
 export function capabilities(role: Role | null | undefined): Capabilities {
   switch (role) {
     case "OWNER":
       return { ...NONE, createTask: true, connectRepository: true, viewMembers: true, manageTeam: true,
-               inviteAdmin: true, manageAgents: true, viewAgents: true, approveSnapshot: true, waiveArtifact: true,
-               acceptArtifact: true, createPlan: true, review: true, approveCorrection: true, fileClaim: true,
-               viewUsage: true, viewSecurityEvents: true, readOnly: false };
+               inviteAdmin: true, transferOwnership: true, manageAgents: true, viewAgents: true,
+               approveSnapshot: true, waiveArtifact: true, acceptArtifact: true, createPlan: true, review: true,
+               approveCorrection: true, fileClaim: true, viewUsage: true, viewSecurityEvents: true, readOnly: false };
     case "ADMIN":
       return { ...NONE, createTask: true, connectRepository: true, viewMembers: true, manageTeam: true,
                manageAgents: true, viewAgents: true, approveSnapshot: true, waiveArtifact: true, acceptArtifact: true,
-               createPlan: true, review: true, approveCorrection: true, viewUsage: true, viewSecurityEvents: true,
-               readOnly: false };
+               createPlan: true, review: true, approveCorrection: true, fileClaim: true, viewUsage: true,
+               viewSecurityEvents: true, readOnly: false };
     case "MEMBER":
       return { ...NONE, createTask: true, viewMembers: true, viewAgents: true, acceptArtifact: true, createPlan: true,
                review: true, viewUsage: true, readOnly: false };
@@ -55,27 +58,81 @@ export function capabilities(role: Role | null | undefined): Capabilities {
   }
 }
 
-export const PAGE_LABELS: Record<Page, string> = {
-  workspace: "Workspace",
-  projects: "Projects",
-  team: "Team",
-  insurance: "Insurance",
-  governance: "Governance",
-};
+export type NavItem = { view: View; label: string };
+export type NavGroup = { label: string | null; items: NavItem[] };
+export type Console = { kind: string; name: string; tagline: string; home: View; groups: NavGroup[] };
 
-/** Every page is reachable (each shows a read-only or access notice); the order is the role's working order. */
-export function pagesFor(role: Role | null | undefined): Page[] {
+const item = (view: View, label: string): NavItem => ({ view, label });
+
+/** One console per role: its own name, home page, navigation groups and labels. */
+export function consoleFor(role: Role | null | undefined): Console {
   switch (role) {
     case "OWNER":
+      return {
+        kind: "Owner", name: "Organization console", home: "overview",
+        tagline: "Full control of the project: people, agents, approvals, spend, security and insurance.",
+        groups: [
+          { label: null, items: [item("overview", "Overview")] },
+          { label: "Work", items: [item("workspace", "Agent workspace"), item("tasks", "Task board"),
+                                   item("approvals", "Approvals")] },
+          { label: "Organization", items: [item("projects", "Projects"), item("team", "Team & roles"),
+                                           item("agents", "Agents")] },
+          { label: "Governance", items: [item("usage", "Usage & spend"), item("security", "Security"),
+                                         item("feedback", "Feedback"), item("insurance", "Insurance")] },
+        ],
+      };
     case "ADMIN":
-      return ["workspace", "projects", "team", "governance", "insurance"];
+      return {
+        kind: "Admin", name: "Operations console", home: "overview",
+        tagline: "Run delivery: triage tasks, clear the approvals queue, manage the team and agents.",
+        groups: [
+          { label: null, items: [item("overview", "Overview")] },
+          { label: "Delivery", items: [item("tasks", "Task board"), item("approvals", "Approvals queue"),
+                                       item("workspace", "Agent workspace")] },
+          { label: "People", items: [item("team", "Team"), item("agents", "Agents")] },
+          { label: "Oversight", items: [item("usage", "Usage"), item("security", "Security"),
+                                        item("feedback", "Feedback"), item("insurance", "Insurance"),
+                                        item("projects", "Projects")] },
+        ],
+      };
     case "MEMBER":
-      return ["workspace", "governance", "projects", "team", "insurance"];
+      return {
+        kind: "Member", name: "My work", home: "workspace",
+        tagline: "Work with agents on your tasks, review plans, and follow your own usage.",
+        groups: [
+          { label: null, items: [item("workspace", "Agent workspace"), item("overview", "Home")] },
+          { label: "My work", items: [item("tasks", "My tasks"), item("approvals", "Reviews & plans"),
+                                      item("usage", "My usage"), item("feedback", "My feedback")] },
+          { label: "Project", items: [item("team", "Team directory"), item("agents", "Agents"),
+                                      item("projects", "Projects")] },
+        ],
+      };
     case "VIEWER":
-      return ["projects", "workspace", "governance", "team", "insurance"];
+      return {
+        kind: "Viewer", name: "Reports", home: "overview",
+        tagline: "Read-only reporting on tasks, delivered artifacts and usage.",
+        groups: [
+          { label: null, items: [item("overview", "Overview")] },
+          { label: "Reports", items: [item("tasks", "Tasks"), item("approvals", "Artifacts & snapshots"),
+                                      item("usage", "Usage"), item("feedback", "My feedback"),
+                                      item("projects", "Projects")] },
+        ],
+      };
     default:
-      return ["projects", "workspace"];
+      return {
+        kind: "Account", name: "Get started", home: "projects",
+        tagline: "You are not a member of this project. Connect a repository or accept an invitation.",
+        groups: [{ label: null, items: [item("projects", "Projects")] }],
+      };
   }
+}
+
+export function viewsFor(role: Role | null | undefined): View[] {
+  return consoleFor(role).groups.flatMap((group) => group.items.map((entry) => entry.view));
+}
+
+export function labelFor(role: Role | null | undefined, view: View): string {
+  return consoleFor(role).groups.flatMap((group) => group.items).find((entry) => entry.view === view)?.label ?? view;
 }
 
 export function roleSummary(role: Role | null | undefined): string {

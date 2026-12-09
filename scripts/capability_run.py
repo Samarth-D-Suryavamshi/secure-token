@@ -25,7 +25,6 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "e2e"))
 RESULTS = ROOT / "docs" / "CAPABILITY_RESULTS.md"
 VERIFY = "python -m unittest discover -s tests -t ."
 TERMINAL = ("SUCCEEDED", "FAILED", "BLOCKED", "CANCELLED", "SUPERSEDED")
@@ -241,8 +240,8 @@ def main() -> None:
     os.environ["QWEN_MODEL"] = args.model
     os.environ["ST_AGENT_MODEL"] = args.model
     os.environ.setdefault("ST_AGENT_TIMEOUT_SECONDS", "600")
-    # e2e/serve.py: throwaway schema, dropped at exit
-    from serve import isolated_database
+    # throwaway schema, dropped at exit
+    from src.st_app.dev_db import isolated_database
 
     isolated_database("st_cap_")
     from src.st_app.core_llm import ensure_local_model_registered

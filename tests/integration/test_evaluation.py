@@ -18,7 +18,7 @@ from src.st_app.models import (
 )
 from src.st_app.providers import OllamaAdapter
 from src.st_app.services import hard_gate
-from tests.support import ActorClient
+from tests.support import ActorClient, fake_infer
 
 client = ActorClient(main.app)
 
@@ -320,8 +320,7 @@ def test_malformed_checks_are_rejected_before_approval(tmp_path, checks):
 
 
 def test_legacy_handoff_reports_evidence_instead_of_assuming_success(tmp_path, monkeypatch):
-    monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=300.0, **_k: {"response": "## Review"})
+    monkeypatch.setattr(OllamaAdapter, "infer", fake_infer)
     user = client.post("/api/users", params={"display_name": "Eval"}).json()["user_id"]
     project = client.post("/api/projects", json={
         "owner_user_id": user, "name": "p", "repository_path": str(tmp_path), "is_authorized": True,

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import { capabilities, Role } from "../rbac";
 
 /**
  * Task governance (specs 05/06/07/08/10/12): artifacts, PRE snapshot approval, plans and hash-bound review,
  * evaluation/failures/corrections and usage by stage. Every rule shown here is enforced by the server; the UI
  * only displays state and sends the exact hash/sequence the user saw.
  */
-type Role = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 type ViewState<T> =
   | { kind: "LOADING" }
   | { kind: "READY"; data: T }
@@ -90,7 +90,7 @@ type Artifact = {
 function ArtifactsSection({ taskId, role, onNotify }: Props) {
   const [manifests, reloadManifests] = useLoad<Manifest[]>(`/api/v1/tasks/${taskId}/artifact-manifests`, isEmptyList);
   const [artifacts, reloadArtifacts] = useLoad<Artifact[]>(`/api/v1/tasks/${taskId}/artifacts`, isEmptyList);
-  const writer = role !== "VIEWER";
+  const writer = !capabilities(role).readOnly;
   const live = manifests.kind === "READY" ? manifests.data.find((m) => m.status !== "SUPERSEDED") : undefined;
   const reload = async () => { await reloadManifests(); await reloadArtifacts(); };
   const base = `/api/v1/tasks/${taskId}`;
@@ -132,7 +132,7 @@ function ArtifactsSection({ taskId, role, onNotify }: Props) {
                                 onNotify, `${item.artifact_type} requested`)) await reload(); }}>
                         Request
                       </button>
-                    ) : !item.mandatory && (role === "OWNER" || role === "ADMIN") && (
+                    ) : !item.mandatory && capabilities(role).waiveArtifact && (
                       <button type="button" className="btn-secondary"
                               onClick={async () => {
                                 const reason = window.prompt(`Reason for skipping ${item.artifact_type}`);
@@ -216,7 +216,22 @@ type Snapshot = {
 
 function SnapshotsSection({ taskId, role, onNotify }: Props) {
   const [state, reload] = useLoad<Snapshot[]>(`/api/v1/tasks/${taskId}/snapshots`, isEmptyList);
-  const approver = role === "OWNER" || role === "ADMIN";
+  const approver = capabilities(role).approveSnapshot;
+  const [deciding, setDeciding] = useState(false);
+  // One decision at a time: only the newest pending PRE snapshot can be approved or rejected; older captures are
+  // superseded by it (the server also marks them STALE when a new one is taken).
+  const newestPending = state.kind === "READY"
+    ? state.data.find((s) => s.kind === "PRE" && ["CAPTURED", "AWAITING_APPROVAL"].includes(s.status))?.project_snapshot_id
+    : undefined;
+  const decide = async (path: string, body: unknown, ok: string) => {
+    if (deciding) return;
+    setDeciding(true);
+    try {
+      if (await send(path, body, onNotify, ok)) await reload();
+    } finally {
+      setDeciding(false);
+    }
+  };
   return (
     <div className="drawer-section">
       <h3>Snapshots</h3>
@@ -234,22 +249,25 @@ function SnapshotsSection({ taskId, role, onNotify }: Props) {
                 {s.git_dirty ? " · dirty" : ""} · baseline {s.baseline_health?.status ?? "NOT_RUN"}
                 {s.status_reason ? ` · ${s.status_reason}` : ""}
               </p>
-              {approver && s.kind === "PRE" && ["CAPTURED", "AWAITING_APPROVAL"].includes(s.status) && (
+              {approver && s.project_snapshot_id === newestPending && (
                 <div className="btn-row">
-                  <button type="button" className="btn-primary"
-                          onClick={async () => { if (await send(`/api/v1/tasks/${taskId}/snapshots/${s.project_snapshot_id}/approve`,
-                            { root_hash: s.root_hash }, onNotify, "Snapshot approved")) await reload(); }}>
-                    Approve {short(s.root_hash)}
+                  <button type="button" className="btn-primary" disabled={deciding}
+                          onClick={() => void decide(`/api/v1/tasks/${taskId}/snapshots/${s.project_snapshot_id}/approve`,
+                            { root_hash: s.root_hash }, "Snapshot approved")}>
+                    {deciding ? "Saving..." : `Approve ${short(s.root_hash)}`}
                   </button>
-                  <button type="button" className="btn-danger"
-                          onClick={async () => {
+                  <button type="button" className="btn-danger" disabled={deciding}
+                          onClick={() => {
                             const reason = window.prompt("Reason for rejecting this snapshot");
-                            if (reason && await send(`/api/v1/tasks/${taskId}/snapshots/${s.project_snapshot_id}/reject`,
-                              { reason }, onNotify, "Snapshot rejected")) await reload();
+                            if (reason) void decide(`/api/v1/tasks/${taskId}/snapshots/${s.project_snapshot_id}/reject`,
+                              { reason }, "Snapshot rejected");
                           }}>
                     Reject
                   </button>
                 </div>
+              )}
+              {s.kind === "PRE" && ["CAPTURED", "AWAITING_APPROVAL"].includes(s.status) && s.project_snapshot_id !== newestPending && (
+                <p className="muted-text">Superseded by a newer capture; no decision needed.</p>
               )}
             </div>
           ))}
@@ -328,7 +346,7 @@ function ReviewPacket({ taskId, planTaskId, role, onNotify, onChanged }:
       {packet.decisions.map((d) => (
         <p key={d.sequence_no} className="muted-text">#{d.sequence_no} {d.decision} ({d.actor_role}): {d.reason}</p>
       ))}
-      {role !== "VIEWER" && (
+      {!capabilities(role).readOnly && (
         <div className="btn-row">
           <button type="button" className="btn-primary" onClick={() => void decide("ACCEPT")}>Accept {short(packet.object_hash)}</button>
           <button type="button" className="btn-secondary" onClick={() => void decide("REQUEST_CHANGE")}>Request change</button>
@@ -336,6 +354,34 @@ function ReviewPacket({ taskId, planTaskId, role, onNotify, onChanged }:
           <button type="button" className="btn-danger" onClick={() => void decide("REJECT")}>Reject</button>
         </div>
       )}
+    </div>
+  );
+}
+
+type Merge = { sequence_no: number; status: string; files: string[]; conflicts: unknown[] | null;
+  git: { branch: string; commit: string } | null };
+
+/** What the agents changed in the project's local clone: files per merge plus the branch and commit they landed on. */
+function RepoChanges({ taskId, planId }: { taskId: string; planId: string }) {
+  const [state] = useLoad<{ merges: Merge[] }>(`/api/v1/tasks/${taskId}/plans/${planId}/activity`,
+                                                (d) => d.merges.length === 0);
+  if (state.kind !== "READY") return null;
+  return (
+    <div className="sub-item" aria-label="Repository changes">
+      <div className="card-header"><span>Changes in your repository</span></div>
+      {state.data.merges.map((m) => (
+        <div key={m.sequence_no}>
+          <p className="muted-text">
+            <span className={tone(m.status)}>{m.status}</span>{" "}
+            {m.git ? <>on branch <code>{m.git.branch}</code> · commit <code>{m.git.commit.slice(0, 10)}</code></>
+                   : "written to the working tree (not committed)"}
+          </p>
+          {m.files.length > 0 && (
+            <ul className="file-list">{m.files.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
+          )}
+        </div>
+      ))}
+      <p className="muted-text">Review with <code>git log</code> / <code>git diff main</code> in the project folder; merge the branch when you are happy.</p>
     </div>
   );
 }
@@ -361,7 +407,7 @@ function PlansSection({ taskId, role, onNotify }: Props) {
   return (
     <div className="drawer-section">
       <h3>Execution plans</h3>
-      {role !== "VIEWER" && (
+      {!capabilities(role).readOnly && (
         <div className="btn-row">
           <button type="button" className="btn-primary" disabled={planning} onClick={() => void autoPlan(false)}>
             {planning ? "Planning…" : "Auto plan"}
@@ -404,6 +450,7 @@ function PlansSection({ taskId, role, onNotify }: Props) {
               )}
             </div>
           ))}
+          <RepoChanges taskId={taskId} planId={plan.plan_id} />
         </div>
       ))}
     </div>
@@ -460,7 +507,7 @@ function QualitySection({ taskId, projectId, role, onNotify }: Props) {
             {f.corrections.map((c) => (
               <div key={c.correction_id} className="card-header">
                 <span className="muted-text">Correction {c.attempt_no}/2 · {c.status}</span>
-                {c.requires_human_approval && c.status === "PROPOSED" && (role === "OWNER" || role === "ADMIN") && (
+                {c.requires_human_approval && c.status === "PROPOSED" && capabilities(role).approveCorrection && (
                   <button type="button" className="btn-secondary"
                           onClick={async () => { if (await send(`/api/v1/tasks/${taskId}/corrections/${c.correction_id}/approve`, {},
                             onNotify, "Correction approved")) await reloadFailures(); }}>

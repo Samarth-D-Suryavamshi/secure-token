@@ -29,13 +29,14 @@ from .harness import (
 )
 from .harness_models import (
     AgentHandoff,
+    AgentRun,
     ExecutionPlan,
     MergeRecord,
     PlanTask,
     TaskEvent,
     TaskWorkspace,
 )
-from .models import AcceptanceCriterion, RequirementVersion, utcnow
+from .models import AcceptanceCriterion, ModelCall, RequirementVersion, utcnow
 from .quality_models import (
     BenchmarkCase,
     BenchmarkResult,
@@ -231,6 +232,12 @@ def evaluate_plan_task(db: Session, task: PlanTask, *, actor_type: str, actor_id
         r.evaluation_id = evaluation.evaluation_id
         db.add(r)
     db.flush()
+    if overall in ("PASS", "FAIL"):  # feed the routing quality signal (Q) for the models this step used
+        from .routing import record_outcome
+        for call_id in db.scalars(select(ModelCall.model_call_id).where(
+                ModelCall.task_id == plan.task_id, ModelCall.agent_run_id.in_(
+                    select(AgentRun.agent_run_id).where(AgentRun.plan_task_id == task.plan_task_id)))).all():
+            record_outcome(db, call_id, overall == "PASS")
     if overall == "FAIL" and task.state == "REVIEW_REQUIRED":
         transition(db, task, "FAILED", actor_type=actor_type, actor_id=actor_id, reason="evaluation FAIL",
                    failure_code="EVALUATION_FAILED", evidence={"evaluation_id": evaluation.evaluation_id})

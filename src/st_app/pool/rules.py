@@ -69,6 +69,10 @@ EXPORT_SCHEMA_V1 = {
         "acceptance": {"type": "array", "items": {"type": "object",
                                                    "required": ["criterion_ref", "criticality", "outcome"]}},
         "failure": {"type": "object", "required": ["category", "attribution_certainty"]},
+        # Filed by a project OWNER/ADMIN: their reason, chosen claim type and optional note (signed with the rest).
+        "claim_context": {"type": "object", "properties": {
+            "claim_type": {"type": "string", "maxLength": 32}, "reason": {"type": "string", "maxLength": 1000},
+            "note_to_reviewer": {"type": ["string", "null"], "maxLength": 1000}}},
         "model_calls": {"type": "array", "items": {
             "type": "object",
             "required": ["call_ref", "provider", "model", "execution_class", "started_at", "usage_status",

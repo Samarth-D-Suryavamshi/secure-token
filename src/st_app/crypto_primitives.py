@@ -99,8 +99,13 @@ def _key_dir() -> Path:
 
 def _data_key() -> bytes:
     """Fernet key for at-rest secrets (TOTP seeds). Env var wins; else a local key file."""
-    env_key = os.getenv("ST_DATA_ENCRYPTION_KEY")
+    env_key = (os.getenv("ST_DATA_ENCRYPTION_KEY") or "").strip()
     if env_key:
+        try:
+            Fernet(env_key.encode("ascii"))
+        except (ValueError, UnicodeEncodeError) as exc:
+            raise RuntimeError("ST_DATA_ENCRYPTION_KEY is not a Fernet key (32 url-safe base64 bytes); leave it empty "
+                               "to use a generated local key file") from exc
         return env_key.encode("ascii")
     path = _key_dir() / "data-encryption.key"
     if not path.exists():

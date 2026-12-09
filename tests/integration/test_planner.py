@@ -54,7 +54,7 @@ def test_build_template_is_a_validated_research_design_impl_tests_verify_dag(ctx
         db.commit()
     assert (result.mode, result.source, result.rejected_proposal) == ("BUILD", "TEMPLATE", [])
     rows = _rows(plan_id)
-    assert set(rows) == {"research", "design", "impl-core", "tests", "verify"}
+    assert set(rows) == {"research", "design", "impl-core", "tests", "review", "verify"}
     assert rows["research"].write_paths == [] and rows["design"].write_paths == []
     assert rows["impl-core"].verification["command"] and rows["verify"].task_type == "TEST"
     assert rows["verify"].acceptance_criteria_ids  # bound to the approved criteria

@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -73,6 +74,10 @@ class Task(Base):
     correction_budget_total: Mapped[int] = mapped_column(Integer, default=3)
     correction_budget_used: Mapped[int] = mapped_column(Integer, default=0)
     max_task_tokens: Mapped[int] = mapped_column(BigInteger, default=100000)
+    # Intake intent (intent.py): decides which spec bundle the task gets (FIX/CHANGE spec vs PRD/SDD...).
+    task_kind: Mapped[str | None] = mapped_column(String(16))
+    intent_confidence: Mapped[float | None] = mapped_column(Float)
+    intent_evidence: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -764,6 +769,7 @@ class WalletLedgerEntry(Base):
 from .artifact_models import *
 from .context_models import *
 from .core_pool_models import *
+from .feedback_models import *
 from .harness_models import *
 from .identity_models import *
 from .pool.models import *

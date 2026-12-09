@@ -11,7 +11,7 @@ import json
 import os
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -44,10 +44,13 @@ PUBLIC_PATHS = {
     "/api/health",
     "/api/v1/auth/login",
     "/api/v1/auth/register",
+    "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/confirm",
 }
 SELF_AUTHENTICATING_PREFIXES = ("/api/provider/v1/", "/core/v1/")
 # Session required, but no CSRF (the session cookie is being established or read-only).
-CSRF_EXEMPT = {"/api/v1/auth/login", "/api/v1/auth/register"}
+CSRF_EXEMPT = {"/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/password-reset/request",
+               "/api/v1/auth/password-reset/confirm"}
 
 # Every request field through which a client could claim to be someone (audited against schemas.py).
 ACTOR_KEYS = {
@@ -61,15 +64,30 @@ ACTOR_KEYS = {
 TASK_OWNER_OR_ADMIN_ROUTES = {
     ("POST", "/api/requirements/{version_id}/approve"),
     ("POST", "/api/requirements/{version_id}/reject"),
-    ("POST", "/api/requirements/reviews/{review_id}/accept"),
-    ("POST", "/api/tasks/{task_id}/documents/accept"),
     ("POST", "/api/tools/execute"),
     ("POST", "/api/tasks/{task_id}/snapshot"),
     ("POST", "/api/tasks/{task_id}/snapshots/post"),
-    ("POST", "/api/tasks/{task_id}/harness/handoff"),
     ("POST", "/api/tasks/{task_id}/handoff"),
-    ("POST", "/api/v1/tasks/{task_id}/pool-exports"),
 }
+# The project role contract. Routes enforce it; /api/v1/me sends it to the UI (src/frontend/rbac.ts mirrors it).
+CAPABILITIES: dict[str, frozenset[str]] = {
+    "OWNER": frozenset({
+        "createTask", "connectRepository", "viewMembers", "manageTeam", "inviteAdmin", "transferOwnership",
+        "manageAgents", "viewAgents", "approveSnapshot", "waiveArtifact", "acceptArtifact", "createPlan", "review",
+        "approveCorrection", "fileClaim", "viewUsage", "viewSecurityEvents", "giveFeedback", "resolveFeedback"}),
+    "ADMIN": frozenset({
+        "createTask", "connectRepository", "viewMembers", "manageTeam", "manageAgents", "viewAgents",
+        "approveSnapshot", "waiveArtifact", "acceptArtifact", "createPlan", "review", "approveCorrection",
+        "fileClaim", "viewUsage", "viewSecurityEvents", "giveFeedback", "resolveFeedback"}),
+    "MEMBER": frozenset({
+        "createTask", "viewMembers", "viewAgents", "acceptArtifact", "createPlan", "review", "viewUsage",
+        "giveFeedback"}),
+    "VIEWER": frozenset({"viewUsage", "giveFeedback"}),
+}
+# Signed-in users with no project role may always create a project (and become its OWNER).
+NO_ROLE_CAPABILITIES = frozenset({"createProject"})
+CAPABILITIES.update({role: actions | NO_ROLE_CAPABILITIES for role, actions in CAPABILITIES.items()})
+
 # Removed from the public trust boundary: accounts are created by invitation only.
 RETIRED_ROUTES = {("POST", "/api/users"): "ROUTE_RETIRED: accounts are created through project invitations"}
 # Child 16: the external provider is the only claim adjudicator. The legacy Core-side claim engine is
@@ -80,6 +98,18 @@ for _route in ("/api/claims", "/api/claims/{claim_id}/appeals", "/api/claims/{cl
                "/api/insurance/investigations/{investigation_id}/decision",
                "/api/insurance/appeals/{appeal_id}/decision", "/api/claims/{claim_id}/simulate-settlement"):
     RETIRED_ROUTES[("POST", _route)] = LEGACY_POOL_MESSAGE
+# Retired routes keep a stub so they answer 410 Gone (with the reason) instead of a generic 404/405.
+retired_router = APIRouter(include_in_schema=False)
+
+
+def _retired_stub(request: Request) -> None:
+    template = getattr(request.scope.get("route"), "path", request.url.path)
+    raise _deny(410, RETIRED_ROUTES[(request.method, template)])
+
+
+for _method, _path in RETIRED_ROUTES:
+    retired_router.add_api_route(_path, _retired_stub, methods=[_method])
+
 ALLOWED_ORIGINS = {
     origin.strip() for origin in os.getenv(
         "ST_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://testserver"
@@ -193,6 +223,9 @@ async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -
                           email=resolved.user.email, display_name=resolved.user.display_name)
     request.state.principal = principal
     request.state.auth_session = resolved
+    from .cancellation import claim, current_run_id
+
+    claim(current_run_id(), principal.user_id)  # only this user may stop the run
 
     body = await _json_body(request)
     for source in (request.query_params, body):

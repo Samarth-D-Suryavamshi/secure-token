@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient  # noqa: F401
 
 from src.st_app.main import app
 from src.st_app.providers import OllamaAdapter
-from tests.support import ActorClient
+from tests.support import ActorClient, fake_infer
 
 client = ActorClient(app)
 
@@ -63,11 +63,11 @@ def test_repo_analysis_qwen_review_versioning_and_gates(monkeypatch, tmp_path):
 
     captured_prompts: list[str] = []
 
-    def fake_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0, **_k):
+    def capturing_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0, **_k):
         captured_prompts.append(prompt)
-        return {"response": SAMPLE_REVIEW}
+        return fake_infer(self, prompt, model)
 
-    monkeypatch.setattr(OllamaAdapter, "infer", fake_infer)
+    monkeypatch.setattr(OllamaAdapter, "infer", capturing_infer)
 
     user, _, task = _setup_project_and_task(str(tmp_path))
     task_id = task["task_id"]
@@ -79,8 +79,9 @@ def test_repo_analysis_qwen_review_versioning_and_gates(monkeypatch, tmp_path):
     assert body["approval_state"] == "PENDING"
     assert body["is_empty"] is False
     assert any(item["path"] == "binary.bin" for item in body["skipped_files"])
-    assert "super-secret-value" not in captured_prompts[0]
-    assert "[REDACTED SECRET]" in captured_prompts[0]
+    spec_prompt = captured_prompts[-1]
+    assert all("super-secret-value" not in p for p in captured_prompts)
+    assert "[REDACTED SECRET]" in spec_prompt
 
     # Document generation & handoff blocked before approval
     assert client.post(f"/api/tasks/{task_id}/generate-documents").status_code == 409
@@ -117,7 +118,7 @@ def test_repo_analysis_qwen_review_versioning_and_gates(monkeypatch, tmp_path):
 
 def test_repo_analysis_handles_empty_repo_missing_repo_and_model_failure(monkeypatch, tmp_path):
     # Empty repo succeeds with is_empty=True when Qwen responds
-    monkeypatch.setattr(OllamaAdapter, "infer", lambda self, prompt, model, timeout_seconds=30.0, **_k: {"response": SAMPLE_REVIEW})
+    monkeypatch.setattr(OllamaAdapter, "infer", fake_infer)
     _, _, empty_task = _setup_project_and_task(str(tmp_path), "Empty repo check")
     empty_res = client.post(f"/api/tasks/{empty_task['task_id']}/analyze-review")
     assert empty_res.status_code == 200

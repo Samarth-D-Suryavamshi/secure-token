@@ -52,7 +52,7 @@ from .models import (
     Task,
     utcnow,
 )
-from .tools import TOOL_REGISTRY
+from .tools import KNOWLEDGE_TOOL_NAMES, TOOL_REGISTRY
 
 LEASE = timedelta(seconds=60)
 HEARTBEAT_SECONDS = 10
@@ -794,6 +794,16 @@ def run_tool(db: Session, task: PlanTask, *, worker_id: str, tool_name: str, arg
             raise HarnessError("READ_ONLY_TASK", "read-only tasks cannot mutate", status=403)
         verify_fence(db, task, arguments.get("path", ""), fencing_token)
     charge_tool_call(db, task)
+    if tool_name in KNOWLEDGE_TOOL_NAMES:  # shared memory / code index: no workspace involved
+        from .agent_knowledge import run as run_knowledge
+
+        result = run_knowledge(db, task, agent_run_id=agent_run_id, tool_name=tool_name, arguments=arguments)
+        record_event(db, task, "TOOL_CALL", actor_type="AGENT" if agent_run_id else "WORKER",
+                     actor_id=agent_run_id or worker_id,
+                     evidence={"tool": tool_name, "operation_id": result["operation_id"], "status": result["status"],
+                               "input_hash": result["audit"]["input_hash"],
+                               "output_hash": result["audit"]["output_hash"]})
+        return result
     workspace = create_workspace(db, task)
     plan = db.get_one(ExecutionPlan, task.plan_id)
     db.commit()  # state, budget and lease are durable before the external operation
@@ -906,6 +916,9 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
                    blocker_next_actor="PROJECT_OWNER")
         return {"status": "CONFLICT", "conflicts": conflicts, "conflict_plan_task_id": conflict_task.plan_task_id}
     source_root = workspace_path(workspace)
+    from . import git_ops
+
+    branch = git_ops.prepare_branch(project_root, plan.task_id) if changes else None
     for change in changes:  # keep a bounded textual/structural diff as review evidence (child 06)
         change.update(describe_change(project_root / change["path"], source_root / change["path"], change["path"]))
     for change in changes:
@@ -921,9 +934,12 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
                        sequence_no=sequence, status="MERGED" if changes else "NO_CHANGES", changed_files=changes,
                        merged_by_type=reviewer_type, merged_by_id=reviewer_id))
     workspace.status, workspace.closed_at = "MERGED", utcnow()
+    git = git_ops.commit(project_root, [c["path"] for c in changes],
+                         f"{task.title}\n\nSecure Token agent change ({task.task_key}), reviewed by "
+                         f"{reviewer_type.lower()} {reviewer_id}.") if branch is not None else None
     transition(db, task, "SUCCEEDED", actor_type=reviewer_type, actor_id=reviewer_id, reason="reviewed and merged",
-               evidence={"verification": verification or {}, "review": review, "merged": changes})
-    return {"status": "SUCCEEDED", "merged_files": [c["path"] for c in changes], "sequence_no": sequence}
+               evidence={"verification": verification or {}, "review": review, "merged": changes, "git": git})
+    return {"status": "SUCCEEDED", "merged_files": [c["path"] for c in changes], "sequence_no": sequence, "git": git}
 
 
 DIFF_LIMIT = 20_000

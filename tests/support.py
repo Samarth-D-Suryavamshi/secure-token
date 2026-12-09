@@ -124,3 +124,18 @@ class ActorClient(TestClient):
         if response.status_code < 400:
             self._remember(actor, response)
         return response
+
+
+def fake_spec_reply(prompt: str) -> str:
+    """A model stand-in for intake: answers the intent classifier, and writes every section the spec prompt
+    asks for ("- ## Name" lines), so tests exercise the real spec_service pipeline without a model."""
+    import re as _re
+
+    if "Reply with the word only" in prompt:
+        return "BUILD"
+    sections = _re.findall(r"^- ## (.+)$", prompt, _re.MULTILINE)
+    return "\n\n".join(f"## {name}\n- Stub content for {name.lower()}." for name in sections) or "## Review\n- ok"
+
+
+def fake_infer(self, prompt: str, model: str, timeout_seconds: float = 30.0, **_kwargs) -> dict:
+    return {"response": fake_spec_reply(prompt)}

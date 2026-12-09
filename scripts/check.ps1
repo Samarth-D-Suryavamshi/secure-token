@@ -3,11 +3,11 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 $py = ".venv/Scripts/python.exe"
 $steps = @(
-  @("ruff",   { & $py -m ruff check src tests }),
+  @("ruff",   { & $py -m ruff check src tests migrations scripts }),
   @("mypy",   { & $py -m mypy src }),
   @("pytest", { & $py -m pytest -q -p no:cacheprovider -W error::DeprecationWarning tests }),
   @("tsc",    { npx tsc -b }),
-  @("eslint", { npx eslint src --max-warnings 0 }),
+  @("eslint", { npx eslint src e2e --max-warnings 0 }),
   @("vitest", { npx vitest run --configLoader runner }),
   @("build",  { npx vite build })
 )

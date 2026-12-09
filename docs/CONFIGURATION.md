@@ -1,0 +1,75 @@
+# Configuration
+
+All settings are environment variables. For local runs they are read from `.env` in the repository root
+(`dotenv.py`; variables already set in the environment win; skipped during tests). Start from `.env.example`.
+
+`.env` format: `NAME=value`. On an unquoted line, text after ` #` is a comment. An empty value means "not set".
+
+## Database
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `postgresql+psycopg://secure_token:secure_token_dev_only@127.0.0.1:5432/secure_token` | PostgreSQL (the only supported database) |
+| `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, `DATABASE_CONNECT_TIMEOUT`, `DATABASE_STATEMENT_TIMEOUT_MS` | driver defaults | Connection pool tuning |
+| `TEST_DATABASE_URL` | local Compose DB | Tests (isolated schemas) |
+
+## Models and research
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local model server |
+| `QWEN_MODEL` | `qwen3:4b` | Local model |
+| `ST_LOCAL_CONTEXT_WINDOW`, `ST_LOCAL_MAX_OUTPUT_TOKENS` | model defaults | Local model limits |
+| `ST_LOCAL_TIMEOUT_SECONDS` | `600` | Local model call timeout |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_API_BASE_URL`, `ANTHROPIC_MODEL` | — / — / `claude-opus-5-5` | Anthropic |
+| `OPENAI_API_KEY`, `OPENAI_API_BASE_URL`, `OPENAI_MODEL` | — / — / `gpt-5` | OpenAI |
+| `MISTRAL_AI_API_KEY`, `MISTRAL_AI_BASE_URL`, `MISTRAL_MODEL` | — / `https://api.mistral.ai/v1` / `mistral-medium-latest` | Mistral |
+| `ST_LLM_PROVIDER` | `local` | First provider tried |
+| `ST_LLM_FALLBACKS` | empty | Next providers, comma-separated |
+| `ST_AGENT_MODEL` | unset | Pin agent calls to one registered model |
+| `ST_AGENT_TIMEOUT_SECONDS` | `600` | Agent model call timeout |
+| `TAVILY_API_KEY` | — | Web research (skipped without it) |
+| `GEMINI_API_KEY`, `VLLM_API_BASE_URL` | — | Legacy adapters, not in the provider chain |
+
+## Identity, sessions and email
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ST_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
+| `ST_SESSION_IDLE_MINUTES` / `ST_SESSION_ABSOLUTE_HOURS` | `30` / `12` | Session lifetime |
+| `ST_REQUIRE_MFA_FOR_PRIVILEGED` | `true` | TOTP required for privileged actions |
+| `ST_REAUTH_WINDOW_SECONDS` | `300` | Step-up validity (can only be shortened) |
+| `ST_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed browser origins (CORS and CSRF) |
+| `ST_BOOTSTRAP_PASSWORD` | prompt | Non-interactive `bootstrap create-user` |
+| `ST_DATA_ENCRYPTION_KEY` | generated in `ST_KEY_DIR` | Fernet key for TOTP secrets and stored tokens (must be a valid Fernet key) |
+| `ST_KEY_DIR` | `.st_keys` | Ed25519 and data keys |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` (`starttls`/`ssl`/`none`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TIMEOUT` | unset | Outgoing email |
+| `ST_APP_URL` | `http://localhost:5173` | Base for links in emails |
+| `ST_MAIL_OUTBOX` | `.st_mail` | Where emails go when SMTP is not set |
+
+## Repositories, workspaces and execution
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ST_REPOSITORY_ROOT` | `.st_repositories` | Where Git URLs are cloned |
+| `ST_WORKSPACE_ROOT` | `.st_workspaces` | Per-task agent workspaces |
+| `ST_BLOB_ROOT` | `.st_blobs` | Content-addressed blob store |
+| `ST_GIT_AUTOCOMMIT` | `true` | Commit merged agent changes on `st/task-<id>` (never pushed) |
+| `ST_ALLOW_UNSANDBOXED` | `false` | Allow commands without Docker (development only, unsafe) |
+
+## Pool
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ST_CORE_ISSUER` | `st-core-local` | Issuer in signed exports |
+| `ST_POOL_DB_ROLE` | `st_pool_rls` | Restricted RLS role for Pool transactions |
+| `ST_POOL_RATE_CLAIMS` / `_APPEALS` / `_DECISIONS` / `_EXPORTS` | 10 / 5 / 30 / 30 per minute | Rate limits |
+
+## Frontend and tests
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ST_UI_PORT` | `5173` | Vite dev server port |
+| `ST_API_TARGET` | `http://127.0.0.1:8000` | Where the dev server proxies `/api` |
+| `ST_RUN_E2E` | unset | `1` makes `scripts/check.ps1` also run Playwright |
+| `ST_SKIP_DOTENV` | unset | Do not read `.env` |

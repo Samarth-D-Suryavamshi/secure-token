@@ -8,7 +8,8 @@ Retrieval evidence, packets, memory versions and artifact access events are appe
 Revision ID: f2a9c4d6e810
 Revises: e1c5a7b9d203
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "f2a9c4d6e810"
 down_revision = "e1c5a7b9d203"
@@ -61,30 +62,30 @@ APPEND_ONLY = ("retrieval_run", "retrieval_item", "context_packet", "context_pac
 
 def upgrade() -> None:
     for statement in DDL:
-        op.execute(statement)
+        execute(statement)
     for statement in MEMORY_ENTRY:
-        op.execute(statement)
-    op.execute("""CREATE FUNCTION st_context_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+        execute(statement)
+    execute("""CREATE FUNCTION st_context_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
     END $$""")
     for table in APPEND_ONLY:
-        op.execute(f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
+        execute(f"CREATE TRIGGER trg_{table}_append_only BEFORE UPDATE OR DELETE ON {table} "
                    "FOR EACH ROW EXECUTE FUNCTION st_context_append_only()")
 
 
 def downgrade() -> None:
     for table in APPEND_ONLY:
-        op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_append_only ON {table}")
-    op.execute("DROP FUNCTION IF EXISTS st_context_append_only()")
-    op.execute("ALTER TABLE memory_entry DROP CONSTRAINT IF EXISTS fk_memory_current_version")
+        execute(f"DROP TRIGGER IF EXISTS trg_{table}_append_only ON {table}")
+    execute("DROP FUNCTION IF EXISTS st_context_append_only()")
+    execute("ALTER TABLE memory_entry DROP CONSTRAINT IF EXISTS fk_memory_current_version")
     for table in ("retrieval_cache", "context_packet_item", "context_packet", "retrieval_item", "retrieval_run",
                   "memory_version", "context_chunk", "repository_index_file", "artifact_access_event",
                   "artifact_registry", "artifact_blob"):
-        op.execute(f"DROP TABLE IF EXISTS {table}")
-    op.execute("ALTER TABLE memory_entry DROP CONSTRAINT IF EXISTS ck_memory_scope_shape")
-    op.execute("ALTER TABLE memory_entry DROP CONSTRAINT IF EXISTS ck_memory_scope")
+        execute(f"DROP TABLE IF EXISTS {table}")
+    execute("ALTER TABLE memory_entry DROP CONSTRAINT IF EXISTS ck_memory_scope_shape")
+    execute("ALTER TABLE memory_entry DROP CONSTRAINT IF EXISTS ck_memory_scope")
     for column in ("created_at", "current_version_id", "subject_key", "memory_kind", "owner_user_id", "scope"):
-        op.execute(f"ALTER TABLE memory_entry DROP COLUMN IF EXISTS {column}")
-    op.execute("DELETE FROM memory_entry WHERE project_id IS NULL")
-    op.execute("ALTER TABLE memory_entry ALTER COLUMN project_id SET NOT NULL")
+        execute(f"ALTER TABLE memory_entry DROP COLUMN IF EXISTS {column}")
+    execute("DELETE FROM memory_entry WHERE project_id IS NULL")
+    execute("ALTER TABLE memory_entry ALTER COLUMN project_id SET NOT NULL")

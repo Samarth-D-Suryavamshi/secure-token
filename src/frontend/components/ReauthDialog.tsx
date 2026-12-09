@@ -1,16 +1,20 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, setReauthHandler } from "../api";
+import { api, setReauthHandler, type StepUpReason } from "../api";
 import { CloseIcon } from "./Icons";
+import { MfaEnrollment } from "./MfaEnrollment";
 
 /** Step-up prompt for privileged actions (role changes, agents, grants): re-enter the password (and the
  *  authenticator code when MFA is on). The pending action is retried once by api() after success. */
 export function ReauthDialog({ totpEnabled }: { totpEnabled: boolean }) {
   const [pending, setPending] = useState<((ok: boolean) => void) | null>(null);
+  const [reason, setReason] = useState<StepUpReason>("REAUTH");
+  const [justEnrolled, setJustEnrolled] = useState(false);
+  const enrolled = totpEnabled || justEnrolled;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setReauthHandler(() => new Promise<boolean>((resolve) => setPending(() => resolve)));
+    setReauthHandler((why) => new Promise<boolean>((resolve) => { setReason(why); setPending(() => resolve); }));
     return () => setReauthHandler(null);
   }, []);
 
@@ -43,18 +47,30 @@ export function ReauthDialog({ totpEnabled }: { totpEnabled: boolean }) {
     <div className="drawer-backdrop" role="dialog" aria-modal="true" aria-label="Confirm it's you">
       <div className="drawer-panel">
         <div className="drawer-header">
-          <h2><span>Confirm it&apos;s you</span></h2>
+          <h2><span>{reason === "MFA" ? "Set up two-factor sign-in" : "Confirm it\u2019s you"}</span></h2>
           <button type="button" className="icon-btn" onClick={() => finish(false)} aria-label="Cancel re-authentication">
             <CloseIcon />
           </button>
         </div>
         <div className="drawer-body">
+          {reason === "MFA" ? (
+          <div className="drawer-section">
+            <p className="muted-text">
+              Changing roles, invitations and agent grants requires two-factor sign-in (TOTP): a 6-digit code from an
+              authenticator app such as Google Authenticator, Microsoft Authenticator or 1Password. Set it up once and
+              the action continues.
+            </p>
+            <MfaEnrollment onNotify={(m, e) => setError(e ? m : null)}
+                           onEnabled={async () => { setJustEnrolled(true); finish(true); }} />
+            {error && <p className="muted-text" role="alert">{error}</p>}
+          </div>
+          ) : (
           <div className="drawer-section">
             <p className="muted-text">This action changes access. Re-enter your password to continue (valid for 5 minutes).</p>
             <form className="inline-form" onSubmit={submit}>
               <input className="field" name="password" type="password" placeholder="Current password"
                      aria-label="Current password" autoComplete="current-password" required />
-              {totpEnabled && (
+              {enrolled && (
                 <input className="field" name="totp" inputMode="numeric" placeholder="Authenticator code"
                        aria-label="Authenticator code" autoComplete="one-time-code" required />
               )}
@@ -65,6 +81,7 @@ export function ReauthDialog({ totpEnabled }: { totpEnabled: boolean }) {
               </div>
             </form>
           </div>
+          )}
         </div>
       </div>
     </div>

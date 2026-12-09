@@ -84,6 +84,27 @@ class RunTestsArgs(ToolArguments):
     timeout_seconds: int = Field(default=300, ge=1, le=900)
 
 
+class RememberArgs(ToolArguments):
+    kind: str = Field(default="PROJECT_FACT")
+    text: str = Field(min_length=3, max_length=2000)
+    subject: str | None = Field(default=None, max_length=160)
+    source_refs: list[str] = Field(default_factory=list, max_length=10)
+
+
+class RecallArgs(ToolArguments):
+    query: str = Field(min_length=2, max_length=300)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class SymbolArgs(ToolArguments):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class IndexSearchArgs(ToolArguments):
+    query: str = Field(min_length=2, max_length=300)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
 # Values differ per tool; dispatch below reads the tool-specific fields (pydantic validates them at runtime).
 ARGUMENT_TYPES: dict[str, Any] = {
     "read_file": ReadFileArgs,
@@ -95,15 +116,25 @@ ARGUMENT_TYPES: dict[str, Any] = {
     "inspect_diff": InspectDiffArgs,
     "run_command": RunCommandArgs,
     "run_tests": RunTestsArgs,
+    # knowledge tools (agent_knowledge.py): shared project memory and the code index, never the workspace
+    "remember": RememberArgs,
+    "recall": RecallArgs,
+    "find_symbol": SymbolArgs,
+    "find_references": SymbolArgs,
+    "index_search": IndexSearchArgs,
 }
+KNOWLEDGE_TOOL_NAMES = {"remember", "recall", "find_symbol", "find_references", "index_search"}
+READ_TOOL_NAMES = {"read_file", "list_directory", "search_code", "inspect_diff", *KNOWLEDGE_TOOL_NAMES}
 
 TOOL_REGISTRY = {
     name: {
         "name": name,
         "input_schema": model.model_json_schema(),
-        "required_permissions": ["workspace:read"] if name in {"read_file", "list_directory", "search_code", "inspect_diff"} else ["workspace:write"],
-        "allowed_operation": "READ" if name in {"read_file", "list_directory", "search_code", "inspect_diff"} else "MUTATE",
-        "workspace_restricted": True,
+        "required_permissions": (["memory:write"] if name == "remember" else ["project:read"]
+                                 if name in KNOWLEDGE_TOOL_NAMES else ["workspace:read"]
+                                 if name in READ_TOOL_NAMES else ["workspace:write"]),
+        "allowed_operation": "READ" if name in READ_TOOL_NAMES else "MUTATE",
+        "workspace_restricted": name not in KNOWLEDGE_TOOL_NAMES,
     }
     for name, model in ARGUMENT_TYPES.items()
 }

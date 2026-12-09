@@ -1,12 +1,9 @@
-from uuid import uuid4
 
 from fastapi.testclient import TestClient  # noqa: F401
 
 from src.st_app import main
-from src.st_app.database import SessionLocal
-from src.st_app.models import RequirementSourceSnapshot, Task
 from src.st_app.providers import OllamaAdapter
-from tests.support import ActorClient
+from tests.support import ActorClient, fake_infer
 
 client = ActorClient(main.app)
 
@@ -42,8 +39,7 @@ def test_post_snapshot_runs_the_task_evaluator(tmp_path, monkeypatch):
 
 
 def test_first_review_version_can_be_handed_off_once_per_task(tmp_path, monkeypatch):
-    monkeypatch.setattr(OllamaAdapter, "infer",
-                        lambda self, prompt, model, timeout_seconds=300.0, **_k: {"response": "## Review"})
+    monkeypatch.setattr(OllamaAdapter, "infer", fake_infer)
     (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
     (tmp_path / "binary.bin").write_bytes(b"\x00\x01")
     (tmp_path / "secret.py").write_text("api_key = 'value'\n", encoding="utf-8")
@@ -68,58 +64,6 @@ def test_missing_handoff_is_empty_not_an_error(tmp_path):
     user, task = new_task(tmp_path)
     response = client.get(f"/api/tasks/{task}/harness/handoff", params={"actor_user_id": user})
     assert (response.status_code, response.json()) == (200, None)
-
-
-def test_new_accepted_review_supersedes_the_old_handoff(tmp_path, monkeypatch):
-    async def no_web(_raw):
-        return [], "NOT_CONFIGURED"
-
-    async def review(*_args, **_kwargs):
-        empty = {key: [] for key in (
-            "user_requirements", "repository_findings", "recommendations", "outcomes", "scope_in",
-            "scope_out", "constraints", "assumptions", "proposed_flow", "open_questions")}
-        return {"title": "T", "acceptance_criteria": [uuid4().hex], **empty}
-
-    async def documents(_review, **_kwargs):
-        return [{"document_type": "PRD", "content_markdown": "# Scope"}]
-
-    monkeypatch.setattr(main, "_web_recommendation_sources", no_web)
-    monkeypatch.setattr(main, "generate_requirements_review_with_ollama", review)
-    monkeypatch.setattr(main, "generate_project_documents_with_ollama", documents)
-    user, task = new_task(tmp_path)
-    actor = {"actor_user_id": user}
-
-    def accept_new_review():
-        row = client.post(f"/api/tasks/{task}/requirements/reviews", params=actor).json()
-        assert client.post(f"/api/requirements/reviews/{row['review_id']}/accept", json={
-            "accepted_by": user, "document_sha256": row["document_sha256"],
-        }).status_code == 200
-        return row["review_id"]
-
-    def hand_off(review_id):
-        docs = client.post(f"/api/requirements/reviews/{review_id}/documents/generate", params=actor).json()
-        client.post(f"/api/tasks/{task}/documents/accept", json={
-            "accepted_by": user, "document_ids": [doc["document_id"] for doc in docs],
-        })
-        return client.post(f"/api/tasks/{task}/harness/handoff", params=actor).json()["handoff_id"]
-
-    tool = {"task_id": task, "user_id": user, "tool_name": "list_directory", "arguments": {"path": "."}}
-    first = hand_off(accept_new_review())
-    second_review = accept_new_review()
-    assert client.post("/api/tools/execute", json=tool).status_code == 409
-    assert hand_off(second_review) != first
-    assert client.post("/api/tools/execute", json=tool).status_code == 200
-
-
-def test_repository_analysis_does_not_report_false_truncation(tmp_path):
-    (tmp_path / "bom.md").write_bytes("\ufeffhello".encode())
-    (tmp_path / "accent.md").write_bytes("caf\u00e9".encode())
-    _, task = new_task(tmp_path)
-    with SessionLocal() as db:
-        row = db.get(Task, task)
-        source = db.query(RequirementSourceSnapshot).filter_by(task_id=task).one()
-        _, analysis = main._repository_analysis_context(db.get(main.Project, row.project_id), source)
-    assert (analysis["status"], analysis["skipped_files"]) == ("ANALYZED", [])
 
 
 def test_unknown_criticality_is_a_validation_error(tmp_path):

@@ -1,4 +1,5 @@
-import { FormEvent, useState } from "react";
+import QRCode from "qrcode";
+import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api";
 
 type Enrollment = { secret: string; provisioning_uri: string };
@@ -8,6 +9,14 @@ type Enrollment = { secret: string; provisioning_uri: string };
 export function MfaEnrollment({ onEnabled, onNotify }: { onEnabled: () => Promise<void>; onNotify: (m: string, e?: boolean) => void }) {
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [busy, setBusy] = useState(false);
+  const [qrImage, setQrImage] = useState<{ uri: string; data: string } | null>(null);
+  const qr = enrollment && qrImage?.uri === enrollment.provisioning_uri ? qrImage.data : null;
+
+  useEffect(() => {
+    if (!enrollment) return;
+    const uri = enrollment.provisioning_uri;
+    QRCode.toDataURL(uri, { margin: 1, width: 180 }).then((data) => setQrImage({ uri, data })).catch(() => undefined);
+  }, [enrollment]);
 
   const start = async () => {
     setBusy(true);
@@ -47,7 +56,8 @@ export function MfaEnrollment({ onEnabled, onNotify }: { onEnabled: () => Promis
   }
   return (
     <form className="inline-form" onSubmit={confirm} aria-label="Confirm two-factor authentication">
-      <p className="muted-text">Add this key to your authenticator app, then enter the 6-digit code it shows.</p>
+      <p className="muted-text">Scan this code with your authenticator app (or type the key below), then enter the 6-digit code it shows.</p>
+      {qr && <img className="mfa-qr" src={qr} alt="Authenticator QR code" width={180} height={180} />}
       <pre className="code-block" aria-label="Authenticator setup key">{enrollment.secret}</pre>
       <p className="muted-text"><a href={enrollment.provisioning_uri}>Open in authenticator app</a></p>
       <input className="field" name="code" inputMode="numeric" placeholder="6-digit code" aria-label="6-digit code"

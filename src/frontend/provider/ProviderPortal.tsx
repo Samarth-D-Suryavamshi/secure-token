@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, providerApi } from "../api";
 import { InsuranceShieldIcon, RefreshIcon } from "../components/Icons";
 import { statusBadgeClass } from "../components/poolStatus";
+import { useLiveTick } from "../live";
 
 type Me = { provider_org_id: string; provider_user_id: string; kind: string; roles: string[] };
 type ClaimSummary = {
@@ -9,6 +10,8 @@ type ClaimSummary = {
   submitted_at: string; export_id: string; credit_quantity: number | null; decision_notified_at: string | null;
   claimant_id?: string; category?: string; requires_two_person?: boolean; reserve_debit?: string | null;
   currency?: string | null; assigned_reviewers?: string[];
+  settled_credits?: number; paid_debit?: string; settlement_currency?: string | null;
+  claim_context?: { claim_type: string | null; reason: string | null; note_to_reviewer: string | null; evidence_categories: string[] | null };
   appeal: { appeal_id: string; status: string; state_version: number; deadline_at: string; assigned_reviewers: string[] } | null;
 };
 type ClaimDetail = ClaimSummary & {
@@ -18,14 +21,111 @@ type ClaimDetail = ClaimSummary & {
   transitions?: { from: string | null; to: string; state_version: number; reason: string | null; actor_type: string; at: string }[];
   decisions?: { decision_id: string; kind: string; outcome: string; decided_by: string; decider_type: string; rationale: string; excluded_call_refs: string[] }[];
   calculation_lines?: { call_ref: string; category: string; tokens: number; eligible: boolean; exclusion_reason: string | null; cost: string }[];
+  ledger?: { entry_type: string; account: string; reserve_delta: string; credit_delta: number; currency: string; created_at: string }[];
 };
 type PolicyView = { policy_version_id: string; version_no: number; state: string; state_version: number; policy_hash: string | null; author_id: string; approver_id: string | null };
 type LedgerEntry = { entry_id: string; account: string; entry_type: string; claim_id: string | null; reserve_delta: string; credit_delta: number; currency: string; created_at: string };
 type AuditEntry = { event_id: string; action: string; entity_type: string; entity_id: string | null; result_code: string; actor_type: string; occurred_at: string };
-type Tab = "claims" | "policies" | "ledger" | "audit";
+type Tab = "claims" | "file" | "policies" | "ledger" | "audit";
+type ProviderWorkspaceDef = { name: string; tagline: string; nav: { tab: Tab; label: string }[] };
 
-const REVIEWERS = ["CLAIM_REVIEWER", "SENIOR_REVIEWER"];
-const OVERSIGHT = ["PROVIDER_ORG_OWNER", "POOL_ADMIN", "POOL_AUDITOR"];
+/** One workspace per provider role; a person holding several roles switches between them. */
+const PROVIDER_WORKSPACES: Record<string, ProviderWorkspaceDef> = {
+  CLAIMANT: { name: "Claimant", tagline: "File claims from Secure Token exports, answer reviewers and appeal decisions.",
+              nav: [{ tab: "claims", label: "My claims" }, { tab: "file", label: "File a claim" }] },
+  CLAIM_REVIEWER: { name: "Review desk", tagline: "Decide the claims assigned to you and vote on appeals.",
+                    nav: [{ tab: "claims", label: "Review queue" }] },
+  SENIOR_REVIEWER: { name: "Senior review desk", tagline: "Escalations, two-person reviews and appeals, with oversight.",
+                     nav: [{ tab: "claims", label: "Review queue" }, { tab: "ledger", label: "Ledger" }, { tab: "audit", label: "Audit log" }] },
+  POLICY_AUTHOR: { name: "Policy studio", tagline: "Draft policy versions and submit them for approval.",
+                   nav: [{ tab: "policies", label: "Policy drafts" }] },
+  POLICY_APPROVER: { name: "Policy approvals", tagline: "Approve submitted policy versions (never your own).",
+                     nav: [{ tab: "policies", label: "Approval queue" }] },
+  POOL_ADMIN: { name: "Pool administration", tagline: "Assign reviewers, activate policies and watch reserves.",
+                nav: [{ tab: "claims", label: "All claims" }, { tab: "policies", label: "Policies" },
+                      { tab: "ledger", label: "Ledger & reserves" }, { tab: "audit", label: "Audit log" }] },
+  PROVIDER_ORG_OWNER: { name: "Organization", tagline: "Full oversight of the provider organization.",
+                        nav: [{ tab: "claims", label: "All claims" }, { tab: "policies", label: "Policies" },
+                              { tab: "ledger", label: "Ledger & reserves" }, { tab: "audit", label: "Audit log" }] },
+  POOL_AUDITOR: { name: "Audit", tagline: "Read-only access to claims, policies, the ledger and the audit trail.",
+                  nav: [{ tab: "audit", label: "Audit log" }, { tab: "ledger", label: "Ledger" },
+                        { tab: "claims", label: "Claims" }, { tab: "policies", label: "Policies" }] },
+};
+
+type RoleGuide = { duties: string[]; actions: string[]; limits: string[] };
+
+/** What each provider role is responsible for, what it can do here, and what it may never do. Mirrors the
+ *  server rules in pool/service.py (the server enforces every one). */
+export const ROLE_GUIDE: Record<string, RoleGuide> = {
+  CLAIMANT: {
+    duties: ["File a claim from the one-time claim token a Secure Token project owner or admin gives you.",
+             "Answer reviewers' information requests before the deadline.", "Appeal a decision you disagree with."],
+    actions: ["File a claim", "Respond to an information request", "Open an appeal (within the appeal window)",
+              "Withdraw your own claim"],
+    limits: ["You see only your own claims, without reviewer identities or scores.",
+             "A claim token works once and expires after 48 hours.", "You cannot review or settle any claim."],
+  },
+  CLAIM_REVIEWER: {
+    duties: ["Review claims assigned to you: check gates, evidence and the token calculation.",
+             "Approve, partially approve, reject or ask for more information, with a written rationale.",
+             "Vote on appeals you are assigned to."],
+    actions: ["Request information", "Decide (approve / partial / reject)", "Exclude specific model calls",
+              "Vote on an appeal"],
+    limits: ["You never review a claim you filed or one from your own organisation account.",
+             "You cannot decide on a claim you are not assigned to.",
+             "Claims flagged two-person need a second, different reviewer."],
+  },
+  SENIOR_REVIEWER: {
+    duties: ["Handle escalations, two-person reviews and appeals.", "Oversee reviewer decisions and the ledger."],
+    actions: ["Everything a reviewer can do", "Second decision on two-person claims", "Decide appeals",
+              "Read the ledger and audit log"],
+    limits: ["You cannot second your own first decision.", "You cannot decide appeals on claims you decided originally."],
+  },
+  POLICY_AUTHOR: {
+    duties: ["Write policy versions: eligibility, rates, windows, thresholds and caps.",
+             "Submit drafts for approval."],
+    actions: ["Create a draft", "Edit your draft", "Submit for approval"],
+    limits: ["You cannot approve or activate your own policy.", "Active policies are immutable; write a new version."],
+  },
+  POLICY_APPROVER: {
+    duties: ["Check submitted policy versions against the pool's rules and approve or return them."],
+    actions: ["Approve a submitted version", "Return it to the author"],
+    limits: ["You never approve a version you wrote.", "Approval does not activate it; a pool admin does."],
+  },
+  POOL_ADMIN: {
+    duties: ["Assign reviewers to claims and appeals.", "Activate approved policies.",
+             "Keep the reserve funded and watch the ledger."],
+    actions: ["Assign or reassign reviewers", "Activate a policy version", "Replenish the reserve",
+              "View all claims, the ledger and the audit log"],
+    limits: ["You cannot decide claims unless you also hold a reviewer role.",
+             "Settlement is done by the ledger service, not by a person."],
+  },
+  PROVIDER_ORG_OWNER: {
+    duties: ["Own the provider organisation: its members, roles and integrations with Secure Token projects."],
+    actions: ["Grant and remove provider roles", "Approve project integrations", "Full read access"],
+    limits: ["Role changes and integrations are audited.", "Same separation-of-duty rules apply if you also review."],
+  },
+  POOL_AUDITOR: {
+    duties: ["Independently check claims, policies, the ledger and the audit trail."],
+    actions: ["Read everything", "Export the audit log"],
+    limits: ["Read-only: you cannot change any claim, policy or ledger entry."],
+  },
+};
+
+function RoleGuidePanel({ role }: { role: string }) {
+  const guide = ROLE_GUIDE[role];
+  if (!guide) return null;
+  return (
+    <details className="drawer-section role-guide" open>
+      <summary><strong>Your responsibilities as {role.replace(/_/g, " ").toLowerCase()}</strong></summary>
+      <div className="role-guide-grid">
+        <div><h4>You are responsible for</h4><ul>{guide.duties.map((d) => <li key={d}>{d}</li>)}</ul></div>
+        <div><h4>You can</h4><ul>{guide.actions.map((d) => <li key={d}>{d}</li>)}</ul></div>
+        <div><h4>You cannot</h4><ul>{guide.limits.map((d) => <li key={d}>{d}</li>)}</ul></div>
+      </div>
+    </details>
+  );
+}
 
 /** External provider portal (child 16 §D). Every rule is enforced server-side; the UI only reflects it. */
 export function ProviderPortal() {
@@ -103,18 +203,33 @@ type WorkspaceProps = {
 };
 
 function ProviderWorkspace({ me, banner, setBanner, notify, fail, onSignOut }: WorkspaceProps) {
-  const has = (...roles: string[]) => roles.some((r) => me.roles.includes(r));
-  const tabs: { key: Tab; label: string; visible: boolean }[] = [
-    { key: "claims", label: "Claims", visible: true },
-    { key: "policies", label: "Policies", visible: has("POLICY_AUTHOR", "POLICY_APPROVER", "POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR") },
-    { key: "ledger", label: "Ledger", visible: has(...OVERSIGHT) },
-    { key: "audit", label: "Audit", visible: has(...OVERSIGHT) },
-  ];
-  const [tab, setTab] = useState<Tab>("claims");
+  const workspaceRoles = me.roles.filter((r) => r in PROVIDER_WORKSPACES);
+  const [activeRole, setActiveRole] = useState<string>(workspaceRoles[0] ?? "");
+  const workspace = PROVIDER_WORKSPACES[activeRole];
+  const [requestedTab, setRequestedTab] = useState<Tab | null>(null);
+  const tab: Tab | undefined = workspace?.nav.some((n) => n.tab === requestedTab) ? requestedTab! : workspace?.nav[0]?.tab;
   const [reloadKey, setReloadKey] = useState(0);
+  // Actions follow the workspace you are working in, not every role you hold. The server still enforces each rule.
+  const has = (...roles: string[]) => roles.includes(activeRole);
 
   return (
     <div className="gemini-shell">
+      <aside className="gemini-sidebar" aria-label="Provider navigation">
+        <div className="console-identity">
+          <div className="console-kind">Provider portal</div>
+          <div className="console-name">{workspace?.name ?? "No workspace"}</div>
+        </div>
+        <nav aria-label="Pages">
+          <div className="nav-group">
+            {workspace?.nav.map((n) => (
+              <button key={n.tab} type="button" className={`nav-item${tab === n.tab ? " active" : ""}`}
+                      aria-current={tab === n.tab ? "page" : undefined} onClick={() => setRequestedTab(n.tab)}>
+                {n.label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      </aside>
       <div className="gemini-main">
         <header className="gemini-topbar">
           <div className="topbar-brand">
@@ -124,7 +239,15 @@ function ProviderWorkspace({ me, banner, setBanner, notify, fail, onSignOut }: W
             <span className="badge warn">SIMULATION</span>
           </div>
           <div className="topbar-actions">
-            {me.roles.map((role) => <span key={role} className="badge accent">{role}</span>)}
+            {workspaceRoles.length > 1 ? (
+              <label className="role-switch">
+                <span className="muted-text">Working as</span>
+                <select className="field" aria-label="Working as role" value={activeRole}
+                        onChange={(e) => { setActiveRole(e.target.value); setRequestedTab(null); }}>
+                  {workspaceRoles.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ")}</option>)}
+                </select>
+              </label>
+            ) : <span className="badge accent">{activeRole || "NO ROLE"}</span>}
             <button type="button" className="icon-btn" title="Refresh" aria-label="Refresh" onClick={() => setReloadKey((k) => k + 1)}>
               <RefreshIcon />
             </button>
@@ -139,17 +262,27 @@ function ProviderWorkspace({ me, banner, setBanner, notify, fail, onSignOut }: W
         )}
         <main className="copilot-scroll">
           <div className="copilot-container">
-            <div className="field-row" style={{ gap: "8px", marginBottom: "12px" }}>
-              {tabs.filter((t) => t.visible).map((t) => (
-                <button key={t.key} type="button" className={`field ${tab === t.key ? "btn-primary" : "btn-secondary"}`} onClick={() => setTab(t.key)}>
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            {tab === "claims" && <ClaimsView key={`c${reloadKey}`} me={me} has={has} notify={notify} fail={fail} />}
-            {tab === "policies" && <PoliciesView key={`p${reloadKey}`} has={has} notify={notify} fail={fail} />}
-            {tab === "ledger" && <LedgerView key={`l${reloadKey}`} fail={fail} />}
-            {tab === "audit" && <AuditView key={`a${reloadKey}`} fail={fail} />}
+            {!workspace ? (
+              <div className="drawer-section"><p className="muted-text">Your account has no provider role yet. Ask an organization owner for one.</p></div>
+            ) : (
+              <>
+                <header className="page-header">
+                  <div>
+                    <div className="eyebrow">{workspace.name}</div>
+                    <h1>{workspace.nav.find((n) => n.tab === tab)?.label}</h1>
+                    <p>{workspace.tagline}</p>
+                  </div>
+                </header>
+                <RoleGuidePanel role={activeRole} />
+                {(tab === "claims" || tab === "file") && (
+                  <ClaimsView key={`c${reloadKey}${activeRole}${tab}`} me={me} has={has} notify={notify} fail={fail}
+                              mode={tab === "file" ? "file" : "list"} />
+                )}
+                {tab === "policies" && <PoliciesView key={`p${reloadKey}${activeRole}`} has={has} notify={notify} fail={fail} />}
+                {tab === "ledger" && <LedgerView key={`l${reloadKey}`} fail={fail} />}
+                {tab === "audit" && <AuditView key={`a${reloadKey}`} fail={fail} />}
+              </>
+            )}
           </div>
         </main>
       </div>
@@ -159,9 +292,10 @@ function ProviderWorkspace({ me, banner, setBanner, notify, fail, onSignOut }: W
 
 type ViewProps = { notify: (t: string, e?: boolean) => void; fail: (err: unknown, fallback: string) => void; has: (...r: string[]) => boolean };
 
-function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
+function ClaimsView({ me, has, notify, fail, mode }: ViewProps & { me: Me; mode: "list" | "file" }) {
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
   const [detail, setDetail] = useState<ClaimDetail | null>(null);
+  const tick = useLiveTick();
 
   const load = useCallback(async () => {
     try {
@@ -179,8 +313,15 @@ function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
   }, [fail]);
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
+    void tick;  // statuses, approved and settled amounts change as reviewers and the ledger act
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, tick]);
+  const openId = detail?.claim_id;
+  useEffect(() => {
+    if (!openId || tick === 0) return;
+    const timer = window.setTimeout(() => void open(openId), 0);
+    return () => window.clearTimeout(timer);
+  }, [open, openId, tick]);
 
   const act = async (path: string, body: object, success: string) => {
     try {
@@ -211,11 +352,11 @@ function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
   const list = (s: string | null | undefined) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
   const assignedToMe = detail?.assigned_reviewers?.includes(me.provider_user_id);
   const appealAssigned = detail?.appeal?.assigned_reviewers.includes(me.provider_user_id);
-  const isClaimant = detail && !detail.claimant_id;
+  const isClaimant = has("CLAIMANT") && detail && !detail.claimant_id;
 
   return (
     <>
-      {has("CLAIMANT") && (
+      {mode === "file" && has("CLAIMANT") && (
         <div className="drawer-section">
           <h3>File a claim</h3>
           <p className="muted-text">Use the export id and one-time claim token issued by Secure Token after consent.</p>
@@ -229,29 +370,34 @@ function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
         </div>
       )}
 
+      {mode === "list" && (
       <div className="drawer-section">
         <div className="card-header">
-          <h3>{has(...REVIEWERS) && !has(...OVERSIGHT) ? "My review queue" : "Claims"}</h3>
+          <h3>Claims</h3>
           <span className="badge">{claims.length}</span>
         </div>
         {claims.length === 0 ? <p className="muted-text">No claims visible to you.</p> : (
-          <div className="sub-list">
-            {claims.map((claim) => (
-              <div key={claim.claim_id} className="sub-item" style={{ cursor: "pointer" }} onClick={() => void open(claim.claim_id)}>
-                <div className="card-header">
-                  <span>{claim.claim_id.slice(0, 8)}… {claim.category ? `· ${claim.category}` : ""}</span>
-                  <span className={statusBadgeClass(claim.status)}>{claim.status}</span>
-                </div>
-                <p className="muted-text">
-                  {claim.reason_code ?? ""} · submitted {new Date(claim.submitted_at).toLocaleString()}
-                  {claim.credit_quantity != null ? ` · ${claim.credit_quantity} simulated credits` : ""}
-                  {claim.requires_two_person ? " · two-person review" : ""}
-                </p>
-              </div>
-            ))}
+          <div className="data-table-wrap">
+            <table className="data-table" aria-label="Claims">
+              <thead><tr><th>Claim</th><th>Type</th><th>Status</th><th>Submitted</th><th>Approved</th><th>Settled</th><th>Review</th></tr></thead>
+              <tbody>
+                {claims.map((claim) => (
+                  <tr key={claim.claim_id} className="clickable" onClick={() => void open(claim.claim_id)}>
+                    <td className="cell-primary mono">{claim.claim_id.slice(0, 8)}</td>
+                    <td>{(claim.claim_context?.claim_type ?? claim.category ?? "—").replace(/_/g, " ").toLowerCase()}</td>
+                    <td><span className={statusBadgeClass(claim.status)}>{claim.status}</span></td>
+                    <td>{new Date(claim.submitted_at).toLocaleString()}</td>
+                    <td>{claim.credit_quantity ?? "—"}</td>
+                    <td>{claim.settled_credits ? `${claim.settled_credits.toLocaleString()} credits` : "—"}</td>
+                    <td>{claim.requires_two_person ? "Two-person" : "Single"}{claim.reason_code ? ` · ${claim.reason_code}` : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
+      )}
 
       {detail && (
         <div className="drawer-section">
@@ -259,8 +405,24 @@ function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
             <h3>Claim {detail.claim_id.slice(0, 8)}…</h3>
             <span className={statusBadgeClass(detail.status)}>{detail.status} · v{detail.state_version}</span>
           </div>
+          <dl className="detail-list">
+            <dt>Claim type</dt><dd>{detail.claim_context?.claim_type ?? "—"}</dd>
+            <dt>Claimant&apos;s reason</dt><dd>{detail.claim_context?.reason || "—"}</dd>
+            {detail.claim_context?.note_to_reviewer && <><dt>Note to reviewer</dt><dd>{detail.claim_context.note_to_reviewer}</dd></>}
+            <dt>Evidence sent</dt><dd>{(detail.claim_context?.evidence_categories ?? []).join(", ") || "—"}</dd>
+            <dt>Approved credits</dt><dd>{detail.credit_quantity ?? "Not decided"}</dd>
+            <dt>Settled</dt><dd>{detail.settled_credits ? `${detail.settled_credits.toLocaleString()} credits · reserve paid ${detail.paid_debit} ${detail.settlement_currency ?? ""}` : "Not settled"}</dd>
+          </dl>
+          {detail.ledger && detail.ledger.length > 0 && (
+            <table className="data-table compact" aria-label="Ledger entries">
+              <thead><tr><th>Entry</th><th>Account</th><th>Reserve</th><th>Credits</th><th>When</th></tr></thead>
+              <tbody>{detail.ledger.map((e, i) => (
+                <tr key={i}><td>{e.entry_type}</td><td>{e.account}</td><td>{e.reserve_delta} {e.currency}</td>
+                  <td>{e.credit_delta}</td><td>{new Date(e.created_at).toLocaleString()}</td></tr>))}</tbody>
+            </table>
+          )}
           <p className="muted-text">
-            Reason {detail.reason_code ?? "—"} · deadline {new Date(detail.deadline_at).toLocaleString()}
+            Status reason {detail.reason_code ?? "—"} · deadline {new Date(detail.deadline_at).toLocaleString()}
             {detail.reserve_debit ? ` · reserve debit ${detail.reserve_debit} ${detail.currency ?? ""} (simulated)` : ""}
           </p>
           {detail.score && (
@@ -302,7 +464,7 @@ function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
             </div>
           )}
 
-          {assignedToMe && ["MANUAL_REVIEW", "ESCALATED"].includes(detail.status) && (
+          {has("CLAIM_REVIEWER", "SENIOR_REVIEWER") && assignedToMe && ["MANUAL_REVIEW", "ESCALATED"].includes(detail.status) && (
             <form className="inline-form" onSubmit={(event) => {
               event.preventDefault();
               const form = new FormData(event.currentTarget);
@@ -377,7 +539,7 @@ function ClaimsView({ me, has, notify, fail }: ViewProps & { me: Me }) {
                 <span>Appeal {detail.appeal.appeal_id.slice(0, 8)}…</span>
                 <span className={statusBadgeClass(detail.appeal.status)}>{detail.appeal.status}</span>
               </div>
-              {appealAssigned && ["APPEAL_REVIEW", "ESCALATED"].includes(detail.appeal.status) && (
+              {has("CLAIM_REVIEWER", "SENIOR_REVIEWER") && appealAssigned && ["APPEAL_REVIEW", "ESCALATED"].includes(detail.appeal.status) && (
                 <form className="inline-form" onSubmit={(event) => {
                   event.preventDefault();
                   const form = new FormData(event.currentTarget);
@@ -475,11 +637,12 @@ function PoliciesView({ has, notify, fail }: ViewProps) {
 function LedgerView({ fail }: { fail: ViewProps["fail"] }) {
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [balanced, setBalanced] = useState<boolean | null>(null);
+  const tick = useLiveTick(15000);
   useEffect(() => {
     Promise.all([providerApi<LedgerEntry[]>("/ledger"), providerApi<{ balanced: boolean }>("/reconciliation")])
       .then(([rows, recon]) => { setEntries(rows); setBalanced(recon.balanced); })
-      .catch((err) => fail(err, "Unable to load ledger"));
-  }, [fail]);
+      .catch((err) => { if (tick === 0) fail(err, "Unable to load ledger"); });
+  }, [fail, tick]);
   return (
     <div className="drawer-section">
       <div className="card-header">

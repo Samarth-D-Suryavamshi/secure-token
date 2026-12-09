@@ -31,7 +31,8 @@ async function request<T>(path: string, options: RequestInit | undefined, csrfCo
     ...options,
     credentials: "same-origin",
     headers: {
-      "Content-Type": "application/json",
+      // FormData (file uploads) sets its own multipart boundary.
+      ...(options?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
       ...(csrf ? { "X-CSRF-Token": csrf } : {}),
       ...extraHeaders,
       ...options?.headers,
@@ -51,11 +52,15 @@ async function request<T>(path: string, options: RequestInit | undefined, csrfCo
     if (response.status === 401) window.dispatchEvent(new CustomEvent("st:unauthorized", { detail: path }));
     throw new ApiError(detail, response.status, code);
   }
+  // Writes change what dashboards show: let open pages refresh now (live.ts).
+  if (UNSAFE.has(method)) setTimeout(() => window.dispatchEvent(new Event("st:data-changed")), 0);
   return response.json() as Promise<T>;
 }
 
-/** Resolves true once the user re-entered their credentials (POST /auth/reauthenticate succeeded). */
-type ReauthHandler = () => Promise<boolean>;
+/** Resolves true once the user re-entered their credentials (POST /auth/reauthenticate succeeded). "MFA" means the
+ *  account must first enroll an authenticator app (MFA_ENROLLMENT_REQUIRED), then re-enter its password. */
+export type StepUpReason = "REAUTH" | "MFA";
+type ReauthHandler = (reason: StepUpReason) => Promise<boolean>;
 let reauthHandler: ReauthHandler | null = null;
 
 /** Installed by the app shell: privileged actions answered with REAUTHENTICATION_REQUIRED prompt for a step-up and
@@ -69,8 +74,17 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   try {
     return await request<T>(path, options, "st_csrf", {});
   } catch (err) {
-    if (err instanceof ApiError && err.code === "REAUTHENTICATION_REQUIRED" && reauthHandler && await reauthHandler()) {
-      return request<T>(path, options, "st_csrf", {});
+    const reason: StepUpReason | null = !(err instanceof ApiError) ? null
+      : err.code === "REAUTHENTICATION_REQUIRED" ? "REAUTH" : err.code === "MFA_ENROLLMENT_REQUIRED" ? "MFA" : null;
+    if (reason && reauthHandler && await reauthHandler(reason)) {
+      try {
+        return await request<T>(path, options, "st_csrf", {});
+      } catch (retryErr) {  // enrolling just now still needs the password step before the action goes through
+        if (retryErr instanceof ApiError && retryErr.code === "REAUTHENTICATION_REQUIRED" && await reauthHandler("REAUTH")) {
+          return request<T>(path, options, "st_csrf", {});
+        }
+        throw retryErr;
+      }
     }
     throw err;
   }

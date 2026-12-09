@@ -1,0 +1,814 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>02 — Team identity, authentication and permissions</title><meta name="data-notion-page-icon" content="🔐"/><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%94%90%3C%2Ftext%3E%3C%2Fsvg%3E"/><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+	/* Paint a complete callout box on every PDF page fragment. */
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* For default-background callouts, render the border outline. */
+.callout.block-color-default_background {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+/*
+ * Toggles and callouts hold arbitrary content, so they can easily be taller
+ * than a page. They must stay breakable: avoiding breaks inside them makes
+ * Chromium push the whole block onto the next page, which leaves the previous
+ * page mostly empty before every long toggle.
+ */
+details,
+aside {
+	margin: 1.25em 0;
+}
+
+/* Keep a toggle's title on the same page as the start of its content. */
+summary {
+	page-break-after: avoid;
+	break-after: avoid;
+}
+
+/*
+ * Toggle headings render as <h1/h2/h3 style="display:inline-block"> inside
+ * <summary>. Without this reset, the heading's margin-top pushes it below the
+ * ::marker (▼), so the triangle and the title appear on separate lines.
+ */
+summary h1,
+summary h2,
+summary h3,
+summary h4 {
+	margin-top: 0;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding-inline: 0.125rem;
+	padding-block: 0.375rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+/*
+ * Render emoji icons using a ::before pseudo-element to keep the glyph
+ * out of the DOM textContent traversal. This avoids double-rendering icons
+ * in callouts and page titles.
+ * NOTE(slim/html-export-pseudo-icons): I can't tagref this because it will
+ * flag as a duplicate tag after codegen.
+ */
+.icon[data-emoji]::before {
+	content: attr(data-emoji);
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	margin-right: 0.4em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+a.bookmark {
+	max-height: none;
+	overflow: hidden;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	min-width: 0;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	min-width: 0;
+	/* Let the text set the card height, not the cover's intrinsic size. */
+	contain: size;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.bookmark-info > .bookmark-href {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab {
+	margin: 1.25em 0;
+	padding-inline: 1rem;
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style><style>@import url('https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/katex-swap.min.css')</style></head><body><article id="43064f7a-9a9f-816f-9141-f088331a82f2" class="page sans" data-notion-page-icon="🔐"><header><div class="page-header-icon undefined"><span class="icon" data-emoji="🔐"></span></div><h1 class="page-title" dir="auto">02 — Team identity, authentication and permissions</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><p id="43064f7a-9a9f-814d-a8a8-c244beda6b1d" class="" dir="auto">Allow multiple members and agents to collaborate on one project without cross-project leakage or privilege escalation.</p><h2 id="43064f7a-9a9f-81d4-98e4-e8c5f4a3e757" class="" dir="auto">FINALIZED principles</h2><p id="43064f7a-9a9f-817f-944b-ef76d720b357" class="" dir="auto">Every action has an actor identity (human, agent, system, tool or provider). Project membership is explicit. Shared project memory is visible only to authorized members/agents. Private user memory is not shared by default. Agent identity is distinct from its initiating human. Reads and writes are permission-checked and audited.</p><h2 id="43064f7a-9a9f-81b2-a803-e95d654f6ff0" class="" dir="auto">Recommended demo roles</h2><ul id="43064f7a-9a9f-8151-9acc-d07e04fc911e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">OWNER: project lifecycle, member management, settings, grant/revoke agent access.</li></ul><ul id="43064f7a-9a9f-81cf-bc98-ff05dce88155" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ADMIN: manage project members/configuration; cannot transfer ownership.</li></ul><ul id="43064f7a-9a9f-81b1-a914-c919488b43c1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">MEMBER: create tasks, approve own requirement baselines, assign permitted agents, review changes.</li></ul><ul id="43064f7a-9a9f-81e8-9c8c-d105ba93583c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">VIEWER: read permitted project artifacts and telemetry only.<br/>Agent capabilities are separately granted and scoped by project/task/tool. Agents cannot invite/remove members, change permissions, accept their own changes, waive security gates or access secrets by default.</li></ul><h2 id="43064f7a-9a9f-8195-9daf-c7ba05d4e50b" class="" dir="auto">Authentication recommendation</h2><p id="43064f7a-9a9f-8175-bc65-c996f6a789ba" class="" dir="auto">For a local team demo: local accounts, Argon2id/bcrypt password hashes, short-lived signed sessions, revocation, HttpOnly/SameSite cookies and CSRF protection when cookie-authenticated mutations are used. Never store plaintext passwords. Decide whether existing OAuth/SSO is already available before building local auth; do not build both without a requirement.</p><h2 id="43064f7a-9a9f-8113-8fc6-ded7a8e5ee20" class="" dir="auto">Required records</h2><ul id="43064f7a-9a9f-8133-bbde-e05425c9c66f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">user_account: id, login/external subject, status, created_at.</li></ul><ul id="43064f7a-9a9f-81bd-9f5a-ca80b5443786" class="bulleted-list" dir="auto"><li style="list-style-type:disc">project_member: project_id, user_id, role, status, invited_by, joined_at, revoked_at; unique project/user.</li></ul><ul id="43064f7a-9a9f-810f-8441-e0663fcaf81e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">project_invitation: project, normalized email, role, token hash, expiry, acceptance/revocation.</li></ul><ul id="43064f7a-9a9f-8138-a393-de51f2699fa7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">agent_identity: agent_id, project_id, role/type, version, status, creator, capabilities.</li></ul><ul id="43064f7a-9a9f-81a7-95da-f6e1fe7739fb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">agent_grant: agent, project, task scope, permission set, grantor, expiry, revocation.</li></ul><ul id="43064f7a-9a9f-81f1-8227-f3e610e230d6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">audit_event: actor type/id, action, entity, project, correlation ID, timestamp, metadata.<br/>Schema v2.0 has user_account, project owner and user-linked task records, but no explicit membership/invitation/agent identity/grant tables. Add these or document an approved alternative.</li></ul><h2 id="43064f7a-9a9f-8110-bc76-d924cb5419be" class="" dir="auto">Authorization sequence</h2><p id="43064f7a-9a9f-81dd-9fc4-e68c78ec2721" class="" dir="auto">Authenticate principal → resolve active project membership → enforce role/resource scope → for agents verify grant, task assignment, tool permission and expiry → filter retrieval and artifacts using same policy → audit allow/deny. Re-check permission when queued work executes, not only when enqueued.</p><h2 id="43064f7a-9a9f-81ec-95df-f6f9e23740f4" class="" dir="auto">Lifecycle</h2><p id="43064f7a-9a9f-814c-93b9-f84c39d52349" class="" dir="auto">Invite → pending → accepted → active. Expired/revoked invitations cannot be reused. Member removal revokes sessions and grants; historical audit remains. Define ownership transfer and last-owner protection.</p><h2 id="43064f7a-9a9f-819f-ac80-c68b540edb4d" class="" dir="auto">Acceptance criteria</h2><ul id="43064f7a-9a9f-8105-96cc-ddc23ae38353" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Multiple members with different roles can join one project.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-810a-a9ae-d5ee4ff01da9" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Viewer cannot mutate, execute or approve.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81e3-b682-e78c453fba64" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Member cannot administer other members.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81ac-a07b-d0e769bc4c43" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Project A cannot retrieve Project B data by ID guessing or search.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-814d-aec0-e9d3b47a2dcd" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Agent cannot exceed grant or call unauthorized tools.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81a3-a0b1-eba2dde20b05" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Revocation takes effect at next safe tool boundary, including queued work.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-8143-8ade-eed5b1cdccf6" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">All actions attribute human/agent/system actor.</span><div class="indented"></div></li></ul><ul id="43064f7a-9a9f-81f3-a1bf-f1e94e7bef37" class="to-do-list" dir="auto"><li><input type="checkbox" class="checkbox checkbox-off" disabled=""/> <span class="to-do-children-unchecked">Private memory is not shared by default.</span><div class="indented"></div></li></ul><h2 id="43064f7a-9a9f-81c9-b455-e61d122754d2" class="" dir="auto">Tests</h2><p id="43064f7a-9a9f-8116-9ffc-f93f365aed25" class="" dir="auto">Cross-project IDOR; expired/reused invite; removed-member session; role escalation; agent grant expiry; agent self-approval; viewer write; permission change during queued execution.</p><h2 id="43064f7a-9a9f-8129-9bbc-d3b9432d66ad" class="" dir="auto">Open decisions</h2><p id="43064f7a-9a9f-8139-bdfc-d39f0e0ce80f" class="" dir="auto">AUTH-01 auth mechanism; AUTH-02 ADMIN approval powers; AUTH-03 invite expiry (recommend 24h); AUTH-04 active-run revocation behavior; AUTH-05 private-memory promotion consent.</p><h2 id="43064f7a-9a9f-81df-bff8-d3da155b6abd" class="" dir="auto">Repository implementation status — 2026-12-08</h2><p id="43064f7a-9a9f-815b-a24b-cd9141c9fba8" class="" dir="auto"><strong>MISSING as an enforced security boundary.</strong> The repository&#x27;s <code>KNOWN_LIMITATIONS.md</code> explicitly states authentication is not implemented and workspace-level authorization is not a security boundary. Existing owner/project checks and <code>actor_user_id</code> request parameters are not proof of authenticated identity. Do not mark team access complete based on those checks.</p><p id="43064f7a-9a9f-8188-8918-ee8b0eee9cbd" class="" dir="auto">Implementation priority: add authenticated principals, project membership/roles, invitation and revocation, then enforce authorization in every project/task/context/tool/claim route and retrieval path. Preserve current owner checks as resource constraints, not as authentication. Cross-project IDOR and forged actor IDs are blocking acceptance tests.</p><h2 id="43064f7a-9a9f-8139-959a-c9b471ecb46d" class="" dir="auto">FINAL AUTHENTICATION AND TEAM ACCESS DECISIONS — BUILD BASELINE</h2><h3 id="43064f7a-9a9f-81be-b848-cde3519981ba" class="" dir="auto">Chosen identity model</h3><ul id="43064f7a-9a9f-81a1-89d2-d3df2028bfdf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A human account is global to this local ST deployment. A project is the collaboration/security boundary.</li></ul><ul id="43064f7a-9a9f-81f4-939e-e1069e2fbd23" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every human action is authenticated from the server-side session. Never trust <code>user_id</code>, <code>actor_user_id</code>, role, project ownership or agent identity supplied in request bodies/query parameters.</li></ul><ul id="43064f7a-9a9f-81fc-94d0-f27bc0960890" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use email as unique login identifier, display name separately. Normalize email before uniqueness checks.</li></ul><ul id="43064f7a-9a9f-8182-bbb5-e714ce330817" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Password storage: Argon2id hash with library-managed parameters and per-password salt. Never store plaintext or reversible passwords.</li></ul><ul id="43064f7a-9a9f-81fb-b32f-efc45e54ad13" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Use opaque random session IDs stored hashed in PostgreSQL; browser receives Secure-in-production, HttpOnly, SameSite=Lax cookie. Rotate session ID after login and privilege changes; expire idle sessions after 12 hours and absolute sessions after 7 days; logout/revocation invalidates server-side session immediately. For local HTTP demo, Secure cookie flag may be configurable only for <a href="http://localhost">localhost</a>.</li></ul><ul id="43064f7a-9a9f-818f-bc4c-de3ef182a601" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Cookie-authenticated state-changing requests require CSRF protection (same-site policy plus CSRF token/origin validation). Rate-limit login and invitation redemption.</li></ul><ul id="43064f7a-9a9f-8197-817d-fa9e8038dfa0" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Password reset is out of first demo scope; owner can deactivate account and user can change password while authenticated. No OAuth/SSO.</li></ul><h3 id="43064f7a-9a9f-8123-97a5-c5548cba9588" class="" dir="auto">Roles and permission matrix</h3><ul id="43064f7a-9a9f-81fb-87c4-f06e918357c4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">OWNER: full project control, transfer ownership, invite/remove members, change roles, approve requirements, approve snapshots, assign agents, view all project artifacts and telemetry, close project.</li></ul><ul id="43064f7a-9a9f-8111-b5cf-d6ab232ed96d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ADMIN: invite/remove MEMBER/VIEWER, configure project and agent grants, approve requirements/snapshots, assign tasks, review outputs. Cannot transfer ownership or remove/change OWNER.</li></ul><ul id="43064f7a-9a9f-8137-b101-e4200764c5cb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">MEMBER: submit/edit own tasks, answer clarifications, approve requirements for tasks they own, approve snapshots for tasks they own, assign granted agents, review/accept outputs, see shared project context and project telemetry.</li></ul><ul id="43064f7a-9a9f-817b-97e3-c560dd8890a8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">VIEWER: read project dashboard, approved requirements, artifacts, execution status, review outcomes and aggregate token reports. Cannot submit tasks, mutate project data, trigger agents or view private member memory.</li></ul><ul id="43064f7a-9a9f-8121-a1d5-d85315a6131c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent is not a human role. It is a machine principal with explicit project grant, role, task scope, tool allowlist and token/time budget. Agent can never grant itself access, manage human membership, approve its own output, waive gates or access secrets.</li></ul><ul id="43064f7a-9a9f-819e-b061-fd1cd35ac7ac" class="bulleted-list" dir="auto"><li style="list-style-type:disc">System/tool/provider actors are distinct audit identities and receive only the permissions needed for their operation.</li></ul><h3 id="43064f7a-9a9f-81a5-983a-d56a937f1b2e" class="" dir="auto">Membership lifecycle</h3><p id="43064f7a-9a9f-816e-a76f-d6ab79cff42b" class="" dir="auto">Project creator becomes OWNER. Invitations are email-bound, single-use, random, stored hashed, expire after 72 hours and carry one selected role (ADMIN/MEMBER/VIEWER; never OWNER). Invitee must register/login with the matching email. OWNER/ADMIN may revoke pending invitation. Removing a member immediately revokes active sessions for that project and future API/websocket access; preserve their historical actor IDs and audit events. Reassign their open tasks before deletion; do not cascade-delete authored work.<br/>Ownership transfer requires current OWNER re-authentication and explicit confirmation; the new owner must already be an active member. One active OWNER per project.</p><h3 id="43064f7a-9a9f-813b-b977-ec1b63d47a12" class="" dir="auto">Authorization implementation rules</h3><ul id="43064f7a-9a9f-8101-aeb5-f12b5a992fdb" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Add project_membership(user_id, project_id, role, status, invited_by, joined_at, revoked_at); unique active membership per user/project.</li></ul><ul id="43064f7a-9a9f-8119-b350-f8f21df08e16" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Add user_session(session_id_hash, user_id, created_at, last_seen_at, idle_expires_at, absolute_expires_at, revoked_at, client_label).</li></ul><ul id="43064f7a-9a9f-8109-bc40-d560ba033536" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Add project_invitation(invitation_id, project_id, email_normalized, role, token_hash, expires_at, accepted_at, revoked_at, invited_by).</li></ul><ul id="43064f7a-9a9f-81fe-a563-fd79aee7fda4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent grant includes project_id, agent_id, capability set, allowed_tools, task_scope, granted_by, expiry/revocation and budget.</li></ul><ul id="43064f7a-9a9f-81c7-a7ea-da57ce398911" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Centralize <code>require_authenticated_user</code>, <code>require_project_role</code>, <code>require_task_access</code>, <code>require_agent_grant</code>. Enforce in every route and service, not only UI.</li></ul><ul id="43064f7a-9a9f-8138-8713-c5dcf197d7ff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Every resource lookup must scope by authorized project before returning existence/details. Prevent IDOR by testing cross-project IDs.</li></ul><ul id="43064f7a-9a9f-8102-8b5c-fa5467f0646d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">All reads of private memory, artifacts, model-call details and claim evidence enforce the same ACL.</li></ul><ul id="43064f7a-9a9f-8124-99c5-d1135dd801d9" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never expose secrets in tool output, context retrieval, logs, snapshots or agent handoffs. Use a separate secret store/env injection boundary; secrets are unavailable to agents by default.</li></ul><h3 id="43064f7a-9a9f-81fc-ab3e-f3c6fc7d3ed8" class="" dir="auto">Required audit events</h3><p id="43064f7a-9a9f-8123-9f90-c8b7d3362f41" class="" dir="auto">AUTH_LOGIN_SUCCEEDED/FAILED, AUTH_LOGOUT, SESSION_REVOKED, INVITE_CREATED/ACCEPTED/REVOKED/EXPIRED, MEMBER_ROLE_CHANGED/REMOVED, OWNERSHIP_TRANSFERRED, AGENT_GRANT_CREATED/REVOKED, ACCESS_DENIED. Record actor, project, target, timestamp, request/correlation ID and outcome; do not record credentials or raw invitation/session tokens.</p><h3 id="43064f7a-9a9f-81be-b487-c0e807a81b3b" class="" dir="auto">API decisions</h3><p id="43064f7a-9a9f-8129-ad4c-d22e0cd4a153" class="" dir="auto">Add <code>POST /api/auth/register</code>, <code>POST /api/auth/login</code>, <code>POST /api/auth/logout</code>, <code>GET /api/auth/me</code>, <code>GET /api/projects/{id}/members</code>, <code>POST /api/projects/{id}/invitations</code>, <code>POST /api/invitations/accept</code>, <code>PATCH /api/projects/{id}/members/{user_id}</code>, <code>DELETE /api/projects/{id}/members/{user_id}</code>, and agent-grant create/list/revoke routes. Derive actor from session; remove actor IDs from public trust boundary. Update existing APIs to require authenticated membership.</p><h3 id="43064f7a-9a9f-81c7-8c61-f4975414723b" class="" dir="auto">Acceptance tests</h3><ul id="43064f7a-9a9f-816d-8153-e0997263efe3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Anonymous requests cannot read or mutate any project/task/requirement/snapshot/context/tool/claim route except health and login/register.</li></ul><ul id="43064f7a-9a9f-8117-a90b-e808c6de55e4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Member A cannot read/write Member B&#x27;s private memory.</li></ul><ul id="43064f7a-9a9f-81ca-b808-d1adb52973aa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Project A member cannot access Project B resource by guessed UUID, including files and telemetry.</li></ul><ul id="43064f7a-9a9f-8194-bf9e-de996bcbbaaf" class="bulleted-list" dir="auto"><li style="list-style-type:disc">VIEWER cannot mutate or execute.</li></ul><ul id="43064f7a-9a9f-813c-90cf-c975cd479609" class="bulleted-list" dir="auto"><li style="list-style-type:disc">MEMBER cannot manage membership or elevate role.</li></ul><ul id="43064f7a-9a9f-81e1-ae97-eefb59e6b089" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ADMIN cannot transfer/remove OWNER.</li></ul><ul id="43064f7a-9a9f-8173-9ce0-d3236eb95483" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent cannot self-approve, alter grants, invite users or read another project&#x27;s context.</li></ul><ul id="43064f7a-9a9f-8135-821b-dfc609e9b301" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Revoked member/session/agent grant is denied on next request.</li></ul><ul id="43064f7a-9a9f-81fd-a60c-e5e96d5a1771" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Invitation is email-bound, single-use, expiry-checked and token hash only stored.</li></ul><ul id="43064f7a-9a9f-81c0-a743-edb203e4c4b6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Audit history survives member removal.</li></ul><h2 id="43064f7a-9a9f-810e-bea4-d369585461d4" class="" dir="auto">FINAL AUTHENTICATION, RBAC AND DASHBOARD CONTRACT — ATOMIC BUILD RULES</h2><h3 id="43064f7a-9a9f-81f5-b1b4-f4db3eced9a2" class="" dir="auto">Identity model — no shared accounts</h3><ul id="43064f7a-9a9f-81ec-a976-ed2e591ee1f8" class="bulleted-list" dir="auto"><li style="list-style-type:disc">One human = one user_account. Shared/team logins are prohibited. A display name is not an identity and cannot authorize a request.</li></ul><ul id="43064f7a-9a9f-8140-a16a-e0f2feb21e60" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Registration is invite-only. There is no public sign-up endpoint in the demo.</li></ul><ul id="43064f7a-9a9f-8172-aa1c-fbd7990211d7" class="bulleted-list" dir="auto"><li style="list-style-type:disc">A user may belong to many projects and hold a different role in each project. Role is stored on project_membership, never trusted from user_account or client state.</li></ul><ul id="43064f7a-9a9f-81bb-a111-f2d007304c02" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Authentication answers &quot;who are you?&quot;. Membership/RBAC answers &quot;what can you do in this project?&quot;. Task assignment answers &quot;which task may you operate on?&quot;. These are three separate checks.</li></ul><ul id="43064f7a-9a9f-81ce-aaa9-d93c19294393" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent identity is not a human account. Agents do not use browser login, do not own sessions and cannot impersonate the initiating member.</li></ul><h3 id="43064f7a-9a9f-81aa-8856-f1edc69d26b1" class="" dir="auto">Login and session protocol</h3><ul id="43064f7a-9a9f-811b-91f0-fd2f344a6efc" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Password hashing: Argon2id, parameters minimum memory=64 MiB, iterations=3, parallelism=1; store algorithm and parameters with encoded hash. Rehash on login when parameters increase.</li></ul><ul id="43064f7a-9a9f-8103-81d4-f31c7e2c5d5c" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Password policy: minimum 12 characters, maximum 128 characters; accept passphrases and spaces; no arbitrary composition rules; reject known breached/common passwords using a local denylist. Never log password input.</li></ul><ul id="43064f7a-9a9f-81ad-8aa9-e7eda075de42" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Login: normalize email (trim + lowercase); return the same generic error for unknown email, wrong password, disabled account and invalid invitation state.</li></ul><ul id="43064f7a-9a9f-81c3-9e89-df9a878a8982" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Rate limit: 5 failed attempts per normalized account + source IP prefix within 15 minutes; then 15-minute lock. Also apply IP-level throttling to prevent account enumeration. A successful login clears that account&#x27;s failure counter.</li></ul><ul id="43064f7a-9a9f-812b-a67c-ef081e743dff" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Sessions: opaque 256-bit random bearer token; store only SHA-256 token hash. Cookie is HttpOnly, Secure in HTTPS, SameSite=Lax, Path=/, no Domain. Rotate session on login, privilege elevation, password change and reauthentication.</li></ul><ul id="43064f7a-9a9f-818d-9603-d9e7435d3cca" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Session expiry: 30-minute idle timeout and 12-hour absolute timeout. Both enforced server-side on every authenticated request. Logout revokes the current session immediately. Password reset/account suspension revokes all sessions.</li></ul><ul id="43064f7a-9a9f-816b-8c86-ec1394df3a4e" class="bulleted-list" dir="auto"><li style="list-style-type:disc">CSRF: synchronizer token bound to session for all cookie-authenticated state-changing requests; verify Origin/Host and CSRF token. GET/HEAD/OPTIONS never mutate state.</li></ul><ul id="43064f7a-9a9f-811e-b0c6-d7b74b4b7658" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Password change requires current password. OWNER/ADMIN membership or grant changes require password reauthentication within the previous 5 minutes; OWNER and ADMIN must enroll TOTP before privileged settings/actions.</li></ul><ul id="43064f7a-9a9f-8106-a7c3-ea99b20d0cbe" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Invitation: inviter creates an email-bound, single-use, random token with 48-hour expiry. Store only token hash. Acceptance requires authenticated account email to match invite. Invite can be revoked before acceptance. No role supplied by invitee.</li></ul><ul id="43064f7a-9a9f-81c6-bc33-cf68745f3d20" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Password recovery: no unauthenticated account-enumeration endpoint. For demo, OWNER/ADMIN may issue a one-time reset invitation; token is single-use, 30-minute expiry and invalidates all prior sessions. A user may change their own password after authenticating.</li></ul><ul id="43064f7a-9a9f-81e4-9832-dc605a0b8d89" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Account states: INVITED cannot log in; ACTIVE can authenticate; LOCKED is temporary rate-limit state; SUSPENDED is admin/owner controlled and immediately revokes sessions; CLOSED is terminal and cannot be reactivated without owner/admin support workflow.</li></ul><h3 id="43064f7a-9a9f-8114-a58e-e36105536d30" class="" dir="auto">Authorization algorithm — execute on every request</h3><ol type="1" id="43064f7a-9a9f-81aa-899e-c07eec420a14" class="numbered-list" start="1" dir="auto"><li>Validate session token hash, expiry, revocation and account status.</li></ol><ol type="1" id="43064f7a-9a9f-81c7-ba25-fcd07f7f9edf" class="numbered-list" start="2" dir="auto"><li>Resolve requested project from route/resource, never from a client-supplied role.</li></ol><ol type="1" id="43064f7a-9a9f-81ac-a5df-c91e6953cb8d" class="numbered-list" start="3" dir="auto"><li>Load ACTIVE project_membership for authenticated user and requested project.</li></ol><ol type="1" id="43064f7a-9a9f-81a6-81ed-c94623b44f86" class="numbered-list" start="4" dir="auto"><li>Resolve resource&#x27;s project_id through trusted DB relationships; reject if it differs.</li></ol><ol type="1" id="43064f7a-9a9f-8149-a1e0-f5ddd149a446" class="numbered-list" start="5" dir="auto"><li>Check action permission against role matrix and resource state.</li></ol><ol type="1" id="43064f7a-9a9f-8188-8eca-e7ce90c4f37a" class="numbered-list" start="6" dir="auto"><li>For agent/tool operations, separately validate agent_grant, task scope, tool allowlist, path scope, expiry, grant_version and remaining budgets.</li></ol><ol type="1" id="43064f7a-9a9f-819d-b99f-e2888fbab160" class="numbered-list" start="7" dir="auto"><li>Execute within transaction after setting transaction-local RLS actor/project context.</li></ol><ol type="1" id="43064f7a-9a9f-8129-88e3-c9123498a826" class="numbered-list" start="8" dir="auto"><li>Append audit/security event for sensitive reads/writes, denials, membership changes and agent grant changes.</li></ol><ol type="1" id="43064f7a-9a9f-81b8-b62c-d2708ff49377" class="numbered-list" start="9" dir="auto"><li>Return 404 for resources outside user&#x27;s project scope to avoid confirming their existence; return 403 only for known in-scope resources with insufficient role.</li></ol><ol type="1" id="43064f7a-9a9f-814c-be11-d4f866fedc46" class="numbered-list numbered-list-digits-2" start="10" dir="auto"><li>Re-check authorization inside background workers immediately before each protected operation; queued authorization is not permanent authorization.</li></ol><h3 id="43064f7a-9a9f-819f-ad59-dbc6fa406b29" class="" dir="auto">Strict role matrix</h3><table id="43064f7a-9a9f-81a9-8f36-f36007dc353b" class="simple-table" dir="ltr"><thead class="simple-table-header"><tr id="43064f7a-9a9f-81b0-9a3b-f9a854753f28" dir="ltr"><th id="g`MM" class="simple-table-header-color simple-table-header">Capability</th><th id="m[r:" class="simple-table-header-color simple-table-header">OWNER</th><th id="&gt;l@^" class="simple-table-header-color simple-table-header">ADMIN</th><th id="\P@k" class="simple-table-header-color simple-table-header">MEMBER</th><th id="p&lt;W_" class="simple-table-header-color simple-table-header">VIEWER</th></tr></thead><tbody><tr id="43064f7a-9a9f-8134-b4bf-f961b8ea24fe" dir="ltr"><td id="g`MM" class="">Read project overview and shared project docs</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes</td><td id="p&lt;W_" class="">Yes, redacted</td></tr><tr id="43064f7a-9a9f-81fa-b499-e2e650965123" dir="ltr"><td id="g`MM" class="">Read source code/diffs</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes</td><td id="p&lt;W_" class="">Read-only, no secret/config files</td></tr><tr id="43064f7a-9a9f-8162-a152-ef54b84f936a" dir="ltr"><td id="g`MM" class="">Create task/intake</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-81fc-bc3e-dc4827e40835" dir="ltr"><td id="g`MM" class="">Edit own draft task/requirements</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-8192-b242-f4303411f994" dir="ltr"><td id="g`MM" class="">Edit another member&#x27;s draft</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">No; request changes/comment</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-814a-a50c-dbc0c4ab5722" dir="ltr"><td id="g`MM" class="">Approve R2 requirement</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes for own submitted task</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-818d-a4e1-f01151c62410" dir="ltr"><td id="g`MM" class="">Approve own code changes</td><td id="m[r:" class="">No</td><td id="&gt;l@^" class="">No</td><td id="\P@k" class="">No</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-819b-bd3a-ff8ebfc703a9" dir="ltr"><td id="g`MM" class="">Review another actor&#x27;s code changes</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes if assigned reviewer and not author</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-816b-96c1-e7c8be042c3c" dir="ltr"><td id="g`MM" class="">Request changes/reject review</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Yes if reviewer</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-81ca-9cee-c7fb09d46051" dir="ltr"><td id="g`MM" class="">Assign/reassign execution tasks</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Assign permitted agents to own task; cannot reassign human owner</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-8160-b5e8-d172559d93a8" dir="ltr"><td id="g`MM" class="">Create/revoke agent grants</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">No; may request agent run from approved role set</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-8165-b6f6-f6a231cf58b9" dir="ltr"><td id="g`MM" class="">View member list and roles</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Names/roles only</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-814b-b0d3-c59a5ae373f9" dir="ltr"><td id="g`MM" class="">Invite/remove/change human role</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes except OWNER</td><td id="\P@k" class="">No</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-8157-9396-e22f6b7dd2ca" dir="ltr"><td id="g`MM" class="">Promote to OWNER/transfer ownership</td><td id="m[r:" class="">Yes, with explicit transfer confirmation</td><td id="&gt;l@^" class="">No</td><td id="\P@k" class="">No</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-815f-ab3b-e493afac1e3c" dir="ltr"><td id="g`MM" class="">Change repository/provider/security settings</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">No</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-81ba-8251-c8ae4d7ae59c" dir="ltr"><td id="g`MM" class="">View full token telemetry</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes</td><td id="\P@k" class="">Own task + project aggregate; no other users&#x27; private prompt bodies</td><td id="p&lt;W_" class="">Redacted aggregate only</td></tr><tr id="43064f7a-9a9f-810c-a611-e9a4d56d0833" dir="ltr"><td id="g`MM" class="">View security/audit events</td><td id="m[r:" class="">Full</td><td id="&gt;l@^" class="">Project admin events, no credential/session secrets</td><td id="\P@k" class="">Own access events only</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-817d-8342-f3e0583e42d1" dir="ltr"><td id="g`MM" class="">Export project data</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Yes, scoped export</td><td id="\P@k" class="">Own task artifacts only</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-81d1-919e-dcc0415e7ef1" dir="ltr"><td id="g`MM" class="">Archive project</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Request only</td><td id="\P@k" class="">No</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-8130-a483-e819952e6316" dir="ltr"><td id="g`MM" class="">Delete/purge project</td><td id="m[r:" class="">Yes, two-step confirmation</td><td id="&gt;l@^" class="">No</td><td id="\P@k" class="">No</td><td id="p&lt;W_" class="">No</td></tr><tr id="43064f7a-9a9f-81b2-9ee0-ddab777f212c" dir="ltr"><td id="g`MM" class="">Manage Pool policy/reserve/settlement</td><td id="m[r:" class="">Yes</td><td id="&gt;l@^" class="">Assigned Pool operator only</td><td id="\P@k" class="">Claim own tasks</td><td id="p&lt;W_" class="">No</td></tr></tbody></table><p id="43064f7a-9a9f-81c0-81c2-c741b802bdd7" class="" dir="auto">Rules: OWNER cannot be removed by ADMIN. ADMIN cannot change OWNER role, transfer ownership, purge project or grant another ADMIN higher than own authority. At least one OWNER always remains. OWNER transfer is one transaction requiring reauthentication and acceptance by recipient. Demotion/removal of the last OWNER is rejected at DB/service layer.</p><h3 id="43064f7a-9a9f-8103-ac68-d596499662f7" class="" dir="auto">Agent permission matrix</h3><ul id="43064f7a-9a9f-81fa-baac-e8ef82004382" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent permissions are capabilities, not roles. Default grant is task-scoped and expires when task completes or after 2 hours, whichever comes first.</li></ul><ul id="43064f7a-9a9f-81b4-95b1-c8b84192d318" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Default tools: read_file, list_directory, search_code, inspect_diff. Mutations require IMPLEMENTER role plus explicit create_file/modify_file/apply_patch grant.</li></ul><ul id="43064f7a-9a9f-8190-b938-c0c18cb64605" class="bulleted-list" dir="auto"><li style="list-style-type:disc">run_command and run_tests require task-level allowlist and sandbox. No shell/network arbitrary command.</li></ul><ul id="43064f7a-9a9f-819c-bc06-c75431ceec99" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent cannot invite/remove members, alter RBAC, change requirements/ACs, approve snapshots, accept its own output, waive gates, read private memory, access raw credentials, change model provider secrets, or settle Pool.</li></ul><ul id="43064f7a-9a9f-8101-a79e-e22a949d0b2d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Revocation invalidates grant_version immediately; the next model call/tool call fails before execution. In-flight process is asked to stop at checkpoint and workspace lease is quarantined until recovery.</li></ul><h3 id="43064f7a-9a9f-817c-b700-cf12c62526f7" class="" dir="auto">Dashboard routing — role is resolved server-side</h3><ul id="43064f7a-9a9f-8116-bc00-c6eabd62e6f6" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Post-login route is a project selector listing only active memberships. If exactly one project, open its role-resolved home; if multiple, require project selection.</li></ul><ul id="43064f7a-9a9f-8122-950a-cd8a02a5a647" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Never expose a role dropdown or allow the browser to select dashboard type. API returns effective role and allowed navigation after server membership resolution.</li></ul><ul id="43064f7a-9a9f-818a-8ed0-cd6f16aaea92" class="bulleted-list" dir="auto"><li style="list-style-type:disc">OWNER: <code>/p/{project}/owner</code> — project health, members/roles, invitations, agent grants, provider config, audit/security events, all usage aggregates, budget, tasks, approvals, data export/archive.</li></ul><ul id="43064f7a-9a9f-81f6-bfdb-c70e3938ba00" class="bulleted-list" dir="auto"><li style="list-style-type:disc">ADMIN: <code>/p/{project}/admin</code> — team operations, tasks, agent assignment, reviews, usage, repository/provider settings and project audit; no ownership transfer or purge.</li></ul><ul id="43064f7a-9a9f-811e-98bb-dfa07fdb5a8b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">MEMBER: <code>/p/{project}/work</code> — assigned/created tasks, intake, requirement review, agent activity for own tasks, review queue assigned to them, diffs, tests, own/project token metrics.</li></ul><ul id="43064f7a-9a9f-818b-916a-ec0510cf9177" class="bulleted-list" dir="auto"><li style="list-style-type:disc">VIEWER: <code>/p/{project}/read</code> — project status, approved docs, sanitized task outcomes, approved diffs and aggregate usage; no raw prompts, source secrets, agent grants or mutation controls.</li></ul><ul id="43064f7a-9a9f-8116-8159-f58697a6a07b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Agent operations are not a human dashboard. Agent state is shown in OWNER/ADMIN and relevant MEMBER task views; the agent itself receives API/task-scoped data only.</li></ul><ul id="43064f7a-9a9f-8100-b826-fe7f067b891b" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Deep links always re-run authorization. Hiding a navigation item is not authorization.</li></ul><ul id="43064f7a-9a9f-813e-b7e1-da6b23c7dc90" class="bulleted-list" dir="auto"><li style="list-style-type:disc">If membership is revoked while a dashboard is open, next API request returns 404/401 as appropriate, websocket/SSE subscriptions close, cached project data is cleared and user returns to project selector.</li></ul><ul id="43064f7a-9a9f-81b4-991f-eec11388f5d4" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Switching projects clears client-side project cache and refetches all data; no cross-project query cache reuse.</li></ul><h3 id="43064f7a-9a9f-8157-8582-dae4da47d881" class="" dir="auto">Required auth/RBAC tests</h3><ul id="43064f7a-9a9f-81ca-b2bc-f73cd74ebffa" class="bulleted-list" dir="auto"><li style="list-style-type:disc">IDOR tests for every resource type with guessed UUIDs across two projects.</li></ul><ul id="43064f7a-9a9f-81a7-b35a-ee25322cd929" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Direct API call as VIEWER to every write endpoint is denied.</li></ul><ul id="43064f7a-9a9f-8150-9ee6-e973e429ed40" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Role change is effective on next request without re-login.</li></ul><ul id="43064f7a-9a9f-8191-bd2e-eee11aae5764" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Suspended user session, revoked invite and revoked agent grant fail immediately.</li></ul><ul id="43064f7a-9a9f-8103-9f65-f4d45935e11d" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Concurrent owner transfer cannot leave zero or two owners.</li></ul><ul id="43064f7a-9a9f-8136-93a3-d3d63f2527e1" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Cross-project FK insertion is rejected.</li></ul><ul id="43064f7a-9a9f-8168-b7d5-c0f724433aa3" class="bulleted-list" dir="auto"><li style="list-style-type:disc">RLS test uses same pooled DB connection sequentially for Project A then B and proves no session context leak.</li></ul><ul id="43064f7a-9a9f-8109-9362-edd73a82e56f" class="bulleted-list" dir="auto"><li style="list-style-type:disc">Dashboard route and API permissions agree; client-side route manipulation never grants access.</li></ul><h2 id="43064f7a-9a9f-813c-8dea-d170a92a6777" class="" dir="auto">INTEGRATED AUTHORIZATION CONTRACT — 2026-12-08</h2><h3 id="43064f7a-9a9f-8177-bcab-c835beea3d9b" class="" dir="auto">Enforcement architecture</h3><p id="43064f7a-9a9f-8104-b9d8-d260f5a7ec1f" class="" dir="auto">Authentication establishes the human session; authorization is resolved server-side for every request and every worker/tool boundary. The client route map is presentation only. The authoritative policy inputs are user status, active session, project membership role, resource ownership/scope, agent grant, task assignment, tool allowlist and current policy version.</p><h3 id="43064f7a-9a9f-81cd-aeda-d94fd0dd5599" class="" dir="auto">Required enforcement points</h3><ol type="1" id="43064f7a-9a9f-8109-afec-d6a626030c92" class="numbered-list" start="1" dir="auto"><li>HTTP/API dependency: resolve session, user status, project membership and resource scope.</li></ol><ol type="1" id="43064f7a-9a9f-811a-a752-ee5c9dd8bad2" class="numbered-list" start="2" dir="auto"><li>Service layer: enforce domain policy again for consequential operations; never trust caller-supplied actor/project/role fields.</li></ol><ol type="1" id="43064f7a-9a9f-8176-be1e-c01c137e364e" class="numbered-list" start="3" dir="auto"><li>Worker claim: revalidate task, project, agent grant, role/capability, snapshot and budget before claim and before each external model/tool operation.</li></ol><ol type="1" id="43064f7a-9a9f-8133-b046-e6a28595cebd" class="numbered-list" start="4" dir="auto"><li>Artifact store: project-scoped path resolution; reject traversal, symlinks escaping workspace, cross-project object references and unapproved write paths.</li></ol><ol type="1" id="43064f7a-9a9f-813d-81f9-d4a437101c83" class="numbered-list" start="5" dir="auto"><li>Database: project_id on every project-owned row, composite project-scoped foreign keys where applicable, transaction-local RLS context, and explicit reset of context on pooled connection reuse.</li></ol><ol type="1" id="43064f7a-9a9f-8139-8987-fc1bc97c2dc9" class="numbered-list" start="6" dir="auto"><li>Realtime channels: authorize subscription and re-check on membership/grant revocation; close stream and clear client cache.</li></ol><h3 id="43064f7a-9a9f-81c1-87c9-e9113f3e9bce" class="" dir="auto">Authorization decision order</h3><p id="43064f7a-9a9f-81e6-bdae-d3321590c888" class="" dir="auto">Deny if identity/session is invalid or revoked; then deny if project membership is absent/inactive; then check role permission; then resource project/owner scope; then agent grant and task scope; then tool/path capability; then data-class/provider policy. A later allow cannot override an earlier deny.</p><h3 id="43064f7a-9a9f-81df-8083-d32047500d59" class="" dir="auto">Agent security invariants</h3><p id="43064f7a-9a9f-81b2-bbfb-d99dae5fa5e3" class="" dir="auto">Agent identity is distinct from initiating human. Agent grants are least-privilege, project-scoped, task-scoped, time-bounded/revocable and versioned. Revocation blocks the next model/tool call and triggers checkpointed stop. Agents cannot approve requirements, snapshots, their own outputs, waive security gates, alter budgets or mint grants.</p><h3 id="43064f7a-9a9f-81cd-b6bd-f482e8f8bab4" class="" dir="auto">Mandatory test matrix</h3><p id="43064f7a-9a9f-81a3-9864-f708a0ee5b8c" class="" dir="auto">Test each role against every read/write endpoint; cross-project guessed IDs; direct route/API bypass; stale cached role; session revocation; grant revocation during run; path traversal/symlink; cross-project FK; RLS pooled connection reuse; websocket revocation; artifact download URL scope; owner-transfer concurrency. Any cross-project disclosure is a release blocker.</p><h2 id="43064f7a-9a9f-810d-ae6e-f834936ba156" class="" dir="auto">Provider identity separation — synchronized 2026-12-08</h2><p id="43064f7a-9a9f-816e-b9d8-e6c815ae45fb" class="" dir="auto">Core human accounts, project memberships and agent grants do not authorize provider operations. Provider organizations, provider users, provider memberships, provider sessions, role grants and provider service identities are a separate security domain with separate authentication/session handling and tenant context. No shared session cookies, implicit email-based role inheritance or Core role inheritance.</p><p id="43064f7a-9a9f-81ee-9bf1-fb5408f0f135" class="" dir="auto">Use <a href="16%20%E2%80%94%20External%20Insurance%20Provider%20integration,%20RBAC%2043064f7a9a9f81b9bc1dc03bc341f23b.html">Child 16 — authoritative provider and claim contract</a> for provider roles, tenant RLS, policy author/approver separation, claimant/reviewer separation and service identities. Existing Core OWNER/ADMIN/MEMBER/VIEWER and agent-capability rules on this page remain valid only inside Core. Enforce provider permissions server-side on every request and worker operation.</p></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

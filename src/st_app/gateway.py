@@ -15,14 +15,17 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Protocol
 
 import httpx
 from sqlalchemy.orm import Session
 
+from .cancellation import RunCancelled, current_check
 from .database import SessionLocal
 from .models import ModelCall, TokenUsageSnapshot, utcnow
 from .providers import ADAPTERS, ProviderAdapter
@@ -80,12 +83,15 @@ class CallRequest:
     prompt_template_version: str | None = None
     idempotency_key: str | None = None
     pinned_model_key: str | None = None
+    preferred_model_keys: list[str] = field(default_factory=list)
     response_schema: dict | None = None
     temperature: float | None = None
     validator: Callable[[str], bool] | None = None
     # each hook receives the routed locality (CENTRAL/LOCAL) so grants can enforce allowed model classes
     preflight: list[Callable[[str], None]] = field(default_factory=list)
     budget: Budget | None = None
+    # Stop button: polled while the provider call is in flight; None means the current API run's check, if any.
+    cancel_check: Callable[[], bool] | None = None
 
 
 @dataclass
@@ -159,7 +165,8 @@ class ProviderGateway:
                     project_id=req.project_id, stage=req.stage, task_class=req.task_class,
                     risk_class=req.risk_class, data_class=req.data_class, capabilities=req.capabilities,
                     required_context_tokens=est_in, max_output_tokens=req.max_output_tokens,
-                    task_id=req.task_id, execution_id=req.execution_id, pinned_model_key=req.pinned_model_key),
+                    task_id=req.task_id, execution_id=req.execution_id, pinned_model_key=req.pinned_model_key,
+                    preferred_model_keys=list(req.preferred_model_keys)),
                     fallback_from=db.get(RouteDecision, fallback_from.route_decision_id) if fallback_from else None,
                     fallback_reason=fallback_reason)
             except RoutingError as exc:
@@ -210,7 +217,33 @@ class ProviderGateway:
         return usage
 
     # ------------------------------------------------------------------ public API
+    @staticmethod
+    def _infer_stoppable(infer: Callable[[], dict], cancel_check: Callable[[], bool] | None) -> dict:
+        """Run the provider call; if the user stops the run, stop waiting at once and abandon the call."""
+        if cancel_check is None:
+            return infer()
+        box: dict = {}
+
+        def run() -> None:
+            try:
+                box["value"] = infer()
+            except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread below
+                box["error"] = exc
+
+        worker = threading.Thread(target=run, name="st-model-call", daemon=True)
+        worker.start()
+        while worker.is_alive():
+            worker.join(0.25)
+            if worker.is_alive() and cancel_check():
+                raise RunCancelled("stopped by the user")
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
     def call(self, req: CallRequest) -> CallResult:
+        cancel_check = req.cancel_check or current_check()
+        if cancel_check is not None and cancel_check():
+            raise GatewayError("CANCELLED", "stopped by the user")
         est_in = estimate_tokens(req.prompt)
         decision, model = self._route(req, est_in)
         prompt = req.prompt
@@ -228,11 +261,19 @@ class ProviderGateway:
             attempts.append(call_id)
             started = time.monotonic()
             try:
-                payload = self._adapter(model.provider).infer(prompt=prompt, model=model.model_key,
-                                                               timeout_seconds=req.timeout_seconds,
-                                                               max_output_tokens=req.max_output_tokens,
-                                                               response_schema=req.response_schema,
-                                                               temperature=req.temperature)
+                payload = self._infer_stoppable(
+                    partial(self._adapter(model.provider).infer, prompt=prompt, model=model.model_key,
+                            timeout_seconds=req.timeout_seconds, max_output_tokens=req.max_output_tokens,
+                            response_schema=req.response_schema, temperature=req.temperature),
+                    cancel_check)
+            except RunCancelled as stopped:
+                usage = self._finish(call_id, status="CANCELLED", error_class="CANCELLED", payload=None,
+                                     provider=model.provider, est_in=est_in, max_out=req.max_output_tokens,
+                                     started=started)
+                if req.budget is not None:
+                    req.budget.settle(reservation, usage["total_tokens"])
+                raise GatewayError("CANCELLED", "stopped by the user", model_call_id=call_id,
+                                   route_decision_id=decision.route_decision_id) from stopped
             except Exception as exc:
                 status, error_class, transient, retry_after = classify_exception(exc)
                 usage = self._finish(call_id, status=status, error_class=error_class, payload=None,

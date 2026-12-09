@@ -1,15 +1,43 @@
 # Testing
 
-Backend tests use pytest and pytest-cov against isolated PostgreSQL schemas. Docker Compose provides the local PostgreSQL service; set `TEST_DATABASE_URL` to use another PostgreSQL test database.
+## Layers
 
-The test command starts PostgreSQL, runs the backend suite, and builds the frontend:
+| Layer | Tool | Location | What it covers |
+|---|---|---|---|
+| Unit | pytest | `tests/unit/` | Pure logic: usage normalisation, routing, provider chain, tools, Git commits, Pool rules engine |
+| Integration | pytest + real PostgreSQL | `tests/integration/` | API and services end to end: identity and RBAC, requirements, snapshots, review, artifacts, harness and agents (stubbed gateway), quality, context, Pool (RLS, signatures, settlement, retention), claim preview |
+| Frontend unit | Vitest + Testing Library | `src/frontend/**/*.test.tsx` | Pages, RBAC map, workflow panel |
+| Browser journeys | Playwright | `e2e/` | Real browser against a real API and worker in a throwaway schema: role consoles and use-case journeys |
+| Live capability | `scripts/capability_run.py` | — | One real task through a real model (optional) |
+
+Integration tests create isolated PostgreSQL schemas and drop them afterwards; set `TEST_DATABASE_URL` to use a
+dedicated database. Model calls are stubbed, so no API keys are needed. Git auto-commit is off under pytest unless
+a test turns it on.
+
+## Running
 
 ```powershell
 docker compose up -d postgres
-.\.venv\Scripts\python.exe -m pytest -q --cov=src/st_app --cov=src/domain --cov-fail-under=80
-npm run build
+.\.venv\Scripts\python.exe -m pytest tests/unit -q
+.\.venv\Scripts\python.exe -m pytest tests/integration -q
+npx vitest run
+pwsh scripts/check.ps1                 # everything: ruff, mypy, pytest, tsc, eslint, vitest, build
+$env:ST_RUN_E2E="1"; pwsh scripts/check.ps1   # plus Playwright
 ```
 
-Tests create isolated PostgreSQL schemas and drop them at session end. Set `TEST_DATABASE_URL` to use a dedicated PostgreSQL test database; the default points to the local Compose service.
+## Latest results (2026-12-09)
 
-Latest local verification (2026-12-05): 109 backend tests passed and 2 symlink tests skipped. Frontend build and ESLint passed, with 8 Vitest tests passing.
+| Check | Result |
+|---|---|
+| Ruff, mypy (72 source files) | clean |
+| Unit tests | 88 passed, 3 skipped (symlink tests: Windows forbids symlink creation without privileges) |
+| Integration tests | 276 passed |
+| Vitest | 46 passed |
+| TypeScript, ESLint, production build | clean |
+
+## Not covered by automated tests
+
+- Live cloud providers (only the stubbed gateway and a manual capability run).
+- Docker sandbox isolation on the deployment host.
+- Real SMTP delivery (the file outbox is tested).
+- Real network delivery between a remote provider and Core (an in-process signed transport is tested).

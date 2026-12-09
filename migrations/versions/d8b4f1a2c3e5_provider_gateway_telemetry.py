@@ -11,7 +11,8 @@
 Revision ID: d8b4f1a2c3e5
 Revises: c7a1e5d2f903
 """
-from alembic import op
+
+from src.st_app.migration_ddl import execute
 
 revision = "d8b4f1a2c3e5"
 down_revision = "c7a1e5d2f903"
@@ -81,12 +82,12 @@ TRIGGERS = [
 
 def upgrade() -> None:
     for statement in DDL:
-        op.execute(statement)
-    op.execute("ALTER TABLE model_call " + ", ".join(MODEL_CALL_COLUMNS))
-    op.execute("""UPDATE model_call mc SET project_id = t.project_id, task_id = t.task_id
+        execute(statement)
+    execute("ALTER TABLE model_call " + ", ".join(MODEL_CALL_COLUMNS))
+    execute("""UPDATE model_call mc SET project_id = t.project_id, task_id = t.task_id
                   FROM workflow_execution we JOIN task t ON t.task_id = we.task_id
                   WHERE we.execution_id = mc.execution_id""")
-    op.execute("""DO $$ BEGIN
+    execute("""DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM model_call WHERE project_id IS NULL) THEN
             RAISE EXCEPTION 'orphan model_call rows without a resolvable project; quarantine before upgrading';
         END IF;
@@ -94,48 +95,48 @@ def upgrade() -> None:
             RAISE EXCEPTION 'duplicate token_usage_snapshot rows per model_call; reconcile before upgrading';
         END IF;
     END $$""")
-    op.execute("UPDATE model_call SET stage = 'LEGACY_UNSPECIFIED', attempt_no = 1, status = 'UNKNOWN'")
-    op.execute("ALTER TABLE model_call ALTER COLUMN project_id SET NOT NULL, ALTER COLUMN stage SET NOT NULL, "
+    execute("UPDATE model_call SET stage = 'LEGACY_UNSPECIFIED', attempt_no = 1, status = 'UNKNOWN'")
+    execute("ALTER TABLE model_call ALTER COLUMN project_id SET NOT NULL, ALTER COLUMN stage SET NOT NULL, "
                "ALTER COLUMN attempt_no SET NOT NULL, ALTER COLUMN status SET NOT NULL, "
                "ALTER COLUMN execution_id DROP NOT NULL")
-    op.execute("ALTER TABLE model_call "
+    execute("ALTER TABLE model_call "
                "ADD CONSTRAINT ck_model_call_execution_class CHECK (execution_class IN ('CENTRAL','LOCAL')), "
                "ADD CONSTRAINT ck_model_call_status CHECK (status IN ('IN_PROGRESS','SUCCEEDED','FAILED','TIMEOUT',"
                "'CANCELLED','INVALID_RESPONSE','UNKNOWN')), "
                "ADD CONSTRAINT ck_model_call_attempt CHECK (attempt_no >= 1), "
                "ADD CONSTRAINT ck_model_call_retry_lineage CHECK ((attempt_no = 1) OR (parent_call_id IS NOT NULL))")
-    op.execute("CREATE INDEX ix_model_call_execution_started ON model_call (execution_id, started_at)")
-    op.execute("CREATE INDEX ix_model_call_project_started ON model_call (project_id, started_at)")
-    op.execute("CREATE INDEX ix_model_call_task_stage ON model_call (task_id, stage)")
-    op.execute("ALTER TABLE token_usage_snapshot " + ", ".join(f"ADD COLUMN {n} {t}" for n, t in USAGE_COLUMNS))
-    op.execute("UPDATE token_usage_snapshot SET recorded_at = now()")
-    op.execute("ALTER TABLE token_usage_snapshot ALTER COLUMN recorded_at SET NOT NULL")
-    op.execute("ALTER TABLE token_usage_snapshot ADD CONSTRAINT token_usage_snapshot_model_call_id_key UNIQUE (model_call_id), "
+    execute("CREATE INDEX ix_model_call_execution_started ON model_call (execution_id, started_at)")
+    execute("CREATE INDEX ix_model_call_project_started ON model_call (project_id, started_at)")
+    execute("CREATE INDEX ix_model_call_task_stage ON model_call (task_id, stage)")
+    execute("ALTER TABLE token_usage_snapshot " + ", ".join(f"ADD COLUMN {n} {t}" for n, t in USAGE_COLUMNS))
+    execute("UPDATE token_usage_snapshot SET recorded_at = now()")
+    execute("ALTER TABLE token_usage_snapshot ALTER COLUMN recorded_at SET NOT NULL")
+    execute("ALTER TABLE token_usage_snapshot ADD CONSTRAINT token_usage_snapshot_model_call_id_key UNIQUE (model_call_id), "
                "ADD CONSTRAINT ck_usage_cached_subset CHECK (cached_input_tokens IS NULL OR input_tokens IS NULL "
                "OR cached_input_tokens <= input_tokens), "
                "ADD CONSTRAINT ck_usage_reasoning_subset CHECK (reasoning_tokens IS NULL OR output_tokens IS NULL "
                "OR reasoning_tokens <= output_tokens), "
                "ADD CONSTRAINT ck_usage_zero_is_real CHECK (usage_status <> 'ZERO' OR (input_tokens = 0 AND output_tokens = 0))")
     for statement in TRIGGERS:
-        op.execute(statement)
+        execute(statement)
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_token_usage_immutable ON token_usage_snapshot")
-    op.execute("DROP TRIGGER IF EXISTS trg_model_call_finalize_once ON model_call")
-    op.execute("DROP FUNCTION IF EXISTS st_token_usage_immutable()")
-    op.execute("DROP FUNCTION IF EXISTS st_model_call_finalize_once()")
-    op.execute("ALTER TABLE token_usage_snapshot DROP CONSTRAINT ck_usage_zero_is_real, "
+    execute("DROP TRIGGER IF EXISTS trg_token_usage_immutable ON token_usage_snapshot")
+    execute("DROP TRIGGER IF EXISTS trg_model_call_finalize_once ON model_call")
+    execute("DROP FUNCTION IF EXISTS st_token_usage_immutable()")
+    execute("DROP FUNCTION IF EXISTS st_model_call_finalize_once()")
+    execute("ALTER TABLE token_usage_snapshot DROP CONSTRAINT ck_usage_zero_is_real, "
                "DROP CONSTRAINT ck_usage_reasoning_subset, DROP CONSTRAINT ck_usage_cached_subset, "
                "DROP CONSTRAINT token_usage_snapshot_model_call_id_key, "
                + ", ".join(f"DROP COLUMN {n}" for n, _ in USAGE_COLUMNS))
-    op.execute("DROP INDEX ix_model_call_task_stage")
-    op.execute("DROP INDEX ix_model_call_project_started")
-    op.execute("DROP INDEX ix_model_call_execution_started")
-    op.execute("DELETE FROM model_call WHERE execution_id IS NULL")
-    op.execute("ALTER TABLE model_call DROP CONSTRAINT ck_model_call_retry_lineage, DROP CONSTRAINT ck_model_call_attempt, "
+    execute("DROP INDEX ix_model_call_task_stage")
+    execute("DROP INDEX ix_model_call_project_started")
+    execute("DROP INDEX ix_model_call_execution_started")
+    execute("DELETE FROM model_call WHERE execution_id IS NULL")
+    execute("ALTER TABLE model_call DROP CONSTRAINT ck_model_call_retry_lineage, DROP CONSTRAINT ck_model_call_attempt, "
                "DROP CONSTRAINT ck_model_call_status, DROP CONSTRAINT ck_model_call_execution_class, "
                "ALTER COLUMN execution_id SET NOT NULL, "
                + ", ".join("DROP COLUMN " + c.split()[2] for c in MODEL_CALL_COLUMNS))
     for table in ("route_decision", "routing_policy", "model_registry"):
-        op.execute(f"DROP TABLE {table}")
+        execute(f"DROP TABLE {table}")
