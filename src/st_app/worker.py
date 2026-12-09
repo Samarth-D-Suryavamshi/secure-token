@@ -17,6 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from . import core_llm
@@ -57,6 +58,7 @@ from .harness_models import (
     PlanTaskDependency,
 )
 from .identity_models import AgentGrant
+from .tools import ARGUMENT_TYPES, ToolError
 
 MAX_AGENT_STEPS = 6
 HEARTBEAT_SECONDS = 20.0
@@ -135,7 +137,8 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
         checkpoint(db, task, worker_id)
         db.commit()  # lease/heartbeat durable and row locks released before the external model call
         latest = "\n".join(excerpts[-3:]) or "none"
-        prompt = (f"{packet['text']}\n\n# Task\n{task.objective}\nAllowed tools: {', '.join(task.allowed_tools)}\n"
+        prompt = (f"{packet['text']}\n\n# Task\n{task.objective}\n"
+                  f"Allowed tools and their arguments:\n{_tool_signatures(task.allowed_tools)}\n"
                   f"Write paths: {', '.join(task.write_paths) or 'none (read-only)'}\n"
                   f"Findings handed off by prerequisite tasks: {json.dumps(findings) if findings else 'none'}\n"
                   f"Previous tool results: {json.dumps(observations[-6:])}\n"
@@ -163,6 +166,9 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                 observations.append({"tool": action["tool"], "status": out["status"],
                                      "output_hash": out["audit"]["output_hash"]})
                 excerpts.append(_excerpt(action["tool"], out["output"]))
+            except ToolError as error:  # malformed arguments from the model: reported back so it can correct itself
+                observations.append({"tool": action["tool"], "refused": "INVALID_TOOL_ARGUMENTS"})
+                excerpts.append(f"[{action['tool']}] rejected: {_argument_problem(error)}")
             except HarnessError as error:  # refused actions are evidence, never silently retried
                 observations.append({"tool": action["tool"], "refused": error.code})
                 if error.code in ("PERMISSION_DENIED", "LEASE_LOST", "CANCELLED"):
@@ -178,6 +184,28 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
     end_agent_run(db, run, "SUCCEEDED", "proposal ready for verification")
     submit_for_verification(db, task, worker_id=worker_id, summary=f"agent proposal after {len(observations)} actions")
     verify(db, task, worker_id, run.agent_run_id)
+
+
+def _tool_signatures(tools: list[str]) -> str:
+    """`tool(arg: type, ...)` lines from the real argument models, so the model sees the exact contract."""
+    lines = []
+    for name in tools:
+        model = ARGUMENT_TYPES.get(name)
+        if model is None:
+            continue
+        fields = ", ".join(f"{field}{'' if info.is_required() else '?'}: "
+                           f"{getattr(info.annotation, '__name__', info.annotation)}"
+                           for field, info in model.model_fields.items())
+        lines.append(f"- {name}({fields})")
+    return "\n".join(lines)
+
+
+def _argument_problem(error: ToolError) -> str:
+    """Field names and error kinds only: never echo argument values (they may hold file content)."""
+    cause = error.__cause__
+    if isinstance(cause, ValidationError):
+        return "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['type']}" for e in cause.errors())[:400]
+    return "invalid arguments"
 
 
 @contextmanager

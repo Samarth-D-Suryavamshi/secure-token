@@ -432,6 +432,31 @@ def test_uc3_slow_model_calls_keep_their_leases_alive(tmp_path, engineer, monkey
     assert run_unittests(team["repo"]) == 0
 
 
+class SloppyEngineer(ScriptedEngineer):
+    """First step uses wrong argument names, as qwen3:4b did live ({"query": ...} for search_code)."""
+
+    def decide(self, prompt: str) -> dict:
+        if "Reproduce the reported defect" in prompt and "rejected:" not in prompt and "[read_file]" not in prompt:
+            return {"actions": [{"tool": "search_code", "arguments": {"query": "page_count"}}],
+                    "summary": "searching", "done": False}
+        return super().decide(prompt)
+
+
+def test_uc3_malformed_tool_arguments_are_fed_back_not_fatal(tmp_path, engineer):
+    scripted = engineer(SloppyEngineer())
+    team = onboard(tmp_path, "bugfix-repo")
+    seeded = seed_task(team, DEBUG_REQUEST, DEBUG_SPEC, [("AC-1", "all pager tests pass")])
+    approve_snapshot_and_artifacts(team, seeded)
+    provision_agents(team, ["CONTEXT_CURATOR", "IMPLEMENTER", "TESTER"], seeded["task_id"])
+    plan = auto_plan(team, seeded["task_id"])
+    rows = drive(team, seeded["task_id"], plan["plan_id"])
+    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "verify": "SUCCEEDED"}
+    feedback = next(p for p in scripted.prompts if "rejected:" in p)
+    assert "pattern: missing" in feedback and "search_code(path?: str, pattern: str" in feedback
+    assert "page_count" not in feedback.split("rejected:", 1)[1].split("\n", 1)[0]  # values are never echoed
+    assert run_unittests(team["repo"]) == 0
+
+
 # ------------------------------------------------------------------ UC4: build a new product
 def test_uc4_build_journey_researches_designs_builds_tests_and_verifies(tmp_path, engineer):
     engineer(ScriptedEngineer())
