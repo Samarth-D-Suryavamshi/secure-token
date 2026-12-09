@@ -45,6 +45,7 @@ from .models import (
     PoolClaimEvidence,
     PoolClaimTransition,
     PoolReserve,
+    ProviderAuditEvent,
     ProviderIdempotencyRecord,
     ProviderIntegration,
     ProviderOutboxEvent,
@@ -140,11 +141,15 @@ def _validate_policy_config(config: dict) -> dict:
 def create_policy_draft(db: Session, actor: ProviderActor, name: str, config: dict) -> dict:
     actor.require("POLICY_AUTHOR")
     config = _validate_policy_config(config)
-    policy = db.scalar(select(ProviderPolicy).where(ProviderPolicy.name == name))
+    policy = db.scalar(select(ProviderPolicy).where(ProviderPolicy.name == name).with_for_update())
     if policy is None:
         policy = ProviderPolicy(provider_org_id=actor.provider_org_id, name=name, created_by=actor.user_id)
-        db.add(policy)
-        db.flush()
+        try:
+            with db.begin_nested():
+                db.add(policy)
+                db.flush()
+        except IntegrityError:  # another author created the same policy at the same moment: use theirs
+            policy = db.scalars(select(ProviderPolicy).where(ProviderPolicy.name == name).with_for_update()).one()
     last = db.scalar(select(func.max(ProviderPolicyVersion.version_no)).where(
         ProviderPolicyVersion.policy_id == policy.policy_id)) or 0
     version = ProviderPolicyVersion(provider_org_id=actor.provider_org_id, policy_id=policy.policy_id,
@@ -203,6 +208,31 @@ def approve_policy(db: Session, actor: ProviderActor, version_id: str, expected_
     audit(db, actor, "policy.approve", "provider_policy_version", version_id, "OK", policy_hash=version.policy_hash)
     db.commit()
     return policy_view(version)
+
+
+def return_policy(db: Session, actor: ProviderActor, version_id: str, expected_version: int | None) -> dict:
+    """The approver sends a submitted version back: it is closed (history is append-only) and its author gets a new
+    draft with the same content to fix and resubmit. Returns the new draft."""
+    actor.require("POLICY_APPROVER")
+    version = _policy_version(db, version_id, lock=True)
+    _check_version(version, expected_version)
+    if version.author_id == actor.user_id:
+        raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "A policy author cannot review their own policy")
+    if version.state != "SUBMITTED":
+        raise PoolError(409, "INVALID_STATE", "Only submitted policies can be returned")
+    version.state, version.disabled_at = "DISABLED", utcnow()
+    version.state_version += 1
+    last = db.scalar(select(func.max(ProviderPolicyVersion.version_no)).where(
+        ProviderPolicyVersion.policy_id == version.policy_id)) or 0
+    draft = ProviderPolicyVersion(provider_org_id=version.provider_org_id, policy_id=version.policy_id,
+                                  version_no=last + 1, config_json=dict(version.config_json),
+                                  author_id=version.author_id)
+    db.add(draft)
+    db.flush()
+    audit(db, actor, "policy.return", "provider_policy_version", version_id, "OK",
+          metadata={"new_draft": draft.policy_version_id})
+    db.commit()
+    return policy_view(draft)
 
 
 def activate_policy(db: Session, actor: ProviderActor, version_id: str, expected_version: int | None) -> dict:
@@ -342,6 +372,17 @@ def open_reserve_cycle(db: Session, actor: ProviderActor, *, client_ref: str, cu
 
 def replenish_reserve(db: Session, actor: ProviderActor, reserve_id: str, amount: Decimal, request_key: str) -> dict:
     actor.require("SYSTEM_LEDGER")
+    return _fund(db, actor, reserve_id, amount, request_key, "reserve.replenish")
+
+
+def fund_reserve(db: Session, actor: ProviderActor, reserve_id: str, amount: Decimal, request_key: str) -> dict:
+    """A pool admin (or the org owner) adds funds from the portal. The ledger posting is the same append-only
+    FUNDING entry the ledger service writes; the audit trail names the person who asked for it."""
+    actor.require("POOL_ADMIN", "PROVIDER_ORG_OWNER")
+    return _fund(db, actor, reserve_id, amount, request_key, "reserve.fund")
+
+
+def _fund(db: Session, actor: ProviderActor, reserve_id: str, amount: Decimal, request_key: str, action: str) -> dict:
     amount = Decimal(str(amount))
     if amount <= 0:
         raise PoolError(422, "INVALID_INPUT")
@@ -355,7 +396,7 @@ def replenish_reserve(db: Session, actor: ProviderActor, reserve_id: str, amount
           idempotency_key=key, correlation_key=f"reserve:{reserve_id}")
     reserve.balance += amount
     reserve.state_version += 1
-    audit(db, actor, "reserve.replenish", "pool_reserve", reserve_id, "OK")
+    audit(db, actor, action, "pool_reserve", reserve_id, "OK")
     db.commit()
     return reserve_view(reserve)
 
@@ -371,6 +412,35 @@ def reserve_view(reserve: PoolReserve) -> dict:
             "monthly_limit": str(reserve.monthly_limit), "balance": str(reserve.balance),
             "cycle_start": reserve.cycle_start.isoformat(), "cycle_end": reserve.cycle_end.isoformat(),
             "simulated": True}
+
+
+def list_reserves(db: Session, actor: ProviderActor) -> list[dict]:
+    """Every client's reserve cycles with claims paid out of them: the pool balance as the provider sees it."""
+    actor.require("POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR", "SENIOR_REVIEWER", "SYSTEM_LEDGER")
+    out = []
+    for reserve in db.scalars(select(PoolReserve).order_by(PoolReserve.client_ref, PoolReserve.cycle_start.desc())):
+        paid = db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.reserve_delta), 0)).where(
+            SimulatedLedgerEntry.reserve_id == reserve.reserve_id, SimulatedLedgerEntry.reserve_delta < 0))
+        funded = db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.reserve_delta), 0)).where(
+            SimulatedLedgerEntry.reserve_id == reserve.reserve_id, SimulatedLedgerEntry.reserve_delta > 0))
+        out.append({**reserve_view(reserve), "funded": str(Decimal(funded or 0)), "paid_out": str(-Decimal(paid or 0))})
+    return out
+
+
+def list_users(db: Session, actor: ProviderActor) -> list[dict]:
+    actor.require("POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR")
+    grants: dict[str, list[str]] = {}
+    for grant in db.scalars(select(ProviderRoleGrant).where(ProviderRoleGrant.revoked_at.is_(None))):
+        grants.setdefault(grant.provider_user_id, []).append(grant.role)
+    return [{"provider_user_id": u.provider_user_id, "email": u.email, "display_name": u.display_name,
+             "user_kind": u.user_kind, "status": u.status, "roles": sorted(grants.get(u.provider_user_id, []))}
+            for u in db.scalars(select(ProviderUser).order_by(ProviderUser.display_name))]
+
+
+def list_integrations(db: Session, actor: ProviderActor) -> list[dict]:
+    actor.require("POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR")
+    return [integration_view(i) for i in db.scalars(select(ProviderIntegration)
+                                                     .order_by(ProviderIntegration.created_at.desc()))]
 
 
 def reserve_summary(db: Session, actor: ProviderActor, client_ref: str) -> dict:
@@ -784,6 +854,91 @@ def assign_reviewer(db: Session, actor: ProviderActor, claim_id: str, reviewer_i
           metadata={"reviewer_id": reviewer_id, "appeal_id": appeal_id})
     db.commit()
     return claim_view(db, actor, claim)
+
+
+def take_next_claim(db: Session, actor: ProviderActor) -> dict:
+    """A reviewer pulls the oldest claim nobody is reviewing (senior reviewers also take escalations). Claims they
+    filed or already decided are skipped; two reviewers pressing at once never get the same claim."""
+    actor.require(*REVIEWER_ROLES)
+    statuses = ["MANUAL_REVIEW", "REVIEW_QUEUE_UNASSIGNED"] + (["ESCALATED"] if actor.has("SENIOR_REVIEWER") else [])
+    open_assignment = select(PoolClaimAssignment.claim_id).where(PoolClaimAssignment.status.in_(("OPEN", "IN_REVIEW")),
+                                                                 PoolClaimAssignment.appeal_id.is_(None))
+    if actor.has("SENIOR_REVIEWER"):  # an escalated claim still lists its first reviewer's (completed) assignment
+        open_assignment = open_assignment.where(PoolClaimAssignment.role_snapshot == "SENIOR_REVIEWER")
+    candidates = {c["reviewer_id"]: c for c in _reviewer_candidates(db, roles=REVIEWER_ROLES, exclude=set())}
+    me = candidates.get(actor.user_id)
+    if me is None:
+        raise PoolError(403, "FORBIDDEN", "Only active reviewers take claims")
+    for claim in db.scalars(select(PoolClaim).where(PoolClaim.status.in_(statuses),
+                                                    PoolClaim.claimant_id != actor.user_id,
+                                                    PoolClaim.claim_id.not_in(open_assignment))
+                            .order_by(PoolClaim.submitted_at).with_for_update(skip_locked=True).limit(20)).all():
+        if actor.user_id in _deciders(db, claim.claim_id):
+            continue
+        if me["open_assignments"] >= _max_open(db, claim):
+            raise PoolError(409, "REVIEWER_AT_CAPACITY", "Finish an open review before taking another")
+        _assign(db, claim, me, actor.user_id, None)
+        if claim.status == "REVIEW_QUEUE_UNASSIGNED":
+            _transition(db, claim, "MANUAL_REVIEW", actor.actor_type, actor.user_id, "ASSIGNED")
+        audit(db, actor, "claim.take", "pool_claim", claim.claim_id, "OK", state_version=claim.state_version)
+        db.commit()
+        return claim_view(db, actor, claim)
+    raise PoolError(404, "QUEUE_EMPTY", "No claim is waiting for a reviewer right now")
+
+
+def review_queue_size(db: Session, actor: ProviderActor) -> dict:
+    actor.require(*REVIEWER_ROLES, "POOL_ADMIN", "PROVIDER_ORG_OWNER")
+    open_assignment = select(PoolClaimAssignment.claim_id).where(PoolClaimAssignment.status.in_(("OPEN", "IN_REVIEW")))
+    waiting = db.scalar(select(func.count()).select_from(PoolClaim).where(
+        PoolClaim.status.in_(("MANUAL_REVIEW", "REVIEW_QUEUE_UNASSIGNED")), PoolClaim.claim_id.not_in(open_assignment)))
+    escalated = db.scalar(select(func.count()).select_from(PoolClaim).where(PoolClaim.status == "ESCALATED"))
+    return {"waiting": waiting or 0, "escalated": escalated or 0}
+
+
+def escalate_claim(db: Session, actor: ProviderActor, claim_id: str, *, reason: str, expected_version: int) -> dict:
+    """An assigned reviewer hands a hard claim to a senior reviewer, with the reason."""
+    actor.require(*REVIEWER_ROLES)
+    claim = _claim_for_update(db, claim_id)
+    _check_version(claim, expected_version)
+    if claim.status != "MANUAL_REVIEW":
+        raise PoolError(409, "INVALID_STATE", "Only claims under review can be escalated")
+    _require_assignment(db, actor, claim, None)
+    _complete_assignments(db, claim_id, None)
+    _transition(db, claim, "ESCALATED", actor.actor_type, actor.user_id, "REVIEWER_ESCALATED")
+    audit(db, actor, "claim.escalate", "pool_claim", claim_id, "OK", state_version=claim.state_version,
+          metadata={"text": reason[:2000]})
+    db.commit()
+    return claim_view(db, actor, claim)
+
+
+NOTE_ROLES = (*REVIEWER_ROLES, "POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR")
+
+
+def add_claim_note(db: Session, actor: ProviderActor, claim_id: str, *, text: str, flag: bool = False) -> dict:
+    """An internal note on a claim (never shown to the claimant). Auditors and admins may raise a flag: the note
+    is marked for the pool admins' attention."""
+    actor.require(*NOTE_ROLES)
+    if flag:
+        actor.require("POOL_AUDITOR", "POOL_ADMIN", "PROVIDER_ORG_OWNER")
+    claim = db.get(PoolClaim, claim_id)
+    if claim is None or not _can_read(db, actor, claim) or claim.claimant_id == actor.user_id:
+        raise PoolError(404, "NOT_FOUND")
+    audit(db, actor, "claim.flag" if flag else "claim.note", "pool_claim", claim_id, "OK",
+          state_version=claim.state_version, metadata={"text": text[:2000]})
+    db.commit()
+    return {"claim_id": claim_id, "notes": claim_notes(db, claim_id)}
+
+
+def claim_notes(db: Session, claim_id: str) -> list[dict]:
+    rows = db.scalars(select(ProviderAuditEvent).where(
+        ProviderAuditEvent.entity_type == "pool_claim", ProviderAuditEvent.entity_id == claim_id,
+        ProviderAuditEvent.action.in_(("claim.note", "claim.flag", "claim.escalate")))
+        .order_by(ProviderAuditEvent.occurred_at)).all()
+    names = {u.provider_user_id: u.display_name for u in db.scalars(select(ProviderUser).where(
+        ProviderUser.provider_user_id.in_({r.actor_id for r in rows if r.actor_id})))}
+    return [{"kind": {"claim.note": "note", "claim.flag": "flag", "claim.escalate": "escalation"}[r.action],
+             "text": (r.metadata_json or {}).get("text", ""), "by": names.get(r.actor_id or "", "system"),
+             "at": r.occurred_at.isoformat()} for r in rows]
 
 
 def _claim_for_update(db: Session, claim_id: str) -> PoolClaim:
@@ -1306,6 +1461,8 @@ def claim_view(db: Session, actor: ProviderActor, claim: PoolClaim, *, detailed:
                 for line in db.scalars(select(PoolClaimCalculationLine).where(
                     PoolClaimCalculationLine.calculation_id == calculation.calculation_id)
                     .order_by(PoolClaimCalculationLine.ordinal)).all()]
+    if detailed and reviewer_view and actor.has(*NOTE_ROLES):
+        view["notes"] = claim_notes(db, claim.claim_id)
     if detailed:
         view["ledger"] = [
             {"entry_type": e.entry_type, "account": e.account, "reserve_delta": str(e.reserve_delta),

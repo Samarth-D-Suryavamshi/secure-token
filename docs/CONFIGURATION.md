@@ -29,7 +29,14 @@ All settings are environment variables. For local runs they are read from `.env`
 | `ST_AGENT_MODEL` | unset | Pin agent calls to one registered model |
 | `ST_AGENT_TIMEOUT_SECONDS` | `600` | Agent model call timeout |
 | `TAVILY_API_KEY` | — | Web research (skipped without it) |
-| `GEMINI_API_KEY`, `VLLM_API_BASE_URL` | — | Legacy adapters, not in the provider chain |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | — / `gemini-flash-latest` | Gemini |
+| `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | — / `deepseek-flash` | DeepSeek |
+| `GROQ_API_KEY`, `GROQ_MODEL` | — / `openai/gpt-oss-120b` | Groq (free tier) |
+| `CEREBRAS_API_KEY`, `CEREBRAS_MODEL` | — / `gpt-oss-120b` | Cerebras (free tier) |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | — / `openrouter/free` | OpenRouter (free models) |
+| `GITHUB_MODELS_TOKEN`, `GITHUB_MODELS_MODEL` | — / `openai/gpt-4.1` | GitHub Models (free tier); `GITHUB_TOKEN` is never used |
+| `HF_TOKEN`, `HF_MODEL` | — / `Qwen/Qwen4-35B-A3B` | Hugging Face router |
+| `VLLM_API_BASE_URL` | — | Self-hosted vLLM adapter, not in the provider chain |
 
 ## Identity, sessions and email
 
@@ -56,6 +63,9 @@ All settings are environment variables. For local runs they are read from `.env`
 | `ST_BLOB_ROOT` | `.st_blobs` | Content-addressed blob store |
 | `ST_GIT_AUTOCOMMIT` | `true` | Commit merged agent changes on `st/task-<id>` (never pushed) |
 | `ST_ALLOW_UNSANDBOXED` | `false` | Allow commands without Docker (development only, unsafe) |
+| `ST_SANDBOX_IMAGE` | `python:3.11-slim` | Docker image agent commands run in |
+| `ST_ALLOW_LOCAL_SERVICES` | `false` | Let owners/admins start registered local services (real processes on this machine) |
+| `ST_SERVICE_LOG_ROOT` | `.st_services` | Where local service output is logged |
 
 ## Pool
 

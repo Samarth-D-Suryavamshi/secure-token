@@ -22,10 +22,14 @@ export function ProjectsPage({ session, projects, selectedProjectId, onSelectPro
 
   return (
     <div className="copilot-container">
-      <PageHeader title="Projects" description="Switch project to switch console: what you see depends on your role there." />
+      <PageHeader title="Projects" description={session.account.org_role === "OWNER"
+        ? "You own the organization: every project is listed here. Open a project's Team page to assign its admins."
+        : "The projects you belong to. What you see in each depends on your role there."} />
       <Section title="Your projects" badge={projects.length}>
         {projects.length === 0 ? (
-          <p className="muted-text">No projects yet. Connect a repository below to become its owner.</p>
+          <p className="muted-text">{session.account.can_create_project
+            ? "No projects yet. Connect a repository below to create the first one."
+            : "You are not in any project yet. The organization owner or a project admin adds you to one."}</p>
         ) : (
           <div className="suggestion-grid" aria-label="Project list">
             {projects.map((project) => {
@@ -44,7 +48,14 @@ export function ProjectsPage({ session, projects, selectedProjectId, onSelectPro
           </div>
         )}
       </Section>
-      <ConnectRepositoryForm userId={session.account.user_id} onRefresh={onRefresh} onNotify={onNotify} />
+      {session.account.can_create_project ? (
+        <ConnectRepositoryForm userId={session.account.user_id} onRefresh={onRefresh} onNotify={onNotify} />
+      ) : (
+        <Section title="New projects">
+          <p className="muted-text">Only the organization owner creates projects. They assign each project to its admins,
+            and admins add the rest of the team.</p>
+        </Section>
+      )}
     </div>
   );
 }

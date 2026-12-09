@@ -38,7 +38,17 @@ CENTRAL_PROVIDERS: dict[str, CentralProvider] = {
                                "mistral-medium-latest", 128_000, 32_000),
     "gemini": CentralProvider("gemini", ("GEMINI_API_KEY",), "GEMINI_MODEL", "gemini-flash-latest", 1_000_000, 65_536),
     "deepseek": CentralProvider("deepseek", ("DEEPSEEK_API_KEY",), "DEEPSEEK_MODEL", "deepseek-flash", 128_000, 8_192),
+    # Free tiers (rate-limited; a 429 makes the gateway move on to the next provider). Model ids checked against
+    # each provider's model list in December 2026; override with the *_MODEL variable when they change.
+    "groq": CentralProvider("groq", ("GROQ_API_KEY",), "GROQ_MODEL", "openai/gpt-oss-120b", 131_072, 32_768),
+    "cerebras": CentralProvider("cerebras", ("CEREBRAS_API_KEY",), "CEREBRAS_MODEL", "gpt-oss-120b", 131_072, 32_768),
+    "openrouter": CentralProvider("openrouter", ("OPENROUTER_API_KEY",), "OPENROUTER_MODEL", "openrouter/free",
+                                  200_000, 16_384),
+    "github": CentralProvider("github", ("GITHUB_MODELS_TOKEN",), "GITHUB_MODELS_MODEL",
+                              "openai/gpt-4.1", 128_000, 16_384),
+    "huggingface": CentralProvider("huggingface", ("HF_TOKEN",), "HF_MODEL", "Qwen/Qwen4-35B-A3B", 131_072, 16_384),
 }
+FREE_TIER = ("groq", "cerebras", "openrouter", "github", "huggingface")
 
 
 def provider_chain() -> list[str]:

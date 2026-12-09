@@ -1535,3 +1535,69 @@ tr.clickable:hover, tr.clickable:focus { background: var(--bg-surface-hover); ou
   font-size: 12px;
   margin-left: auto;
 }
+
+/* ---- stored threads: task cards, notices, back link ---- */
+.task-card { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border-subtle, rgba(127,127,127,.25));
+  border-left: 3px solid var(--accent, #4f6bed); border-radius: 10px; background: var(--bg-surface, transparent);
+  max-width: 560px; }
+.task-card.tone-success { border-left-color: var(--success, #2e9d5b); }
+.task-card.tone-warning { border-left-color: var(--warning, #c98a12); }
+.task-card.tone-danger { border-left-color: var(--danger, #d0453a); }
+.task-card-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.task-card-title { font-weight: 600; color: var(--text-primary); }
+.task-card-status { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; color: var(--text-secondary); }
+.task-card .btn-sm { justify-self: start; }
+.thread-event { display: flex; justify-content: center; }
+.thread-event .task-card { width: 100%; }
+.thread-note { border: none; background: var(--bg-surface-hover, rgba(127,127,127,.08)); color: var(--text-secondary);
+  border-radius: 999px; padding: 4px 14px; font-size: 0.88rem; cursor: pointer; text-align: left; }
+.thread-note:disabled { cursor: default; }
+.thread-note p { margin: 0; }
+.thread-back { border: none; background: none; color: var(--accent, #4f6bed); cursor: pointer; padding: 4px 0;
+  font-size: 0.9rem; justify-self: start; }
+.assistant-card.spec-message { border-left: 3px solid var(--accent, #4f6bed); }
+.assistant-card.error-message { border-left: 3px solid var(--danger, #d0453a); }
+
+/* Collapsed fingerprints for owners and admins investigating a decision. */
+.tech-details { margin: 0.25rem 0 0.5rem; font-size: 0.8rem; color: var(--muted, #6b7280); }
+.tech-details summary { cursor: pointer; user-select: none; }
+.tech-details dl { display: grid; gap: 0.15rem; margin: 0.35rem 0 0; }
+.tech-details dl > div { display: flex; gap: 0.5rem; }
+.tech-details dt { min-width: 7rem; }
+.tech-details dd { margin: 0; word-break: break-all; }
+
+/* Workspace: the workspace thread always stays open; a task's own thread opens beside it. */
+.workspace-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.workspace-split.has-task { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+.thread-pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.task-pane { border-left: 1px solid var(--border-subtle); background: var(--bg-canvas); }
+.task-pane-head { display: flex; flex-direction: column; gap: 2px; padding: 10px 20px 8px;
+  border-bottom: 1px solid var(--border-subtle); }
+.task-pane-title { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.workspace-split.has-task .copilot-container { max-width: 100%; }
+@media (max-width: 1100px) {
+  .workspace-split.has-task { grid-template-columns: minmax(0, 1fr); }
+  .workspace-split.has-task .parent-pane { display: none; }
+  .task-pane { border-left: none; }
+}
+.task-card.is-open { outline: 2px solid var(--accent, #4f6bed); outline-offset: 1px; }
+
+/* "See agent activity": folded away until asked for. */
+.agent-activity { margin: 6px 0 4px; display: flex; flex-direction: column; gap: 8px; }
+.activity-toggle { align-self: flex-end; border: 1px solid var(--border-subtle); background: var(--bg-surface, transparent);
+  color: var(--text-secondary, inherit); border-radius: 999px; padding: 3px 12px; font-size: 0.8rem; cursor: pointer; }
+.activity-toggle[aria-expanded="true"] { color: var(--accent, #4f6bed); border-color: var(--accent, #4f6bed); }
+
+/* Proof of execution and review comments */
+.changes-message { border-left: 3px solid var(--success, #2f9e5b); }
+.diff-file { margin: 4px 0; }
+.diff-file summary { cursor: pointer; }
+.diff-block { max-height: 320px; overflow: auto; font-size: 0.78rem; }
+.diff-add { color: var(--success, #2f9e5b); font-weight: 600; }
+.diff-del { color: var(--danger, #d0453a); font-weight: 600; }
+.user-bubble.review-comment { border: 1px dashed var(--warning, #c98a12); }
+.bubble-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.8; margin-bottom: 2px; }
+.task-card-outcome { font-size: 0.82rem; color: var(--text-secondary, inherit); margin: 4px 0 2px; }
+.kpi-detail { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; }
+.queue-row { justify-content: space-between; align-items: center; margin-bottom: 8px; }

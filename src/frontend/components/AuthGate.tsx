@@ -7,13 +7,16 @@ export type Account = {
   email: string;
   display_name: string;
   account_status: string;
+  /** OWNER: the organization owner (sees every project, the only one who creates projects). */
+  org_role?: "OWNER" | "MEMBER";
+  can_create_project?: boolean;
   totp_enabled: boolean;
 };
 
 export type ProjectEntry = {
   project_id: string;
   name: string;
-  role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+  role: "OWNER" | "ADMIN" | "REVIEWER" | "MEMBER" | "VIEWER";
   dashboard_route: string;
 };
 

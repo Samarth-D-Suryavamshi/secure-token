@@ -22,11 +22,20 @@ type ClaimDetail = ClaimSummary & {
   decisions?: { decision_id: string; kind: string; outcome: string; decided_by: string; decider_type: string; rationale: string; excluded_call_refs: string[] }[];
   calculation_lines?: { call_ref: string; category: string; tokens: number; eligible: boolean; exclusion_reason: string | null; cost: string }[];
   ledger?: { entry_type: string; account: string; reserve_delta: string; credit_delta: number; currency: string; created_at: string }[];
+  notes?: { kind: "note" | "flag" | "escalation"; text: string; by: string; at: string }[];
 };
 type PolicyView = { policy_version_id: string; version_no: number; state: string; state_version: number; policy_hash: string | null; author_id: string; approver_id: string | null };
 type LedgerEntry = { entry_id: string; account: string; entry_type: string; claim_id: string | null; reserve_delta: string; credit_delta: number; currency: string; created_at: string };
 type AuditEntry = { event_id: string; action: string; entity_type: string; entity_id: string | null; result_code: string; actor_type: string; occurred_at: string };
-type Tab = "claims" | "file" | "policies" | "ledger" | "audit";
+type Tab = "claims" | "file" | "policies" | "ledger" | "audit" | "reserves" | "people" | "integrations";
+type Reserve = { reserve_id: string; client_ref: string; currency: string; monthly_limit: string; balance: string;
+                 cycle_start: string; cycle_end: string; funded: string; paid_out: string };
+type ProviderPerson = { provider_user_id: string; email: string; display_name: string; user_kind: string; status: string;
+                        roles: string[] };
+type ProviderIntegrationRow = { integration_id: string; client_ref: string; status: string; processing_region: string;
+                                callback_url?: string | null; created_at?: string };
+const GRANTABLE = ["POOL_ADMIN", "POLICY_AUTHOR", "POLICY_APPROVER", "CLAIM_REVIEWER", "SENIOR_REVIEWER",
+                   "POOL_AUDITOR", "CLAIMANT"];
 type ProviderWorkspaceDef = { name: string; tagline: string; nav: { tab: Tab; label: string }[] };
 
 /** One workspace per provider role; a person holding several roles switches between them. */
@@ -36,20 +45,27 @@ const PROVIDER_WORKSPACES: Record<string, ProviderWorkspaceDef> = {
   CLAIM_REVIEWER: { name: "Review desk", tagline: "Decide the claims assigned to you and vote on appeals.",
                     nav: [{ tab: "claims", label: "Review queue" }] },
   SENIOR_REVIEWER: { name: "Senior review desk", tagline: "Escalations, two-person reviews and appeals, with oversight.",
-                     nav: [{ tab: "claims", label: "Review queue" }, { tab: "ledger", label: "Ledger" }, { tab: "audit", label: "Audit log" }] },
+                     nav: [{ tab: "claims", label: "Review queue" }, { tab: "reserves", label: "Pool balance" },
+                           { tab: "ledger", label: "Ledger" }, { tab: "audit", label: "Audit log" }] },
   POLICY_AUTHOR: { name: "Policy studio", tagline: "Draft policy versions and submit them for approval.",
                    nav: [{ tab: "policies", label: "Policy drafts" }] },
   POLICY_APPROVER: { name: "Policy approvals", tagline: "Approve submitted policy versions (never your own).",
                      nav: [{ tab: "policies", label: "Approval queue" }] },
-  POOL_ADMIN: { name: "Pool administration", tagline: "Assign reviewers, activate policies and watch reserves.",
-                nav: [{ tab: "claims", label: "All claims" }, { tab: "policies", label: "Policies" },
-                      { tab: "ledger", label: "Ledger & reserves" }, { tab: "audit", label: "Audit log" }] },
+  POOL_ADMIN: { name: "Pool administration", tagline: "Assign reviewers, activate policies, fund the pool and manage people.",
+                nav: [{ tab: "claims", label: "All claims" }, { tab: "reserves", label: "Pool balance" },
+                      { tab: "policies", label: "Policies" }, { tab: "people", label: "People & roles" },
+                      { tab: "integrations", label: "Integrations" }, { tab: "ledger", label: "Ledger" },
+                      { tab: "audit", label: "Audit log" }] },
   PROVIDER_ORG_OWNER: { name: "Organization", tagline: "Full oversight of the provider organization.",
-                        nav: [{ tab: "claims", label: "All claims" }, { tab: "policies", label: "Policies" },
-                              { tab: "ledger", label: "Ledger & reserves" }, { tab: "audit", label: "Audit log" }] },
+                        nav: [{ tab: "reserves", label: "Pool balance" }, { tab: "claims", label: "All claims" },
+                              { tab: "people", label: "People & roles" }, { tab: "integrations", label: "Integrations" },
+                              { tab: "policies", label: "Policies" }, { tab: "ledger", label: "Ledger" },
+                              { tab: "audit", label: "Audit log" }] },
   POOL_AUDITOR: { name: "Audit", tagline: "Read-only access to claims, policies, the ledger and the audit trail.",
-                  nav: [{ tab: "audit", label: "Audit log" }, { tab: "ledger", label: "Ledger" },
-                        { tab: "claims", label: "Claims" }, { tab: "policies", label: "Policies" }] },
+                  nav: [{ tab: "audit", label: "Audit log" }, { tab: "reserves", label: "Pool balance" },
+                        { tab: "ledger", label: "Ledger" }, { tab: "claims", label: "Claims" },
+                        { tab: "policies", label: "Policies" }, { tab: "people", label: "People" },
+                        { tab: "integrations", label: "Integrations" }] },
 };
 
 type RoleGuide = { duties: string[]; actions: string[]; limits: string[] };
@@ -66,18 +82,20 @@ export const ROLE_GUIDE: Record<string, RoleGuide> = {
              "A claim token works once and expires after 48 hours.", "You cannot review or settle any claim."],
   },
   CLAIM_REVIEWER: {
-    duties: ["Review claims assigned to you: check gates, evidence and the token calculation.",
+    duties: ["Take claims from the shared review queue (\"Take next claim\") and review them: check gates, evidence and the token calculation.",
              "Approve, partially approve, reject or ask for more information, with a written rationale.",
              "Vote on appeals you are assigned to."],
-    actions: ["Request information", "Decide (approve / partial / reject)", "Exclude specific model calls",
-              "Vote on an appeal"],
+    actions: ["Take the next claim from the queue", "Ask the claimant for more information",
+              "Add internal notes", "Escalate a hard claim to a senior reviewer",
+              "Decide (approve / partial / reject)", "Exclude specific model calls", "Vote on an appeal"],
     limits: ["You never review a claim you filed or one from your own organisation account.",
              "You cannot decide on a claim you are not assigned to.",
              "Claims flagged two-person need a second, different reviewer."],
   },
   SENIOR_REVIEWER: {
     duties: ["Handle escalations, two-person reviews and appeals.", "Oversee reviewer decisions and the ledger."],
-    actions: ["Everything a reviewer can do", "Second decision on two-person claims", "Decide appeals",
+    actions: ["Everything a reviewer can do", "Take escalated claims from the queue",
+              "Second decision on two-person claims", "Decide appeals",
               "Read the ledger and audit log"],
     limits: ["You cannot second your own first decision.", "You cannot decide appeals on claims you decided originally."],
   },
@@ -89,26 +107,29 @@ export const ROLE_GUIDE: Record<string, RoleGuide> = {
   },
   POLICY_APPROVER: {
     duties: ["Check submitted policy versions against the pool's rules and approve or return them."],
-    actions: ["Approve a submitted version", "Return it to the author"],
+    actions: ["Approve a submitted version", "Return it to the author (they get a new draft to fix)"],
     limits: ["You never approve a version you wrote.", "Approval does not activate it; a pool admin does."],
   },
   POOL_ADMIN: {
     duties: ["Assign reviewers to claims and appeals.", "Activate approved policies.",
              "Keep the reserve funded and watch the ledger."],
-    actions: ["Assign or reassign reviewers", "Activate a policy version", "Replenish the reserve",
-              "View all claims, the ledger and the audit log"],
+    actions: ["Assign or reassign reviewers", "Activate a policy version", "Add funds to a client's pool",
+              "Add people and grant or remove roles", "Confirm project integrations",
+              "Add notes and flag claims", "View all claims, the ledger and the audit log"],
     limits: ["You cannot decide claims unless you also hold a reviewer role.",
              "Settlement is done by the ledger service, not by a person."],
   },
   PROVIDER_ORG_OWNER: {
     duties: ["Own the provider organisation: its members, roles and integrations with Secure Token projects."],
-    actions: ["Grant and remove provider roles", "Approve project integrations", "Full read access"],
+    actions: ["Add people and grant or remove any provider role", "Confirm project integrations",
+              "Add funds to a client's pool", "Full read access"],
     limits: ["Role changes and integrations are audited.", "Same separation-of-duty rules apply if you also review."],
   },
   POOL_AUDITOR: {
     duties: ["Independently check claims, policies, the ledger and the audit trail."],
-    actions: ["Read everything", "Export the audit log"],
-    limits: ["Read-only: you cannot change any claim, policy or ledger entry."],
+    actions: ["Read everything", "Export the audit log as CSV", "Add notes to a claim",
+              "Flag a claim for the pool admins' attention"],
+    limits: ["You cannot decide, assign or settle claims, or change any policy or ledger entry."],
   },
 };
 
@@ -280,6 +301,9 @@ function ProviderWorkspace({ me, banner, setBanner, notify, fail, onSignOut }: W
                 )}
                 {tab === "policies" && <PoliciesView key={`p${reloadKey}${activeRole}`} has={has} notify={notify} fail={fail} />}
                 {tab === "ledger" && <LedgerView key={`l${reloadKey}`} fail={fail} />}
+                {tab === "reserves" && <ReservesView key={`r${reloadKey}`} has={has} notify={notify} fail={fail} />}
+                {tab === "people" && <PeopleView key={`u${reloadKey}`} has={has} notify={notify} fail={fail} />}
+                {tab === "integrations" && <IntegrationsView key={`i${reloadKey}`} has={has} notify={notify} fail={fail} />}
                 {tab === "audit" && <AuditView key={`a${reloadKey}`} fail={fail} />}
               </>
             )}
@@ -296,14 +320,20 @@ function ClaimsView({ me, has, notify, fail, mode }: ViewProps & { me: Me; mode:
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
   const [detail, setDetail] = useState<ClaimDetail | null>(null);
   const tick = useLiveTick();
+  const [queue, setQueue] = useState<{ waiting: number; escalated: number } | null>(null);
+  const reviewsClaims = has("CLAIM_REVIEWER", "SENIOR_REVIEWER");
+  const seesQueue = reviewsClaims || has("POOL_ADMIN", "PROVIDER_ORG_OWNER");
 
   const load = useCallback(async () => {
     try {
+      if (seesQueue) {
+        setQueue(await providerApi<{ waiting: number; escalated: number }>("/review-queue").catch(() => null));
+      }
       setClaims(await providerApi<ClaimSummary[]>("/claims"));
     } catch (err) {
       fail(err, "Unable to load claims");
     }
-  }, [fail]);
+  }, [fail, seesQueue]);
   const open = useCallback(async (claimId: string) => {
     try {
       setDetail(await providerApi<ClaimDetail>(`/claims/${claimId}`));
@@ -331,6 +361,17 @@ function ClaimsView({ me, has, notify, fail, mode }: ViewProps & { me: Me; mode:
       if (detail) await open(detail.claim_id);
     } catch (err) {
       fail(err, "Action failed");
+    }
+  };
+
+  const takeNext = async () => {
+    try {
+      const taken = await providerApi<ClaimSummary>("/claims/take-next", { method: "POST" });
+      notify("Claim assigned to you");
+      await load();
+      await open(taken.claim_id);
+    } catch (err) {
+      fail(err, "No claim taken");
     }
   };
 
@@ -376,6 +417,18 @@ function ClaimsView({ me, has, notify, fail, mode }: ViewProps & { me: Me; mode:
           <h3>Claims</h3>
           <span className="badge">{claims.length}</span>
         </div>
+        {queue && (
+          <div className="btn-row queue-row">
+            <span className="muted-text">Review queue: <strong>{queue.waiting}</strong> waiting for a reviewer
+              {queue.escalated ? <>, <strong>{queue.escalated}</strong> escalated to seniors</> : null}</span>
+            {reviewsClaims && (
+              <button type="button" className="btn-primary" onClick={() => void takeNext()}
+                      disabled={queue.waiting + (has("SENIOR_REVIEWER") ? queue.escalated : 0) === 0}>
+                Take next claim
+              </button>
+            )}
+          </div>
+        )}
         {claims.length === 0 ? <p className="muted-text">No claims visible to you.</p> : (
           <div className="data-table-wrap">
             <table className="data-table" aria-label="Claims">
@@ -464,6 +517,35 @@ function ClaimsView({ me, has, notify, fail, mode }: ViewProps & { me: Me; mode:
             </div>
           )}
 
+          {detail.notes !== undefined && (
+            <div className="sub-list" aria-label="Internal notes">
+              <h3>Internal notes</h3>
+              {detail.notes.length === 0 && <p className="muted-text">No notes yet. The claimant never sees these.</p>}
+              {detail.notes.map((n, i) => (
+                <div key={i} className={`sub-item note-${n.kind}`}>
+                  <span className={n.kind === "flag" ? "badge err" : n.kind === "escalation" ? "badge warn" : "badge"}>{n.kind}</span>{" "}
+                  {n.text} <span className="muted-text">· {n.by} · {new Date(n.at).toLocaleString()}</span>
+                </div>
+              ))}
+              <form className="inline-form" onSubmit={(event) => {
+                event.preventDefault();
+                const formElement = event.currentTarget;
+                const form = new FormData(formElement);
+                void act(`/claims/${detail.claim_id}/notes`, { text: form.get("note"), flag: form.get("flag") === "on" },
+                         form.get("flag") === "on" ? "Claim flagged for the pool admins" : "Note added")
+                  .then(() => formElement.reset());
+              }}>
+                <div className="field-row">
+                  <input className="field" name="note" placeholder="Add an internal note" aria-label="Internal note" required />
+                  {has("POOL_AUDITOR", "POOL_ADMIN", "PROVIDER_ORG_OWNER") && (
+                    <label className="checkbox-label"><input type="checkbox" name="flag" /> Flag for attention</label>
+                  )}
+                  <button type="submit" className="btn-secondary">Add note</button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {has("CLAIM_REVIEWER", "SENIOR_REVIEWER") && assignedToMe && ["MANUAL_REVIEW", "ESCALATED"].includes(detail.status) && (
             <form className="inline-form" onSubmit={(event) => {
               event.preventDefault();
@@ -484,9 +566,20 @@ function ClaimsView({ me, has, notify, fail, mode }: ViewProps & { me: Me; mode:
               </div>
               <div className="btn-row">
                 <button type="submit" className="btn-primary">Record decision</button>
-                <button type="button" className="btn-secondary" onClick={() => void act(`/claims/${detail.claim_id}/request-information`, {
-                  reason: "Additional evidence required", categories: ["FAILURE_ATTRIBUTION"], expected_state_version: detail.state_version,
-                }, "Information requested")}>Request information</button>
+                <button type="button" className="btn-secondary" onClick={(event) => {
+                  const text = String(new FormData(event.currentTarget.form ?? undefined).get("rationale") || "").trim();
+                  void act(`/claims/${detail.claim_id}/request-information`, {
+                    reason: text || "Additional evidence required", categories: ["FAILURE_ATTRIBUTION"],
+                    expected_state_version: detail.state_version }, "Information requested from the claimant");
+                }}>Ask the claimant for more information</button>
+                {detail.status === "MANUAL_REVIEW" && !has("SENIOR_REVIEWER") && (
+                  <button type="button" className="btn-secondary" onClick={(event) => {
+                    const text = String(new FormData(event.currentTarget.form ?? undefined).get("rationale") || "").trim();
+                    void act(`/claims/${detail.claim_id}/escalate`, {
+                      reason: text || "Needs a senior reviewer's opinion", expected_state_version: detail.state_version,
+                    }, "Escalated to a senior reviewer");
+                  }}>Escalate to a senior</button>
+                )}
               </div>
             </form>
           )}
@@ -613,6 +706,7 @@ function PoliciesView({ has, notify, fail }: ViewProps) {
               <div className="btn-row">
                 {p.state === "DRAFT" && has("POLICY_AUTHOR") && <button type="button" className="btn-secondary" onClick={() => void transition(p, "submit")}>Submit</button>}
                 {p.state === "SUBMITTED" && has("POLICY_APPROVER") && <button type="button" className="btn-secondary" onClick={() => void transition(p, "approve")}>Approve</button>}
+                {p.state === "SUBMITTED" && has("POLICY_APPROVER") && <button type="button" className="btn-secondary" onClick={() => void transition(p, "return")}>Return to author</button>}
                 {p.state === "APPROVED" && has("POOL_ADMIN", "PROVIDER_ORG_OWNER") && <button type="button" className="btn-primary" onClick={() => void transition(p, "activate")}>Activate</button>}
                 {p.state === "ACTIVE" && has("POOL_ADMIN", "PROVIDER_ORG_OWNER") && <button type="button" className="btn-danger" onClick={() => void transition(p, "disable")}>Disable</button>}
               </div>
@@ -656,14 +750,196 @@ function LedgerView({ fail }: { fail: ViewProps["fail"] }) {
   );
 }
 
+/** The pool balance per client: funded, paid out, what is left this cycle. Admins and the owner add funds. */
+function ReservesView({ has, notify, fail }: ViewProps) {
+  const [rows, setRows] = useState<Reserve[]>([]);
+  const tick = useLiveTick(15000);
+  const load = useCallback(() => providerApi<Reserve[]>("/reserves").then(setRows)
+    .catch((err) => { if (tick === 0) fail(err, "Unable to load the pool balance"); }), [fail, tick]);
+  useEffect(() => { void load(); }, [load]);
+  const canFund = has("POOL_ADMIN", "PROVIDER_ORG_OWNER");
+  const total = (key: "balance" | "funded" | "paid_out") => rows.reduce((sum, r) => sum + Number(r[key]), 0);
+  const currency = rows[0]?.currency ?? "";
+  const fund = async (reserveId: string, event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const amount = String(new FormData(event.currentTarget).get("amount") ?? "");
+    try {
+      await providerApi(`/reserves/${reserveId}/fund`, { method: "POST", body: JSON.stringify({ amount }) });
+      notify(`Added ${amount} ${currency} to the pool`);
+      await load();
+    } catch (err) { fail(err, "Funding failed"); }
+  };
+  return (
+    <>
+      <div className="stat-grid">
+        <div className="stat-card"><div className="stat-label">Pool balance</div><div className="stat-value">{total("balance").toFixed(2)} {currency}</div></div>
+        <div className="stat-card"><div className="stat-label">Funded</div><div className="stat-value">{total("funded").toFixed(2)}</div></div>
+        <div className="stat-card"><div className="stat-label">Paid out in claims</div><div className="stat-value">{total("paid_out").toFixed(2)}</div></div>
+        <div className="stat-card"><div className="stat-label">Clients</div><div className="stat-value">{new Set(rows.map((r) => r.client_ref)).size}</div></div>
+      </div>
+      <div className="drawer-section">
+        <h3>Pools by client</h3>
+        {rows.length === 0 ? <p className="muted-text">No pools opened yet.</p> : (
+          <table className="data-table">
+            <thead><tr><th>Client</th><th>Cycle</th><th>Balance</th><th>Monthly limit</th><th>Paid out</th>{canFund && <th>Add funds</th>}</tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.reserve_id}>
+                  <td>{r.client_ref}</td>
+                  <td>{new Date(r.cycle_start).toLocaleDateString()} to {new Date(r.cycle_end).toLocaleDateString()}</td>
+                  <td><strong>{Number(r.balance).toFixed(2)} {r.currency}</strong></td>
+                  <td>{Number(r.monthly_limit).toFixed(2)}</td>
+                  <td>{Number(r.paid_out).toFixed(2)}</td>
+                  {canFund && (
+                    <td>
+                      <form className="btn-row" onSubmit={(e) => void fund(r.reserve_id, e)}>
+                        <input className="field" name="amount" type="number" min="1" step="0.01" placeholder="Amount"
+                               aria-label={`Amount to add for ${r.client_ref}`} required />
+                        <button type="submit" className="btn-secondary btn-sm">Add</button>
+                      </form>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="muted-text">Simulated money. Every change is an append-only ledger entry; claims are paid from the client's pool.</p>
+      </div>
+    </>
+  );
+}
+
+/** Provider people and their roles. The owner and pool admins add people and grant or remove roles. */
+function PeopleView({ has, notify, fail }: ViewProps) {
+  const [people, setPeople] = useState<ProviderPerson[]>([]);
+  const load = useCallback(() => providerApi<ProviderPerson[]>("/users").then(setPeople)
+    .catch((err) => fail(err, "Unable to load people")), [fail]);
+  useEffect(() => { void load(); }, [load]);
+  const canManage = has("POOL_ADMIN", "PROVIDER_ORG_OWNER");
+  const grant = async (userId: string, role: string) => {
+    try { await providerApi(`/users/${userId}/roles`, { method: "POST", body: JSON.stringify({ role }) });
+          notify(`Granted ${role.replace(/_/g, " ").toLowerCase()}`); await load(); }
+    catch (err) { fail(err, "Granting the role failed"); }
+  };
+  const revoke = async (userId: string, role: string) => {
+    try { await providerApi(`/users/${userId}/roles/${role}`, { method: "DELETE" });
+          notify(`Removed ${role.replace(/_/g, " ").toLowerCase()}`); await load(); }
+    catch (err) { fail(err, "Removing the role failed"); }
+  };
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const element = event.currentTarget;
+    const form = new FormData(element);
+    try {
+      await providerApi("/users", { method: "POST", body: JSON.stringify({
+        email: form.get("email"), display_name: form.get("display_name"), roles: [form.get("role")],
+        password: form.get("password") }) });
+      notify("Person added"); element.reset(); await load();
+    } catch (err) { fail(err, "Adding the person failed"); }
+  };
+  return (
+    <div className="drawer-section">
+      <h3>People ({people.length})</h3>
+      <table className="data-table">
+        <thead><tr><th>Name</th><th>Email</th><th>Roles</th>{canManage && <th>Grant role</th>}</tr></thead>
+        <tbody>
+          {people.map((p) => (
+            <tr key={p.provider_user_id}>
+              <td>{p.display_name}{p.user_kind === "SERVICE" && <span className="badge"> service</span>}</td>
+              <td>{p.email}</td>
+              <td>{p.roles.map((r) => (
+                <span key={r} className="badge">{r.replace(/_/g, " ").toLowerCase()}
+                  {canManage && p.user_kind === "HUMAN" && (
+                    <button type="button" className="collapse-toggle" aria-label={`Remove ${r} from ${p.display_name}`}
+                            onClick={() => void revoke(p.provider_user_id, r)}>×</button>)}
+                </span>))}</td>
+              {canManage && (
+                <td>{p.user_kind === "HUMAN" && (
+                  <select className="field" aria-label={`Grant a role to ${p.display_name}`} value=""
+                          onChange={(e) => { if (e.target.value) void grant(p.provider_user_id, e.target.value); }}>
+                    <option value="">Add role…</option>
+                    {GRANTABLE.filter((r) => !p.roles.includes(r)).map((r) => <option key={r} value={r}>{r.replace(/_/g, " ").toLowerCase()}</option>)}
+                  </select>)}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {canManage && (
+        <form className="inline-form" onSubmit={(e) => void create(e)}>
+          <h4>Add a person</h4>
+          <div className="field-row">
+            <input className="field" name="display_name" placeholder="Name" aria-label="Name" required />
+            <input className="field" name="email" type="email" placeholder="Email" aria-label="Email" required />
+            <input className="field" name="password" type="password" placeholder="Initial password (12+ characters)"
+                   aria-label="Initial password" minLength={12} required />
+            <select className="field" name="role" aria-label="First role" defaultValue="CLAIM_REVIEWER">
+              {GRANTABLE.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ").toLowerCase()}</option>)}
+            </select>
+            <button type="submit" className="btn-primary">Add</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/** Secure Token projects connected to this provider. Both sides must confirm before claims can be filed. */
+function IntegrationsView({ has, notify, fail }: ViewProps) {
+  const [rows, setRows] = useState<ProviderIntegrationRow[]>([]);
+  const load = useCallback(() => providerApi<ProviderIntegrationRow[]>("/integrations").then(setRows)
+    .catch((err) => fail(err, "Unable to load integrations")), [fail]);
+  useEffect(() => { void load(); }, [load]);
+  const confirm = async (id: string) => {
+    try { await providerApi(`/integrations/${id}/confirm`, { method: "POST" }); notify("Integration confirmed"); await load(); }
+    catch (err) { fail(err, "Confirming failed"); }
+  };
+  return (
+    <div className="drawer-section">
+      <h3>Connected projects</h3>
+      {rows.length === 0 ? <p className="muted-text">No Secure Token project is connected yet.</p> : (
+        <table className="data-table">
+          <thead><tr><th>Client</th><th>Region</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.integration_id}>
+                <td>{r.client_ref}</td><td>{r.processing_region}</td>
+                <td><span className={statusBadgeClass(r.status)}>{r.status.replace(/_/g, " ").toLowerCase()}</span></td>
+                <td>{r.status === "PENDING" && has("POOL_ADMIN", "PROVIDER_ORG_OWNER") && (
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => void confirm(r.integration_id)}>Confirm</button>)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function AuditView({ fail }: { fail: ViewProps["fail"] }) {
   const [events, setEvents] = useState<AuditEntry[]>([]);
   useEffect(() => {
     providerApi<AuditEntry[]>("/audit/events").then(setEvents).catch((err) => fail(err, "Unable to load audit events"));
   }, [fail]);
+  const exportCsv = () => {
+    const quote = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const rows = [["when", "actor_type", "action", "entity_type", "entity_id", "result"],
+                  ...events.map((e) => [e.occurred_at, e.actor_type, e.action, e.entity_type, e.entity_id ?? "", e.result_code])];
+    const blob = new Blob([rows.map((r) => r.map(quote).join(",")).join("\n")], { type: "text/csv" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `pool-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
   return (
     <div className="drawer-section">
-      <h3>Audit events</h3>
+      <div className="card-header">
+        <h3>Audit events</h3>
+        <button type="button" className="btn-secondary" onClick={exportCsv} disabled={!events.length}>Export CSV</button>
+      </div>
       <div className="sub-list">
         {events.map((e) => (
           <div key={e.event_id} className="sub-item">

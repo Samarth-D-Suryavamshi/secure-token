@@ -36,22 +36,28 @@ an SMTP problem cannot turn an invitation or MFA setup into a server error.
 Each person has one role **per project**. The same person can be an owner in one project and a viewer in another;
 the sidebar's project switcher shows your role in each.
 
-| Action | OWNER | ADMIN | MEMBER | VIEWER |
-|---|---|---|---|---|
-| Create a new project (you become its owner) | ✓ | ✓ | ✓ | ✓ |
-| View the project, tasks, usage, claims about your tasks | ✓ | ✓ | ✓ | ✓ |
-| Mark any agent output "Not satisfied" with a reason | ✓ | ✓ | ✓ | ✓ |
-| Chat, create tasks, attach and @-tag files; work on own tasks | ✓ | ✓ | ✓ | — |
-| `@agent:ROLE` and `/tool` on a task you may work on | ✓ | ✓ | ✓ | — |
-| Work on anyone's tasks | ✓ | ✓ | — | — |
-| Accept artifacts, create plans, review diffs | ✓ | ✓ | ✓ | — |
-| Approve snapshots, waive artifacts, approve corrections | ✓ | ✓ | — | — |
-| Connect repositories | ✓ | ✓ | — | — |
-| Add people (existing accounts directly, others by invitation), change roles, remove members | ✓ | ✓ (not the owner or other admins; cannot create admins) | — | — |
-| Manage agents and grants | ✓ | ✓ | — | — |
-| See the full member list and security events; resolve feedback | ✓ | ✓ | names and roles only | — |
-| **File insurance claims** (pick task, choose evidence, preview, sign and send) | ✓ | ✓ | — | — |
-| Transfer ownership | ✓ | — | — | — |
+| Action | OWNER | ADMIN | REVIEWER | MEMBER | VIEWER |
+|---|---|---|---|---|---|
+| Create a new project (you become its owner) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| View the project, tasks, usage, task threads | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Mark any agent output "Not satisfied" with a reason | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Chat, create tasks, attach and @-tag files; work on own tasks | ✓ | ✓ | — | ✓ | — |
+| `@agent`, `/tool` on a task you may work on | ✓ | ✓ | — | ✓ | — |
+| Answer a task's questions in its thread; approve or reject specs | ✓ | ✓ | ✓ | own tasks | — |
+| Work on anyone's tasks | ✓ | ✓ | — | — | — |
+| Accept artifacts, review agent diffs | ✓ | ✓ | ✓ | ✓ | — |
+| Approve snapshots | ✓ | ✓ | ✓ | — | — |
+| Waive artifacts, approve corrections, connect repositories | ✓ | ✓ | — | — | — |
+| See internal evaluations, failure diagnoses and quality KPIs | ✓ | ✓ | — | — | — |
+| Add people, change roles, remove members | ✓ | ✓ (not the owner or other admins) | — | — | — |
+| Manage agents, custom agent instructions and grants | ✓ | ✓ | — | — | — |
+| Register, start and stop local services | ✓ | ✓ | — | — | — |
+| See security events; resolve feedback | ✓ | ✓ | — | — | — |
+| **File insurance claims**; see the pool balance | ✓ | ✓ | — | — | — |
+| Transfer ownership | ✓ | — | — | — | — |
+
+User ids in request bodies are never trusted: the middleware rejects any that differ from the signed-in user
+(`ACTOR_MISMATCH`). Two people changing the same thing at once get a 409 "changed elsewhere; reload", never a 500.
 
 The server is the authority: `authz.CAPABILITIES` defines what each role may do, and `GET /api/v1/me` sends it for
 each project. The UI (`src/frontend/rbac.ts`) only hides what you cannot use. Every denial is a security event.

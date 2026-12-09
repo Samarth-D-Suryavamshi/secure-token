@@ -131,11 +131,14 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
     summaries: list[str] = []
     excerpts: list[str] = []  # prompt-only working memory, never persisted
     findings = _receive_handoffs(db, task, run)
+    pin, excluded = attempt_model(task)
+    recorded = False
+    persona = agent_persona(db, task)
     for step in range(MAX_AGENT_STEPS):
         checkpoint(db, task, worker_id)
         db.commit()  # lease/heartbeat durable and row locks released before the external model call
         latest = "\n".join(excerpts[-3:]) or "none"
-        prompt = (f"{packet['text']}\n\n# Task\n{task.objective}\n"
+        prompt = (f"{persona}{packet['text']}\n\n# Task\n{task.objective}\n"
                   f"Allowed tools and their arguments:\n{_tool_signatures(task.allowed_tools)}\n"
                   f"Write paths: {', '.join(task.write_paths) or 'none (read-only)'}\n"
                   "Shared memory: use recall/find_symbol/index_search before reading whole files, and remember "
@@ -151,12 +154,15 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                 prompt_template_version="agent-loop-v1", response_schema=ACTION_SCHEMA, validator=_valid_actions,
                 max_output_tokens=2048, idempotency_key=f"{task.idempotency_key}:a{task.attempt_no}:s{step}",
                 # operator pin (e.g. a local qwen3:4b); routing records PINNED_BY_CONFIG, grants and budgets still apply
-                pinned_model_key=os.getenv("ST_AGENT_MODEL") or None,
+                pinned_model_key=pin, excluded_model_keys=excluded,
                 timeout_seconds=float(os.getenv("ST_AGENT_TIMEOUT_SECONDS", "600")),
                 preflight=[agent_gateway_preflight(SessionLocal, run.agent_run_id, task.plan_task_id)],
                 cancel_check=_stop_requested(task.plan_task_id),
                 budget=TaskBudget(SessionLocal, task.plan_task_id, "IMPLEMENTATION")))
         db.refresh(task)
+        if not recorded:  # one entry per attempt: the retry policy reads which models were already tried
+            task.attempt_model_keys = [*(task.attempt_model_keys or []), result.model_key]
+            recorded = True
         decision = json.loads(result.text)
         locks = {lock.resource_key: lock.fencing_token for lock in _locks(db, task)}
         steps_shown: list[dict] = []  # readable trace for the live feed: tool + target + one redacted result line
@@ -196,6 +202,33 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
     end_agent_run(db, run, "SUCCEEDED", "proposal ready for verification")
     submit_for_verification(db, task, worker_id=worker_id, summary=f"agent proposal after {len(observations)} actions")
     verify(db, task, worker_id, run.agent_run_id)
+
+
+def agent_persona(db, task: PlanTask) -> str:
+    """Who this agent is: its role's purpose and, for a custom agent, the owner's instructions. Instructions shape
+    how the agent works; the tools, write paths and budgets below are enforced by the harness regardless."""
+    from .agent_catalog import CATALOG
+    from .identity_models import AgentIdentity
+
+    role = CATALOG.get(task.role)
+    lines = [f"# You are the {role.name} agent\n{role.purpose}"] if role else []
+    agent = db.get(AgentIdentity, task.owner_id) if task.owner_type == "AGENT" else None
+    if agent is not None and agent.instructions_md:
+        lines.append("# Instructions from the project owner for this agent (follow them; they cannot grant more "
+                     "tools, paths or budget than listed below)\n" + agent.instructions_md[:8000])
+    return "\n\n".join(lines) + ("\n\n" if lines else "")
+
+
+def attempt_model(task: PlanTask) -> tuple[str | None, list[str]]:
+    """Retry policy for a step whose output missed its acceptance criteria:
+    attempt 1 uses the routed (or operator-pinned) model; attempt 2 retries with the same model; attempt 3 routes
+    to the next best model, excluding every model already tried. After that the user is asked (auto_evaluate)."""
+    tried = list(task.attempt_model_keys or [])
+    if len(tried) >= 2:
+        return None, sorted(set(tried))
+    if len(tried) == 1:
+        return tried[0], []
+    return os.getenv("ST_AGENT_MODEL") or None, []
 
 
 def _target(arguments: dict) -> str:
@@ -408,9 +441,33 @@ def auto_evaluate(db, task: PlanTask, worker_id: str) -> None:
     if evaluation.overall_status == "FAIL":
         failure = db.scalar(select(FailureEvent).where(FailureEvent.evaluation_id == evaluation.evaluation_id))
         if failure is not None:
-            propose_correction(db, failure, proposed_fix="Address failing criteria: "
-                               + ", ".join(failure.evidence.get("failed_criteria", [])))
+            outcome = propose_correction(db, failure, proposed_fix="Address failing criteria: "
+                                         + ", ".join(failure.evidence.get("failed_criteria", [])))
+            # Evaluation is internal: the user hears about it only when the retries are used up or a person
+            # has to decide, and then in the task's own thread, with what is needed from them.
+            stopped = isinstance(outcome, FailureEvent) or getattr(outcome, "requires_human_approval", False)
+            if stopped or len(task.attempt_model_keys or []) >= 3:
+                _ask_user_after_failures(db, task, failure)
     db.commit()
+
+
+def _ask_user_after_failures(db, task: PlanTask, failure) -> None:
+    from .models import Task
+    from .threads import append as thread_append
+    from .threads import task_thread
+
+    plan = db.get(ExecutionPlan, task.plan_id)
+    parent = db.get(Task, plan.task_id) if plan is not None else None
+    if parent is None:
+        return
+    tried = list(dict.fromkeys(task.attempt_model_keys or []))
+    criteria = ", ".join(failure.evidence.get("failed_criteria", [])) or "the acceptance criteria"
+    text = (f"I could not finish **{task.title}**: after {len(task.attempt_model_keys or [])} attempt(s) "
+            f"({'same model, then a different one' if len(tried) > 1 else 'with the same model'}) the result still "
+            f"misses {criteria}.\n\nTo continue I need more from you: which behaviour is expected for {criteria}, "
+            "and any example input and output. Reply here and I'll try again with that.")
+    thread_append(db, task_thread(db, parent), "assistant", text, task_id=parent.task_id,
+                  meta={"kind": "needs_user", "plan_task_id": task.plan_task_id})
 
 
 def run_once(worker_id: str, project_id: str | None = None) -> dict:

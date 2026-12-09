@@ -15,7 +15,7 @@ from tests.integration.test_identity_rbac import (
 from tests.support import TEST_PASSWORD, provision_user, user_client
 
 
-def test_any_signed_in_user_creates_a_project_without_a_repository():
+def test_a_project_without_a_repository_gets_its_own_workspace():
     member = user_client(app, "Fresh")
     created = member.post("/api/v1/projects", json={"name": "  Empty start  "})
     assert created.status_code == 201, created.text

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -373,9 +374,18 @@ def test_uc2_role_denials_are_enforced_by_the_server(tmp_path):
 
 
 # ------------------------------------------------------------------ UC3: debug a connected repository
-def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer):
+def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer, monkeypatch):
+    """How an agent edits code: tool calls in its own workspace copy (read_file, apply_patch; never a shell),
+    tests in the sandbox, an independent review, then a fenced merge into the project's local clone and a git
+    commit on its own branch."""
+    monkeypatch.setenv("ST_GIT_AUTOCOMMIT", "true")
     model = engineer(ScriptedEngineer())
     team = onboard(tmp_path, "bugfix-repo")
+    git = ["git", "-C", str(team["repo"]), "-c", "user.name=ST Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    (team["repo"] / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "baseline"], check=True)
     assert run_unittests(team["repo"]) != 0  # the bug is real
     seeded = seed_task(team, DEBUG_REQUEST, DEBUG_SPEC, [("AC-1", "all pager tests pass")])
     approve_snapshot_and_artifacts(team, seeded)
@@ -399,10 +409,33 @@ def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer):
     with SessionLocal() as db:
         handoffs = db.scalars(select(AgentHandoff).where(AgentHandoff.plan_id == plan["plan_id"])).all()
         assert {h.status for h in handoffs} == {"ACCEPTED"} and len(handoffs) == 3  # discover->fix->review->verify
-    quality = team["viewer"].get(f"/api/v1/projects/{team['project_id']}/quality")
+    # The edit is a commit on the task's branch in the local clone; nothing was pushed.
+    branch = subprocess.run([*git, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    assert branch.startswith("st/task-")
+    changed = subprocess.run([*git, "show", "--name-only", "--format=", "HEAD"], capture_output=True, text=True, check=True).stdout
+    assert changed.split() == ["src/pager.py"]
+    assert subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout.strip() == ""
+    # The live feed shows each step's reasoning and its tool calls by target; tool rows never carry file contents.
+    # (Only project members, who can already read the code, can open the feed.)
+    feed = team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/agent-feed").json()
+    actions = [a for item in feed["items"] for a in item.get("actions") or []]
+    assert any(a.get("tool") == "apply_patch" and a.get("target") == "src/pager.py" for a in actions)
+    assert all("(total + per_page - 1)" not in repr(a) for a in actions)
+    assert team["owner"].get(f"/api/v1/tasks/{seeded['task_id']}/agent-feed").status_code == 200
+    # Evaluation is internal: owners and admins investigate it; members and viewers never see it.
+    quality = team["owner"].get(f"/api/v1/projects/{team['project_id']}/quality")
     assert quality.status_code == 200 and quality.json()["task_success_rate"]["numerator"] == 4
+    assert team["viewer"].get(f"/api/v1/projects/{team['project_id']}/quality").status_code == 403
+    assert team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/evaluations").status_code == 403
     usage = team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/usage-by-stage")
     assert usage.status_code == 200
+    # Proof of execution in the task's own thread: the file, its diff, the check that ran and the commit.
+    thread = team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/messages").json()["messages"]
+    changed = next(m for m in thread if m["meta"].get("kind") == "changes")
+    assert [f["path"] for f in changed["meta"]["files"]] == ["src/pager.py"]
+    assert changed["meta"]["files"][0]["added"] >= 1 and "@@" in changed["meta"]["files"][0]["diff"]
+    assert changed["meta"]["git"]["branch"].startswith("st/task-")
+    assert changed["meta"]["git"]["commit"][:10] in changed["text"]
 
 
 class SlowEngineer(ScriptedEngineer):

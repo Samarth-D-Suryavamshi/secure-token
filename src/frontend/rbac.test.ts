@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { capabilities, consoleFor, Role, View, viewsFor } from "./rbac";
 
-const ROLES: Role[] = ["OWNER", "ADMIN", "MEMBER", "VIEWER"];
+const ROLES: Role[] = ["OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER"];
 
 // Mirrors the server guards: OWNER/ADMIN for waivers, snapshot approval, corrections and agent grants;
-// OWNER only for claims and ADMIN invitations; WRITERS (not VIEWER) for tasks, plans, artifacts and review.
+// OWNER/ADMIN for claims, OWNER for ADMIN invitations; REVIEWER reviews and approves but never starts work.
 const MATRIX: Record<string, Role[]> = {
   createTask: ["OWNER", "ADMIN", "MEMBER"],
   connectRepository: ["OWNER", "ADMIN"],
@@ -12,15 +12,15 @@ const MATRIX: Record<string, Role[]> = {
   inviteAdmin: ["OWNER"],
   transferOwnership: ["OWNER"],
   manageAgents: ["OWNER", "ADMIN"],
-  viewAgents: ["OWNER", "ADMIN", "MEMBER"],
-  approveSnapshot: ["OWNER", "ADMIN"],
+  viewAgents: ["OWNER", "ADMIN", "REVIEWER", "MEMBER"],
+  approveSnapshot: ["OWNER", "ADMIN", "REVIEWER"],
   waiveArtifact: ["OWNER", "ADMIN"],
-  acceptArtifact: ["OWNER", "ADMIN", "MEMBER"],
+  acceptArtifact: ["OWNER", "ADMIN", "REVIEWER", "MEMBER"],
   createPlan: ["OWNER", "ADMIN", "MEMBER"],
-  review: ["OWNER", "ADMIN", "MEMBER"],
+  review: ["OWNER", "ADMIN", "REVIEWER", "MEMBER"],
   approveCorrection: ["OWNER", "ADMIN"],
   fileClaim: ["OWNER", "ADMIN"],
-  viewUsage: ["OWNER", "ADMIN", "MEMBER", "VIEWER"],
+  viewUsage: ["OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER"],
   viewSecurityEvents: ["OWNER", "ADMIN"],
 };
 
@@ -55,13 +55,15 @@ describe("role capability matrix", () => {
     const has = (role: Role, view: View) => viewsFor(role).includes(view);
     expect(ROLES.filter((role) => has(role, "insurance"))).toEqual(["OWNER", "ADMIN"]);
     expect(ROLES.filter((role) => has(role, "security"))).toEqual(["OWNER", "ADMIN"]);
-    expect(ROLES.filter((role) => has(role, "agents"))).toEqual(["OWNER", "ADMIN", "MEMBER"]);
-    expect(ROLES.filter((role) => has(role, "workspace"))).toEqual(["OWNER", "ADMIN", "MEMBER"]);
+    expect(ROLES.filter((role) => has(role, "agents"))).toEqual(["OWNER", "ADMIN", "REVIEWER", "MEMBER"]);
+    // everyone can open task threads; only these roles may start work from the workspace
+    expect(ROLES.filter((role) => capabilities(role).createTask)).toEqual(["OWNER", "ADMIN", "MEMBER"]);
+    expect(capabilities("REVIEWER").approveSnapshot && !capabilities("REVIEWER").manageTeam
+           && !capabilities("REVIEWER").fileClaim).toBe(true);
     expect(has("VIEWER", "team")).toBe(false);
     for (const role of ROLES) {
       expect(new Set(viewsFor(role)).size).toBe(viewsFor(role).length);
       if (has(role, "security")) expect(capabilities(role).viewSecurityEvents).toBe(true);
-      if (has(role, "workspace")) expect(capabilities(role).createTask).toBe(true);
     }
     expect(viewsFor(null)).toEqual(["projects"]);
   });

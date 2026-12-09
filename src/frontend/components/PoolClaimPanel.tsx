@@ -35,7 +35,7 @@ type ClaimDetail = ProjectedClaim & {
 };
 
 const CATEGORY_LABELS: Record<string, string> = {
-  TASK_OUTCOME: "Task outcome", REQUIREMENT_HASH: "Approved requirement (hash)", SNAPSHOT_HASHES: "Before/after snapshots (hashes)",
+  TASK_OUTCOME: "Task outcome", REQUIREMENT_HASH: "Approved requirement (fingerprint)", SNAPSHOT_HASHES: "Before/after snapshots (fingerprints)",
   AC_RESULTS: "Acceptance-criteria results", USAGE: "Model calls and token counts",
   FAILURE_ATTRIBUTION: "Failure cause and certainty", USER_FEEDBACK: "\"Not satisfied\" feedback on this task",
 };
@@ -50,8 +50,8 @@ function PayloadView({ payload }: { payload: Record<string, unknown> }) {
         <tbody>
           <tr><th>Claim</th><td>{String(ctx.claim_type ?? "—")} · “{String(ctx.reason ?? "")}”{ctx.note_to_reviewer ? ` · note: ${ctx.note_to_reviewer}` : ""}</td></tr>
           <tr><th>Task</th><td>{p.task?.terminal_status} · finished {p.task?.terminal_at ? new Date(p.task.terminal_at).toLocaleString() : "—"}{p.task?.requirement_modified_after_r2 ? " · requirement changed after approval" : ""}</td></tr>
-          <tr><th>Requirement</th><td>{p.requirement?.approved ? "approved" : "not approved"} · {p.requirement?.readiness ?? "—"} · <span className="mono">{String(p.requirement?.requirement_hash ?? "—").slice(0, 16)}</span></td></tr>
-          <tr><th>Snapshots</th><td>before <span className="mono">{String(p.snapshots?.pre?.hash ?? "—").slice(0, 16)}</span> · after {p.snapshots?.post?.present ? <span className="mono">{String(p.snapshots.post.hash).slice(0, 16)}</span> : "none"}</td></tr>
+          <tr><th>Requirement</th><td>{p.requirement?.approved ? "approved" : "not approved"} · {p.requirement?.readiness ?? "—"} · fingerprint included</td></tr>
+          <tr><th>Snapshots</th><td>before: {p.snapshots?.pre?.hash ? "included" : "missing"} · after: {p.snapshots?.post?.present ? "included" : "none"}</td></tr>
           <tr><th>Acceptance</th><td>{(p.acceptance ?? []).length === 0 ? "not included" : (p.acceptance as any[]).map((a) => `${a.criterion_ref}: ${a.outcome}`).join(" · ")}</td></tr>
           <tr><th>Failure</th><td>{p.failure?.category ?? "not included"} ({String(p.failure?.attribution_certainty ?? "").toLowerCase()})</td></tr>
           <tr><th>Model calls</th><td>{(p.model_calls ?? []).length === 0 ? "not included" : `${p.model_calls.length} call(s): ` + (p.model_calls as any[]).map((c) => `${c.model} ${c.token_categories?.input ?? "?"}/${c.token_categories?.output ?? "?"} tok${c.causally_linked ? " (linked)" : ""}`).join(" · ")}</td></tr>
@@ -90,6 +90,12 @@ type PoolClaimPanelProps = {
 };
 
 /** Core side of the simulated Pool (child 16): connect, consent, export, then follow status. */
+type PoolBalance = {
+  claims: number; pending: number; rejected: number; requested_credits: string; approved_credits: string;
+  settled_credits: string; currency: string | null; pool_balance: string | null; pool_currency: string | null;
+  pool_balance_reported_at: string | null; provider: string | null;
+};
+
 export function PoolClaimPanel({ session, activeProject, activeTask: openTask, tasks = [], onNotify }: PoolClaimPanelProps) {
   const projectId = activeProject?.project_id ?? null;
   const projectTasks = tasks.filter((t) => t.project_id === projectId);
@@ -106,6 +112,7 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
   const [selectedIntegration, setSelectedIntegration] = useState("");
   const [consents, setConsents] = useState<Consent[]>([]);
   const [claims, setClaims] = useState<ProjectedClaim[]>([]);
+  const [balance, setBalance] = useState<PoolBalance | null>(null);
   const [signingKey, setSigningKey] = useState<SigningKey | null>(null);
   const [lastExport, setLastExport] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,6 +142,7 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
       ]);
       setIntegrations(list);
       setClaims(projected);
+      setBalance(await api<PoolBalance>(`/api/v1/projects/${projectId}/pool-balance`).catch(() => null));
       setSelectedIntegration((current) => current || list.find((i) => i.status === "ACTIVE")?.integration_id || "");
       if (activeTaskId) {
         setConsents(await api<Consent[]>(`/api/v1/projects/${projectId}/tasks/${activeTaskId}/pool-consents`));
@@ -284,6 +292,20 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
           no real money, insurance, payment or legal process is involved, and Pool decisions never change task outcomes.
         </p>
       </div>
+
+      {balance && (
+        <div className="stat-grid" aria-label="Pool balance">
+          <div className="stat-card"><div className="stat-label">Pool balance{balance.provider ? ` at ${balance.provider}` : ""}</div>
+            <div className="stat-value">{balance.pool_balance !== null ? `${Number(balance.pool_balance).toFixed(2)} ${balance.pool_currency ?? ""}` : "Not reported yet"}</div>
+            {balance.pool_balance_reported_at && <div className="muted-text">as of {new Date(balance.pool_balance_reported_at).toLocaleString()}</div>}</div>
+          <div className="stat-card"><div className="stat-label">Settled to you</div>
+            <div className="stat-value">{Number(balance.settled_credits).toFixed(2)} {balance.currency ?? ""}</div></div>
+          <div className="stat-card"><div className="stat-label">Approved</div>
+            <div className="stat-value">{Number(balance.approved_credits).toFixed(2)}</div></div>
+          <div className="stat-card"><div className="stat-label">Claims open / total</div>
+            <div className="stat-value">{balance.pending} / {balance.claims}</div></div>
+        </div>
+      )}
 
       <div className="drawer-section">
         <div className="card-header">
@@ -438,7 +460,7 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
             {lastExport && (
               <div className="sub-item">
                 <div className="card-header">
-                  <span>Export {lastExport.export_id.slice(0, 8)}…</span>
+                  <span>Evidence package ready</span>
                   <span className={statusBadgeClass(lastExport.status)}>{lastExport.status}</span>
                 </div>
                 <p className="muted-text">
@@ -494,7 +516,7 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
               <dt>Filed</dt><dd>{new Date(detail.filed_at).toLocaleString()}</dd>
               <dt>Approved credits</dt><dd>{detail.credit_quantity ?? "Not decided yet"}</dd>
               <dt>Settled</dt><dd>{detail.settled_credits ? `${detail.settled_credits} ${detail.currency ?? "credits"}` : "Not settled"}</dd>
-              <dt>Payload hash</dt><dd className="mono">{detail.payload_hash.slice(0, 24)}…</dd>
+              <dt>Package fingerprint</dt><dd className="mono">{detail.payload_hash.slice(0, 24)}…</dd>
             </dl>
             <h4>Status history</h4>
             <ol className="claim-history">

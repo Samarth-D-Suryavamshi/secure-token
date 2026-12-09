@@ -64,6 +64,9 @@ enter a context packet. ACL and staleness filters run **before** retrieval ranki
 
 ## Table catalogue (by domain)
 
+**Conversations and services**: `conversation` (one workspace thread per person per project, one per task),
+`conversation_message`, `project_service`.
+
 **Identity and access**: `user_account`, `auth_credential`, `auth_session`, `auth_login_event`,
 `project_membership`, `project_invitation`, `agent_identity`, `agent_grant`, `security_event`, `audit_event`.
 

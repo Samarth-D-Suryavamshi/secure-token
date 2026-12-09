@@ -35,7 +35,7 @@ from .harness_models import (
 )
 
 router = APIRouter()
-READERS = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+READERS = ("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")
 WRITERS = ("OWNER", "ADMIN", "MEMBER")
 
 

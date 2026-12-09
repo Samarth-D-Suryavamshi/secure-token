@@ -11,6 +11,16 @@ goes through one module, the **ProviderGateway** (`gateway.py`). Nothing else ta
 | `anthropic` | central (cloud) | `ANTHROPIC_API_KEY` set | `claude-opus-5-5` | `ANTHROPIC_MODEL` |
 | `openai` | central | `OPENAI_API_KEY` set | `gpt-5` | `OPENAI_MODEL` |
 | `mistral` | central | `MISTRAL_AI_API_KEY` set | `mistral-medium-latest` | `MISTRAL_MODEL`, `MISTRAL_AI_BASE_URL=https://api.mistral.ai/v1` |
+| `gemini` | central | `GEMINI_API_KEY` set | `gemini-flash-latest` | `GEMINI_MODEL` |
+| `deepseek` | central | `DEEPSEEK_API_KEY` set | `deepseek-flash` | `DEEPSEEK_MODEL` |
+| `groq` | central, free tier | `GROQ_API_KEY` set | `openai/gpt-oss-120b` | `GROQ_MODEL` |
+| `cerebras` | central, free tier | `CEREBRAS_API_KEY` set | `gpt-oss-120b` | `CEREBRAS_MODEL` |
+| `openrouter` | central, free tier | `OPENROUTER_API_KEY` set | `openrouter/free` (routes across free models) | `OPENROUTER_MODEL` |
+| `github` | central, free tier | `GITHUB_MODELS_TOKEN` set (never `GITHUB_TOKEN`) | `openai/gpt-4.1` | `GITHUB_MODELS_MODEL` |
+| `huggingface` | central, free tier | `HF_TOKEN` set | `Qwen/Qwen4-35B-A3B` | `HF_MODEL` |
+
+Free tiers are rate-limited: a 429 counts as transient, and after the bounded retries the gateway moves to the next
+provider in the chain. The default model ids were checked against each provider's model list in December 2026.
 
 **Order** (`provider_catalog.provider_chain`): `ST_LLM_PROVIDER` is tried first (default `local`);
 `ST_LLM_FALLBACKS` (comma-separated, e.g. `anthropic,openai,local`) is tried next, in order, when the previous one

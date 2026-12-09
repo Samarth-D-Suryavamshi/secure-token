@@ -20,40 +20,89 @@ type ComposerProps = {
   attachments: File[];
   onAttach: (files: File[]) => void;
   onRemoveAttachment: (index: number) => void;
+  placeholder?: string;
 };
 
 type Suggestion = { label: string; insert: string; hint: string };
 
 export const AGENT_ROLES = ["CONTEXT_CURATOR", "REVIEWER", "TESTER", "IMPLEMENTER", "PLANNER", "DOC_GENERATOR"];
 export const COMMANDS: Suggestion[] = [
-  { label: "/help", insert: "/help", hint: "List what you can type here" },
+  { label: "/help", insert: "/help", hint: "List what you can type here (@file, #tool, @agent, \"quoted text\")" },
+  { label: "/service", insert: "/service ", hint: "List, start or stop this project's local services (owners and admins)" },
   { label: "/tool", insert: "/tool ", hint: "Run one tool on the active task: /tool read_file {\"path\": \"src/app.py\"}" },
-  ...AGENT_ROLES.map((role) => ({ label: `@agent:${role}`, insert: `@agent:${role} `,
-                                  hint: `Ask the ${role.toLowerCase().replace("_", " ")} to do one thing on the active task` })),
 ];
+
+/** Built-in agent roles plus the project's custom agents, offered after "@" (e.g. "@imp" or "@agent:"). */
+export function agentSuggestions(token: string, custom: { name: string; type: string }[]): Suggestion[] {
+  const typed = token.replace(/^@(agent:)?/i, "").toLowerCase();
+  const builtIn = AGENT_ROLES.map((role) => ({ label: `@agent:${role}`, insert: `@agent:${role} `,
+                                              hint: `${role.toLowerCase().replace(/_/g, " ")} (built-in)` }));
+  const mine = custom.map((agent) => ({ label: `@agent:${agent.name}`, insert: `@agent:${agent.name} `,
+                                        hint: `custom ${agent.type.toLowerCase().replace(/_/g, " ")} agent` }));
+  return [...mine, ...builtIn].filter((s) => s.label.slice(7).toLowerCase().startsWith(typed)
+                                       || s.hint.startsWith(typed));
+}
 
 const ACCEPT = ".txt,.md,.json,.yaml,.yml,.csv,.toml,.py,.js,.jsx,.ts,.tsx,.java,.go,.rs,.rb,.php,.cs,.c,.h,.cpp,"
   + ".sql,.sh,.html,.css,.xml,.pdf,.docx,.png,.jpg,.jpeg,.webp,.zip";
 
-/** The token being typed at the caret: "@pa" or "/to", or null. */
-function activeToken(text: string, caret: number): { token: string; start: number } | null {
+type RegistryTool = { name: string; allowed_operation: string;
+                      input_schema: { properties?: Record<string, { type?: string }>; required?: string[] } };
+
+/** "#read_file" becomes the runnable command with the tool's required arguments filled in as blanks. */
+export function toolSuggestion(tool: RegistryTool): Suggestion {
+  const required = tool.input_schema.required ?? [];
+  const args = Object.fromEntries(required.map((key) => [key, tool.input_schema.properties?.[key]?.type === "integer" ? 0 : ""]));
+  return { label: `#${tool.name}`, insert: `/tool ${tool.name} ${JSON.stringify(args)}`,
+           hint: `${tool.allowed_operation === "READ" ? "reads" : "changes"} the task workspace${required.length ? `; needs ${required.join(", ")}` : ""}` };
+}
+
+/** The token being typed at the caret: "@pa", "/to" or "#rea", or null. */
+export function activeToken(text: string, caret: number): { token: string; start: number } | null {
   const before = text.slice(0, caret);
-  const match = /(^|\s)([@/][^\s]*)$/.exec(before);
+  const match = /(^|\s)([@/#][^\s]*)$/.exec(before);
   return match ? { token: match[2], start: caret - match[2].length } : null;
 }
 
 export function Composer({
   promptText, onChangePrompt, onSubmitPrompt, activeProject, activeTask, routingPolicy, showToolRunner,
   onToggleToolRunner, onToggleRoutingPolicy, onOpenSettings, submitting, onStop, attachments, onAttach, onRemoveAttachment,
+  placeholder,
 }: ComposerProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [token, setToken] = useState<{ token: string; start: number } | null>(null);
   const [fileHits, setFileHits] = useState<Suggestion[]>([]);
   const [highlight, setHighlight] = useState(0);
+  const [tools, setTools] = useState<Suggestion[]>([]);
+  const [agentList, setAgentList] = useState<{ project: string; agents: { name: string; type: string }[] } | null>(null);
+
+  // @ autocomplete for agents: the project's custom agents (fetched once per project) plus the built-in roles.
+  const wantsAgents = Boolean(token?.token.startsWith("@"));
+  const projectKey = activeProject?.project_id ?? null;
+  const customAgents = agentList && agentList.project === projectKey ? agentList.agents : null;
+  useEffect(() => {
+    if (!wantsAgents || !projectKey || customAgents !== null) return;
+    api<{ agent_name: string; agent_type: string; status?: string; custom?: boolean }[]>(
+      `/api/v1/projects/${projectKey}/agents`)
+      .then((rows) => setAgentList({ project: projectKey, agents: rows
+        .filter((a) => a.custom && (a.status ?? "ACTIVE") === "ACTIVE")
+        .map((a) => ({ name: a.agent_name.trim().replace(/\s+/g, "-"), type: a.agent_type })) }))
+      .catch(() => setAgentList({ project: projectKey, agents: [] }));
+  }, [wantsAgents, projectKey, customAgents]);
+
+  // # autocomplete: the tools the server actually offers (one request, on first use).
+  const wantsTools = Boolean(token?.token.startsWith("#"));
+  useEffect(() => {
+    if (!wantsTools || tools.length > 0) return;
+    api<{ tools: RegistryTool[] }>("/api/tools/registry")
+      .then((found) => setTools(found.tools.map(toolSuggestion)))
+      .catch(() => setTools([]));
+  }, [wantsTools, tools.length]);
 
   // @ autocomplete: repository files and symbols from the project's code index.
-  const fileQuery = token && token.token.startsWith("@") && !token.token.startsWith("@agent") ? token.token.slice(1) : null;
+  const fileQuery = token && token.token.startsWith("@") && !token.token.toLowerCase().startsWith("@agent")
+    ? token.token.slice(1) : null;
   useEffect(() => {
     if (fileQuery === null || !activeProject) return;
     const handle = window.setTimeout(() => {
@@ -69,10 +118,13 @@ export function Composer({
     return () => window.clearTimeout(handle);
   }, [fileQuery, activeProject]);
 
-  const suggestions: Suggestion[] = !token ? [] : token.token.startsWith("/") || token.token.startsWith("@agent")
+  const agents = token && token.token.startsWith("@") ? agentSuggestions(token.token, customAgents ?? []) : [];
+  const suggestions: Suggestion[] = !token ? [] : token.token.startsWith("#")
+    ? tools.filter((t) => t.label.toLowerCase().startsWith(token.token.toLowerCase())).slice(0, 8)
+    : token.token.startsWith("/")
     ? COMMANDS.filter((c) => c.label.toLowerCase().startsWith(token.token.toLowerCase()))
-    : fileQuery !== null ? [...COMMANDS.filter((c) => c.label.startsWith("@agent") && token.token.length <= 1)
-                                .slice(0, 2), ...fileHits]
+    : token.token.toLowerCase().startsWith("@agent") ? agents.slice(0, 10)
+    : fileQuery !== null ? [...agents.slice(0, token.token.length <= 1 ? 3 : 4), ...fileHits]
     : [];
 
   const pick = (choice: Suggestion) => {
@@ -149,9 +201,9 @@ export function Composer({
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onBlur={() => window.setTimeout(() => setToken(null), 100)}
-          placeholder={activeTask
+          placeholder={placeholder ?? (activeTask
             ? "Ask a question, describe follow-up work, @file to point at code, /help for commands..."
-            : "Ask anything, or describe work to plan, build or fix. @file to point at code, /help for commands..."}
+            : "Ask anything, or describe work to plan, build or fix. @file to point at code, /help for commands...")}
           aria-label="Copilot prompt input"
         />
         <div className="composer-footer">

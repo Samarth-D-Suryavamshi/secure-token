@@ -23,31 +23,47 @@ from sqlalchemy import select
 
 from st_app.crypto_primitives import hash_password
 from st_app.database import SessionLocal
-from st_app.identity import add_owner_membership, create_account
-from st_app.identity_models import AuthCredential, ProjectMembership
+from st_app.identity import create_account
+from st_app.identity_models import AuthCredential
 from st_app.models import Project, UserAccount
 from st_app.pool.auth import ProviderActor, bootstrap_organization, create_user
 from st_app.pool.db import auth_lookup_scope, tenant_scope
 from st_app.pool.models import ProviderCredential, ProviderRoleGrant, ProviderUser
 
 DOMAIN = "demo.securetoken.local"
-CORE_USERS = [  # (email local part, display name, project role, password)
+
+
+def _people(prefix: str, name: str, role: str, count: int, first_names: list[str]) -> list[tuple[str, str, str, str]]:
+    """admin, admin2, admin3...: email local part, display name, role, documented password."""
+    out = []
+    for i in range(1, count + 1):
+        local = prefix if i == 1 else f"{prefix}{i}"
+        out.append((local, f"{first_names[i - 1]} {name}", role, f"Demo-{local.title().replace('-', '')}-Pass-2026"))
+    return out
+
+
+# 25 workspace accounts. Every demo project has exactly 1 OWNER (Demo Owner) and 3 ADMINs; the rest are reviewers,
+# members and viewers, mixed across the five projects (see seed_demo_data.team_for).
+CORE_USERS = [  # (email local part, display name, default role, password)
     ("owner", "Demo Owner", "OWNER", "Demo-Owner-Pass-2026"),
-    ("admin", "Avery Admin", "ADMIN", "Demo-Admin-Pass-2026"),
-    ("member", "Morgan Member", "MEMBER", "Demo-Member-Pass-2026"),
-    ("member2", "Riley Member", "MEMBER", "Demo-Member2-Pass-2026"),
-    ("viewer", "Vic Viewer", "VIEWER", "Demo-Viewer-Pass-2026"),
+    *_people("admin", "Admin", "ADMIN", 5, ["Avery", "Blake", "Cameron", "Dana", "Ellis"]),
+    *_people("reviewer", "Reviewer", "REVIEWER", 5, ["Robin", "Sasha", "Taylor", "Uma", "Val"]),
+    *_people("member", "Member", "MEMBER", 8, ["Morgan", "Riley", "Jordan", "Kai", "Lee", "Noa", "Oakley", "Peyton"]),
+    *_people("viewer", "Viewer", "VIEWER", 6, ["Vic", "Wren", "Xan", "Yael", "Zion", "Quinn"]),
 ]
 PROVIDER_ORG = "Demo Insurance Pool"
 PROVIDER_OWNER = ("pool-owner", "Pat Pool-Owner", "Demo-PoolOwner-Pass-2026")
+# 24 more provider accounts (25 with the owner) covering every human provider role.
 PROVIDER_USERS = [  # (local part, display name, roles, password)
-    ("pool-admin", "Alex Pool-Admin", ["POOL_ADMIN"], "Demo-PoolAdmin-Pass-2026"),
-    ("claimant", "Casey Claimant", ["CLAIMANT"], "Demo-Claimant-Pass-2026"),
-    ("reviewer", "Robin Reviewer", ["CLAIM_REVIEWER"], "Demo-Reviewer-Pass-2026"),
-    ("senior-reviewer", "Sam Senior-Reviewer", ["SENIOR_REVIEWER"], "Demo-Senior-Pass-2026"),
-    ("policy-author", "Parker Policy-Author", ["POLICY_AUTHOR"], "Demo-Author-Pass-2026"),
-    ("policy-approver", "Quinn Policy-Approver", ["POLICY_APPROVER"], "Demo-Approver-Pass-2026"),
-    ("auditor", "Ash Auditor", ["POOL_AUDITOR"], "Demo-Auditor-Pass-2026"),
+    *[(local, name, [role], password) for local, name, role, password in [
+        *_people("pool-admin", "Pool-Admin", "POOL_ADMIN", 3, ["Alex", "Bailey", "Corey"]),
+        *_people("policy-author", "Policy-Author", "POLICY_AUTHOR", 2, ["Parker", "Rowan"]),
+        *_people("policy-approver", "Policy-Approver", "POLICY_APPROVER", 2, ["Quinn", "Sage"]),
+        *_people("reviewer", "Reviewer", "CLAIM_REVIEWER", 6, ["Robin", "Skyler", "Tatum", "Umber", "Vesper", "Wynn"]),
+        *_people("senior-reviewer", "Senior-Reviewer", "SENIOR_REVIEWER", 3, ["Sam", "Toby", "Uri"]),
+        *_people("auditor", "Auditor", "POOL_AUDITOR", 2, ["Ash", "Brook"]),
+        *_people("claimant", "Claimant", "CLAIMANT", 6, ["Casey", "Drew", "Emery", "Finley", "Gray", "Harper"]),
+    ]],
 ]
 
 
@@ -69,39 +85,19 @@ def _core_user(db, local: str, name: str, password: str) -> UserAccount:
 
 
 def seed_core() -> tuple[list[dict], dict]:
+    """Create (or reset) the 25 demo accounts. Demo users are added only to the demo projects, never to a real
+    person's own projects; the first real account found joins every demo project as one of its three admins."""
     rows: list[dict] = []
     with SessionLocal() as db:
-        # The oldest project owned by a real person (an account with an email that is not a demo account); test
-        # leftovers without an owner email are skipped.
-        project = db.scalar(select(Project).join(UserAccount, UserAccount.user_id == Project.owner_user_id)
-                            .where(UserAccount.email.is_not(None),
-                                   UserAccount.email.not_like(f"%{DOMAIN}"))
-                            .order_by(Project.created_at).limit(1))
-        demo_owner = _core_user(db, "owner", "Demo Owner", CORE_USERS[0][3])
-        if project is None:
-            project = Project(name="Demo project", owner_user_id=demo_owner.user_id, repository_path=str(ROOT),
-                              is_authorized=True)
-            db.add(project)
-            db.flush()
-            add_owner_membership(db, project, demo_owner.user_id)
-        real_owner = db.get(UserAccount, project.owner_user_id)
+        real = db.scalar(select(UserAccount).join(Project, Project.owner_user_id == UserAccount.user_id)
+                         .where(UserAccount.email.is_not(None), UserAccount.email.not_like(f"%{DOMAIN}"))
+                         .order_by(Project.created_at).limit(1))
         for local, name, role, password in CORE_USERS:
-            user = demo_owner if local == "owner" else _core_user(db, local, name, password)
-            membership = db.scalar(select(ProjectMembership).where(
-                ProjectMembership.project_id == project.project_id, ProjectMembership.user_id == user.user_id))
-            # The demo owner is an ADMIN on a project someone else owns: a project has exactly one OWNER.
-            wanted = "ADMIN" if role == "OWNER" and user.user_id != project.owner_user_id else role
-            if membership is None:
-                db.add(ProjectMembership(project_id=project.project_id, user_id=user.user_id, role=wanted,
-                                         membership_status="ACTIVE", invited_by_user_id=project.owner_user_id))
-            elif membership.role != "OWNER":
-                membership.role, membership.membership_status, membership.removed_at = wanted, "ACTIVE", None
-            rows.append({"email": _email(local), "password": password, "role": wanted, "name": name, "key": local})
+            _core_user(db, local, name, password)
+            rows.append({"email": _email(local), "password": password, "role": role, "name": name, "key": local})
         db.commit()
-        info = {"project": project.name, "project_id": project.project_id,
-                "owner": (real_owner.email or real_owner.display_name or "unknown") if real_owner else "",
-                "owner_is_demo": real_owner is demo_owner,
-                "owner_id": real_owner.user_id if real_owner else None}
+        info = {"real_owner_id": real.user_id if real else None,
+                "real_owner_name": (real.display_name or "your account") if real else None}
     return rows, info
 
 
@@ -140,37 +136,58 @@ def seed_provider() -> list[dict]:
 
 
 def write_doc(core: list[dict], info: dict, provider: list[dict], demo: dict | None = None) -> Path:
-    def table(rows: list[dict]) -> str:
-        lines = ["| Name | Email | Password | Role |", "|---|---|---|---|"]
-        lines += [f"| {r['name']} | `{r['email']}` | `{r['password']}` | {r['role']} |" for r in rows]
+    def table(rows: list[dict], projects: dict[str, list[str]] | None = None) -> str:
+        if projects is None:
+            lines = ["| Name | Email | Password | Role |", "|---|---|---|---|"]
+            lines += [f"| {r['name']} | `{r['email']}` | `{r['password']}` | {r['role']} |" for r in rows]
+        else:
+            lines = ["| Name | Email | Password | Roles in the demo projects |", "|---|---|---|---|"]
+            lines += [f"| {r['name']} | `{r['email']}` | `{r['password']}` | "
+                      f"{'; '.join(projects.get(r['email'], [])) or r['role']} |" for r in rows]
         return "\n".join(lines)
 
-    owner_line = ("The project owner is the **Demo Owner** account below." if info["owner_is_demo"] else
-                  "The project owner is **the person who created it** (their own account; not listed here, and its "
-                  "password is unchanged). "
-                  "The Demo Owner account joins the project as an ADMIN, because a project has exactly one owner.")
+    you = (f"Your own account (**{info['real_owner_name']}**) is the **organization owner**: the OWNER of every "
+           "demo project and the only account that can create projects. Everything below is visible when you sign "
+           "in as yourself; its password is never changed. Each project also has three admins, who see and manage "
+           "only the projects they are assigned to."
+           if info.get("real_owner_id") else
+           "No personal account existed when the seed ran; sign in with the accounts below.")
+    owner_name = info.get("real_owner_name") or "Demo Owner"
     text = f"""# Demo users
 
 > **Development and testing only.** These accounts and passwords are public. Never run
 > `scripts/seed_demo.py` against a production database, and delete these accounts before going live.
 
 Regenerate at any time with `python scripts/seed_demo.py` (or `.\\scripts\\start.ps1 -Seed`). Re-running
-resets each demo account to the password shown here. None of the demo accounts has two-factor sign-in (TOTP)
-enabled.
+resets each demo account to the password shown here and adds nothing twice. None of the demo accounts has
+two-factor sign-in (TOTP) enabled. Credentials from `.env` (API keys, SMTP) are never written here.
 
 ## Secure Token workspace
 
-Sign in at the main app (http://localhost:5173). Project: **{info['project']}** (`{info['project_id']}`).
-{owner_line}
+Sign in at the main app (http://localhost:5173). {you}
 
-{table(core)}
+Every demo project has exactly **one owner** ({owner_name}, the organization owner) and **three admins**; the
+other people are reviewers, members and viewers, and most of them belong to more than one project with different
+roles. People see only the projects they belong to. Use the project switcher in the sidebar to move between them.
 
-What each role can do: **Owner** - everything, including ownership transfer and insurance; **Admin** -
-team, agents, approvals and usage; **Member** - create and work their own tasks; **Viewer** - read-only.
+{table(core, (demo or {}).get("memberships"))}
+
+What each role can do:
+- **Organization owner**: the only account that creates projects; OWNER of every project; assigns each
+  project's admins.
+- **Owner** (of a project): everything there, including ownership transfer, team, agents, approvals, usage and
+  insurance claims.
+- **Admin**: manages only the projects they are assigned to: adds reviewers, members and viewers (not other
+  admins), agents, approvals, usage, security and insurance claims.
+- **Reviewer**: reviews and approves specs, snapshots and agent changes; answers task questions in the task's
+  thread. Cannot start work, manage people or file claims.
+- **Member**: starts tasks and works on their own; reviews others' work.
+- **Viewer**: read-only; can follow task threads and give "Not satisfied" feedback.
 
 ## Insurance provider portal
 
-Sign in at the provider portal (http://localhost:5173/provider). Organization: **{PROVIDER_ORG}**.
+Sign in at the provider portal (http://localhost:5173/provider). Organization: **{PROVIDER_ORG}**
+(25 people, every human provider role).
 
 {table(provider)}
 {demo_section(demo)}"""
@@ -182,50 +199,50 @@ Sign in at the provider portal (http://localhost:5173/provider). Organization: *
 def demo_section(demo: dict | None) -> str:
     if not demo or not demo.get("projects"):
         return ""
-    projects = "\n".join(f"| {p['name']} | `{p['project_id']}` | `{p['repo']}` |" for p in demo["projects"])
-    claims = "\n".join(f"| {c['project']} | {c['task']} | `{c['claim_id'][:8]}` | {c['status']} | "
-                       f"{c['credits'] or '-'} | {c['settled'] or '-'} |" for c in demo.get("claims", [])) \
-        or "| | No claims yet | | | | |"
+    projects = "\n".join(f"| {p['name']} | {p['admins']} | `{p['repo']}` |" for p in demo["projects"])
+    claims = "\n".join(f"| {c['project']} | {c['task']} | {c['status']} | {c['credits'] or '-'} | "
+                       f"{c['settled'] or '-'} |" for c in demo.get("claims", [])) or "| | No claims yet | | | |"
     return f"""
 ## Demo data
 
-Two demo projects are owned by **Demo Owner**. Admin, both members and the viewer belong to both, and so do
-you (as ADMIN) if you already had an account. Each project has a small git repository you can open in an editor.
+Five demo projects, each with a small git repository you can open in an editor. Owner of all five: {demo.get('owner_name', 'the organization owner')}.
 
-| Project | ID | Local repository |
+| Project | Admins | Local repository |
 |---|---|---|
 {projects}
 
-Each project has seven tasks:
+Each project has the same set of tasks, so every screen and KPI has data:
 
 | Task | State | Use it to try |
 |---|---|---|
-| A question ("How does checkout apply coupons?") | ANSWERED | Chat replies, "Not satisfied" feedback |
-| A fix in review (TypeError in `shop/cart.py`) | REVIEW_PENDING, with an open question | Answering questions, approving a spec |
-| A change ready to run (SAVE20 coupon) | READY_FOR_EXECUTION | Snapshot approval, planning, the live agent feed |
-| A finished change (rename `Cart.add`) | COMPLETED, PASS | Usage by stage, exact token counts |
-| A failed build (`/orders` endpoint) | COMPLETED, FAIL (schema) | Filing an insurance claim |
-| A failed fix (checkout rounding) | COMPLETED, FAIL (timeout) | Filing an insurance claim |
-| A failed change (cart speed-up) | COMPLETED, FAIL (suspected) | Manual review on the provider side |
+| A question | Answered in chat | Chat replies, "Not satisfied" feedback |
+| A fix in review | Spec waiting, one open question | Answering a question in the task's thread, approving a spec |
+| A change ready to run | Approved | Snapshot approval, planning, the live agent feed |
+| A finished change | Done, passed | Agent activity (tool calls, the commit), exact token counts |
+| A failed build | Failed after 3 attempts (same model twice, then another) | Internal evaluation (owners/admins), filing a claim |
+| A failed fix | Failed (model timeout) | Filing a claim |
+| A failed change | Failed (suspected cause) | Manual review on the provider side |
 
-There are also three "Not satisfied" feedback reports (Governance > Feedback).
+Each project also has stored workspace conversations with task cards, "Not satisfied" feedback reports and a
+custom agent that follows written instructions (Agents page).
 
 ### Insurance claims
 
-These were filed through the real flow: signed export, then the claimant files, a reviewer decides and the
-ledger settles. Status callbacks then came back to Secure Token.
+Filed through the real flow: signed export, the claimant files, a reviewer decides, the ledger settles, and the
+signed status callbacks (including each client's pool balance) come back to Secure Token.
 
-| Project | Task | Claim | Status | Approved credits | Settled |
-|---|---|---|---|---|---|
+| Project | Task | Status | Approved credits | Settled |
+|---|---|---|---|---|
 {claims}
 
 **Try it:**
-- As **Demo Owner** or **Avery Admin**, open Demo Web App > Insurance to see the claims, their status and the
-  settled credits. Click a claim to see exactly what was sent and its status history.
-- As **Morgan Member**, open the same page: you can follow the claims on your own tasks, but you cannot file one.
-- As **Casey Claimant** in the provider portal, see the same claims from the provider side.
-- As **Robin Reviewer** or **Sam Senior-Reviewer**, work the review queue.
-- As **Alex Pool-Admin**, see the ledger and reserves.
+- As **Demo Owner**, **Avery Admin** or yourself, open a demo project > Insurance: the pool balance, settled and
+  approved credits, every claim and what was sent.
+- As **Morgan Member**, start several requests in a row in the workspace: each becomes a task card with its own
+  progress bar; open a card to continue in that task's thread.
+- As **Robin Reviewer**, open Review queue, then a task thread, answer its question and approve.
+- In the provider portal, **Alex Pool-Admin** sees the pool balance per client and can add funds and manage people;
+  **Robin Reviewer** works the review queue; **Casey Claimant** sees the claims from the claimant side.
 """
 
 
@@ -236,11 +253,10 @@ def main() -> None:
     if "--users-only" not in sys.argv:
         from seed_demo_data import seed
 
-        real_owner = None if info["owner_is_demo"] else info.get("owner_id")
         demo = seed({r["key"]: r["email"] for r in core}, {r["key"]: r["password"] for r in core},
                     {"owner": _email(PROVIDER_OWNER[0]), "admin": _email("pool-admin"),
                      "author": _email("policy-author"), "approver": _email("policy-approver"),
-                     "claimant": _email("claimant")}, real_owner)
+                     "claimant": _email("claimant")}, info.get("real_owner_id"))
     path = write_doc(core, info, provider, demo)
     print(f"Seeded {len(core)} workspace and {len(provider)} provider demo users; credentials in {path}")
     if demo:

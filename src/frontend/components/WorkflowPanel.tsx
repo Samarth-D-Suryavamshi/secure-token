@@ -55,7 +55,17 @@ export function StateNote<T>({ state, empty }: { state: ViewState<T>; empty: str
 }
 
 const isEmptyList = (rows: unknown[]) => rows.length === 0;
-const short = (hash?: string | null) => (hash ? `${hash.slice(0, 12)}…` : "—");
+/** Fingerprints prove which exact version a decision applied to. Useful when investigating; noise otherwise, so
+ *  only owners and admins can open them, collapsed. */
+function TechDetails({ role, items }: { role: Role; items: [string, string | null | undefined][] }) {
+  if (role !== "OWNER" && role !== "ADMIN") return null;
+  return (
+    <details className="tech-details">
+      <summary>Technical details</summary>
+      <dl>{items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="mono">{value ?? "—"}</dd></div>)}</dl>
+    </details>
+  );
+}
 
 function tone(status: string): string {
   if (["APPROVED", "ACCEPTED", "SUCCEEDED", "PASS", "MERGED", "READY_FOR_REVIEW"].includes(status)) return "badge ok";
@@ -112,7 +122,8 @@ function ArtifactsSection({ taskId, role, onNotify }: Props) {
       )}
       {live && (
         <>
-          <p className="muted-text">Manifest {short(live.manifest_hash)} · requirement {short(live.requirement_hash)}</p>
+          <p className="muted-text">Documents for the approved requirement.</p>
+          <TechDetails role={role} items={[["Selection", live.manifest_hash], ["Requirement", live.requirement_hash]]} />
           <div className="sub-list" aria-label="Artifact selection">
             {live.items.map((item) => (
               <div key={item.artifact_type} className="sub-item">
@@ -153,7 +164,7 @@ function ArtifactsSection({ taskId, role, onNotify }: Props) {
                 <button type="button" className="btn-primary"
                         onClick={async () => { if (await send(`${base}/artifact-manifests/${live.manifest_id}/accept`,
                           { hash: live.manifest_hash }, onNotify, "Selection accepted")) await reload(); }}>
-                  Accept selection {short(live.manifest_hash)}
+                  Accept selection
                 </button>
               )}
               {live.status === "ACCEPTED" && (
@@ -176,10 +187,9 @@ function ArtifactsSection({ taskId, role, onNotify }: Props) {
                 <span>{a.artifact_type} v{a.version_no}</span>
                 <span className={tone(a.status)}>{a.status}</span>
               </div>
-              <p className="muted-text">
-                content {short(a.content_hash)} · requirement {short(a.requirement_hash)} · snapshot {short(a.snapshot_hash)}
-                {a.source_refs.length > 0 && ` · refs ${a.source_refs.join(", ")}`}
-              </p>
+              {a.source_refs.length > 0 && <p className="muted-text">Sources: {a.source_refs.join(", ")}</p>}
+              <TechDetails role={role} items={[["Content", a.content_hash], ["Requirement", a.requirement_hash],
+                                               ["Snapshot", a.snapshot_hash]]} />
               {a.unresolved.length > 0 && <p className="muted-text">Unresolved: {a.unresolved.join("; ")}</p>}
               {writer && (
                 <div className="btn-row">
@@ -187,7 +197,7 @@ function ArtifactsSection({ taskId, role, onNotify }: Props) {
                     <button type="button" className="btn-primary"
                             onClick={async () => { if (await send(`${base}/artifacts/${a.artifact_id}/accept`, { hash: a.content_hash },
                               onNotify, `${a.artifact_type} accepted`)) await reload(); }}>
-                      Accept {short(a.content_hash)}
+                      Accept
                     </button>
                   )}
                   {(a.status === "STALE" || a.status === "REJECTED") && (
@@ -241,9 +251,10 @@ function SnapshotsSection({ taskId, role, onNotify }: Props) {
           {state.data.map((s) => (
             <div key={s.project_snapshot_id} className="sub-item">
               <div className="card-header">
-                <span>{s.kind} · {short(s.root_hash)}</span>
+                <span>{s.kind === "PRE" ? "Before the change" : s.kind === "POST" ? "After the change" : s.kind}</span>
                 <span className={tone(s.status)}>{s.status}</span>
               </div>
+              <TechDetails role={role} items={[["Fingerprint", s.root_hash]]} />
               <p className="muted-text">
                 {s.files} files ({s.excluded} excluded) · commit {s.git_head ? s.git_head.slice(0, 10) : "unknown"}
                 {s.git_dirty ? " · dirty" : ""} · baseline {s.baseline_health?.status ?? "NOT_RUN"}
@@ -254,7 +265,7 @@ function SnapshotsSection({ taskId, role, onNotify }: Props) {
                   <button type="button" className="btn-primary" disabled={deciding}
                           onClick={() => void decide(`/api/v1/tasks/${taskId}/snapshots/${s.project_snapshot_id}/approve`,
                             { root_hash: s.root_hash }, "Snapshot approved")}>
-                    {deciding ? "Saving..." : `Approve ${short(s.root_hash)}`}
+                    {deciding ? "Saving..." : "Approve"}
                   </button>
                   <button type="button" className="btn-danger" disabled={deciding}
                           onClick={() => {
@@ -331,7 +342,8 @@ function ReviewPacket({ taskId, planTaskId, role, onNotify, onChanged }:
   };
   return (
     <div className="sub-list" aria-label="Review packet">
-      <p className="muted-text">Change set {short(packet.object_hash)} · {packet.review_status} · hashes prove identity, not correctness</p>
+      <p className="muted-text">Change set · {packet.review_status.replace(/_/g, " ").toLowerCase()}</p>
+      <TechDetails role={role} items={[["Change set", packet.object_hash]]} />
       {packet.changes.map((c) => (
         <div key={c.path} className="sub-item">
           <div className="card-header">
@@ -348,7 +360,7 @@ function ReviewPacket({ taskId, planTaskId, role, onNotify, onChanged }:
       ))}
       {!capabilities(role).readOnly && (
         <div className="btn-row">
-          <button type="button" className="btn-primary" onClick={() => void decide("ACCEPT")}>Accept {short(packet.object_hash)}</button>
+          <button type="button" className="btn-primary" onClick={() => void decide("ACCEPT")}>Accept changes</button>
           <button type="button" className="btn-secondary" onClick={() => void decide("REQUEST_CHANGE")}>Request change</button>
           <button type="button" className="btn-secondary" onClick={() => void decide("DEFER")}>Defer</button>
           <button type="button" className="btn-danger" onClick={() => void decide("REJECT")}>Reject</button>
@@ -422,7 +434,7 @@ function PlansSection({ taskId, role, onNotify }: Props) {
       {state.kind === "READY" && state.data.map((plan) => (
         <div key={plan.plan_id} className="sub-list" aria-label="Plan tasks">
           <div className="card-header">
-            <span>Plan {short(plan.plan_id)} · requirement {short(plan.requirement_hash)}</span>
+            <span>Plan · {plan.tasks.length} steps</span>
             <span className={tone(plan.status)}>{plan.status}</span>
           </div>
           {plan.tasks.map((t) => (
@@ -536,7 +548,8 @@ export function WorkflowPanel(props: Props) {
       <ArtifactsSection {...props} />
       <SnapshotsSection {...props} />
       <PlansSection {...props} />
-      <QualitySection {...props} />
+      {/* Evaluation is internal: owners and admins investigate it (e.g. before a claim); the server refuses others. */}
+      {(props.role === "OWNER" || props.role === "ADMIN") && <QualitySection {...props} />}
     </>
   );
 }

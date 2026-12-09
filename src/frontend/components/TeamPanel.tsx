@@ -13,6 +13,7 @@ type Member = {
   joined_at?: string;
   row_version?: number;
 };
+type Candidate = { user_id: string; display_name: string; email: string };
 type Invitation = { invitation_id: string; email: string; role: string; status: string; expires_at: string };
 
 type TeamPanelProps = {
@@ -28,14 +29,21 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [issuedToken, setIssuedToken] = useState<{ token: string; link: string; delivery: string } | null>(null);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [search, setSearch] = useState("");
+  const [picked, setPicked] = useState("");
   // Admins can neither grant ADMIN nor change another admin (identity.change_role).
-  const assignable: Role[] = can.inviteAdmin ? ["ADMIN", "MEMBER", "VIEWER"] : ["MEMBER", "VIEWER"];
+  const assignable: Role[] = can.inviteAdmin ? ["ADMIN", "REVIEWER", "MEMBER", "VIEWER"] : ["REVIEWER", "MEMBER", "VIEWER"];
 
   const load = useCallback(async () => {
     if (!can.viewMembers) return;
     try {
       setMembers(await api<Member[]>(`/api/v1/projects/${projectId}/members`));
       setInvitations(can.manageTeam ? await api<Invitation[]>(`/api/v1/projects/${projectId}/invitations`) : []);
+      if (can.manageTeam) {
+        const found = await api<{ people: Candidate[] }>(`/api/v1/projects/${projectId}/member-candidates?limit=200`);
+        setCandidates(found.people);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Unable to load team", true);
     }
@@ -55,6 +63,21 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
       onNotify(err instanceof Error ? err.message : failure, true);
     }
   };
+
+  const addExisting = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const person = candidates.find((c) => c.user_id === picked);
+    if (!person) return;
+    const role = new FormData(event.currentTarget).get("role");
+    await run(() => api(`/api/v1/projects/${projectId}/members`, {
+      method: "POST", body: JSON.stringify({ email: person.email, role }) }),
+      `${person.display_name} added as ${role}.`, "Could not add the member");
+    setPicked("");
+    setSearch("");
+  };
+
+  const shown = candidates.filter((c) => !search.trim()
+    || `${c.display_name} ${c.email}`.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 50);
 
   const invite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -125,14 +148,34 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
       </Section>
 
       {can.manageTeam && (
-        <Section title="Add people" badge={invitations.filter((i) => i.status === "PENDING").length}>
+        <>
+        <Section title="Add a member" badge={candidates.length}>
+          <p className="muted-text">Pick someone who already has an account in your organization. They join at once.</p>
+          <form className="inline-form" onSubmit={addExisting}>
+            <div className="field-row">
+              <input className="field" type="search" placeholder="Search by name or email" aria-label="Search people"
+                     value={search} onChange={(event) => setSearch(event.target.value)} />
+              <select className="field" aria-label="Person to add" value={picked} required
+                      onChange={(event) => setPicked(event.target.value)}>
+                <option value="" disabled>{shown.length ? "Choose a person" : "No one left to add"}</option>
+                {shown.map((c) => <option key={c.user_id} value={c.user_id}>{c.display_name} · {c.email}</option>)}
+              </select>
+              <select className="field" name="role" aria-label="Role for the new member" defaultValue="MEMBER">
+                {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+              <button type="submit" className="btn-primary" disabled={!picked}>Add</button>
+            </div>
+          </form>
+        </Section>
+        <Section title="Invite someone new" badge={invitations.filter((i) => i.status === "PENDING").length}>
+          <p className="muted-text">For people without an account: they get an email link to sign up and join.</p>
           <form className="inline-form" onSubmit={invite}>
             <div className="field-row">
-              <input className="field" name="email" type="email" placeholder="Email (existing accounts are added at once)" aria-label="Invitee email" required />
+              <input className="field" name="email" type="email" placeholder="Email address" aria-label="Invitee email" required />
               <select className="field" name="role" aria-label="Invitation role" defaultValue="MEMBER">
                 {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
-              <button type="submit" className="btn-primary">Add or invite</button>
+              <button type="submit" className="btn-primary">Send invitation</button>
             </div>
           </form>
           {issuedToken && (
@@ -167,6 +210,7 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
                        ) },
                      ]} />
         </Section>
+        </>
       )}
 
       {can.transferOwnership && (

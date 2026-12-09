@@ -17,7 +17,6 @@ import {
 import { WorkingIndicator } from "./ChatThread";
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
-import { EvaluationResult, type Evaluation } from "./EvaluationResult";
 
 type CopilotStreamProps = {
   activeProject: Project | null;
@@ -77,7 +76,6 @@ export function CopilotStream({
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [generatedDocs, setGeneratedDocs] = useState<Record<string, string> | null>(null);
-  const [handoffResult, setHandoffResult] = useState<Evaluation | null>(null);
   const [toolOutput, setToolOutput] = useState<ToolExecutionResult | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [rejectReason, setRejectReason] = useState("");
@@ -200,7 +198,6 @@ export function CopilotStream({
       setEditedMarkdown(null);
       setEditorMode("preview");
       setGeneratedDocs(null);
-      setHandoffResult(null);
       onNotify(`Rewritten from your edits as v${versionLabel(next)}`);
       await onRefreshAll();
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
@@ -268,11 +265,10 @@ export function CopilotStream({
     if (actionBusy) return;
     setActionBusy("handoff");
     try {
-      const res = await api<Evaluation>(`/api/tasks/${activeTask.task_id}/handoff`, {
+      await api(`/api/tasks/${activeTask.task_id}/handoff`, {
         method: "POST",
       });
-      setHandoffResult(res);
-      onNotify(`Handoff completed — Post-snapshot evaluated: ${res.evaluation_status}`);
+      onNotify("Handed off. The agents are working; follow their progress in this task's thread.");
       await onRefreshAll();
       await onRefreshTaskData(activeTask.task_id, activeTask.user_id);
     } catch (err) {
@@ -676,7 +672,6 @@ export function CopilotStream({
               </div>
             )}
 
-            {handoffResult && <EvaluationResult evaluation={handoffResult} />}
           </div>
         </div>
       </div>

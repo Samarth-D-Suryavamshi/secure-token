@@ -53,7 +53,7 @@ async function request<T>(path: string, options: RequestInit | undefined, csrfCo
     throw new ApiError(detail, response.status, code);
   }
   // Writes change what dashboards show: let open pages refresh now (live.ts).
-  if (UNSAFE.has(method)) setTimeout(() => window.dispatchEvent(new Event("st:data-changed")), 0);
+  if (UNSAFE.has(method)) setTimeout(() => { if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new Event("st:data-changed")); }, 0);
   return response.json() as Promise<T>;
 }
 

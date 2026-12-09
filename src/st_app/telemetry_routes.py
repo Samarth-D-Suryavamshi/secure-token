@@ -18,7 +18,7 @@ from .models import ModelCall, Task, TokenUsageSnapshot
 from .telemetry_models import ModelRegistry, RouteDecision
 
 router = APIRouter()
-ALL_ROLES = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+ALL_ROLES = ("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")
 
 
 def _call_view(call: ModelCall, usage: TokenUsageSnapshot | None) -> dict:
@@ -58,6 +58,25 @@ def project_usage(project_id: str, since: datetime | None = None, until: datetim
     else:
         report["detail"] = "full"
     return report
+
+
+@router.get("/api/v1/projects/{project_id}/model-calls")
+def project_model_calls(project_id: str, stage: str | None = None, model: str | None = None, limit: int = 200,
+                        principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER")),
+                        db: Session = Depends(get_db)):
+    """The calls behind one Usage row (a stage, or a provider/model). Members see only their own tasks' calls."""
+    query = (select(ModelCall, TokenUsageSnapshot)
+             .outerjoin(TokenUsageSnapshot, TokenUsageSnapshot.model_call_id == ModelCall.model_call_id)
+             .join(Task, Task.task_id == ModelCall.task_id).where(Task.project_id == project_id))
+    if principal.project_role not in ("OWNER", "ADMIN"):
+        query = query.where(Task.user_id == principal.user_id)
+    if stage:
+        query = query.where(ModelCall.stage == stage)
+    if model:
+        provider, _, model_id = model.partition("/")
+        query = query.where(ModelCall.provider_id == provider, ModelCall.model_id == model_id)
+    rows = db.execute(query.order_by(ModelCall.started_at.desc()).limit(max(1, min(limit, 500)))).all()
+    return {"calls": [_call_view(call, usage) for call, usage in rows]}
 
 
 def _task_reader(principal: Principal, task: Task) -> None:

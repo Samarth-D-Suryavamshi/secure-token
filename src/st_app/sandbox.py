@@ -35,7 +35,7 @@ def run_sandbox(command: list[str], workspace: Path, timeout: int = 300) -> dict
             "--memory=1g",
             "-v", f"{workspace}:/workspace:ro",
             "-w", "/workspace",
-            "python:3.11-slim",
+            os.getenv("ST_SANDBOX_IMAGE", "python:3.11-slim"),  # needs git/node for those commands
             *command,
         ]
         try:

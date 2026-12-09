@@ -3,7 +3,7 @@
  * This only shapes the interface; every action is still authorized by the server (authz.require_project_role /
  * enforce_core_access), which is the enforcement point. Keep in step with identity_routes.NAVIGATION.
  */
-export type Role = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+export type Role = "OWNER" | "ADMIN" | "REVIEWER" | "MEMBER" | "VIEWER";
 export type View =
   | "overview" | "workspace" | "tasks" | "approvals" | "projects" | "team" | "agents" | "usage" | "security" | "insurance"
   | "feedback";
@@ -50,6 +50,9 @@ export function capabilities(role: Role | null | undefined): Capabilities {
                viewSecurityEvents: true, readOnly: false };
     case "MEMBER":
       return { ...NONE, createTask: true, viewMembers: true, viewAgents: true, acceptArtifact: true, createPlan: true,
+               review: true, viewUsage: true, readOnly: false };
+    case "REVIEWER":
+      return { ...NONE, viewMembers: true, viewAgents: true, approveSnapshot: true, acceptArtifact: true,
                review: true, viewUsage: true, readOnly: false };
     case "VIEWER":
       return { ...NONE, viewUsage: true };
@@ -107,12 +110,24 @@ export function consoleFor(role: Role | null | undefined): Console {
                                       item("projects", "Projects")] },
         ],
       };
+    case "REVIEWER":
+      return {
+        kind: "Reviewer", name: "Review desk", home: "approvals",
+        tagline: "Review and approve specs, snapshots and agent changes. You do not start or change work.",
+        groups: [
+          { label: null, items: [item("approvals", "Review queue"), item("overview", "Home"),
+                                 item("workspace", "Task threads")] },
+          { label: "Work", items: [item("tasks", "Tasks"), item("usage", "Usage"), item("feedback", "My feedback")] },
+          { label: "Project", items: [item("team", "Team directory"), item("agents", "Agents"),
+                                      item("projects", "Projects")] },
+        ],
+      };
     case "VIEWER":
       return {
         kind: "Viewer", name: "Reports", home: "overview",
         tagline: "Read-only reporting on tasks, delivered artifacts and usage.",
         groups: [
-          { label: null, items: [item("overview", "Overview")] },
+          { label: null, items: [item("overview", "Overview"), item("workspace", "Task threads")] },
           { label: "Reports", items: [item("tasks", "Tasks"), item("approvals", "Artifacts & snapshots"),
                                       item("usage", "Usage"), item("feedback", "My feedback"),
                                       item("projects", "Projects")] },
@@ -138,8 +153,9 @@ export function labelFor(role: Role | null | undefined, view: View): string {
 export function roleSummary(role: Role | null | undefined): string {
   switch (role) {
     case "OWNER": return "Full control: team, agents, approvals, waivers, budgets and claims.";
-    case "ADMIN": return "Manage team and agents, approve snapshots and waivers. Ownership and claims stay with the owner.";
+    case "ADMIN": return "Manage team and agents, approve snapshots and waivers, file insurance claims. Ownership stays with the owner.";
     case "MEMBER": return "Create tasks, accept artifacts, plan and review others' work.";
+    case "REVIEWER": return "Review and approve specs, snapshots and agent changes; cannot start work or manage people.";
     case "VIEWER": return "Read-only access to tasks, governance state and usage.";
     default: return "You are not a member of this project.";
   }

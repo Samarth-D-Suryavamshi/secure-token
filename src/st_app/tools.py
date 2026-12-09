@@ -1,6 +1,7 @@
 import difflib
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -23,6 +24,34 @@ MAX_FILE_SIZE = 5 * 1024 * 1024
 MAX_OUTPUT_SIZE = 1024 * 1024
 EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "dist", "build", "__pycache__"}
 ALLOWED_EXECUTABLES = {"python", "python.exe", "pytest", "ruff", "git", "npm", "node"}
+# Allowed programs must not become a way to run arbitrary code: no inline code, no config overrides, no package
+# installs, and git/npm only for read-only or test subcommands.
+INLINE_CODE_FLAGS = {"-c", "-e", "--eval", "-p", "--print", "--exec", "-x"}
+GIT_SUBCOMMANDS = {"status", "diff", "log", "show", "ls-files", "blame", "rev-parse"}
+NPM_SUBCOMMANDS = {"test", "run", "ls"}
+SAFE_INLINE = re.compile(r"pass|import [A-Za-z_][\w.]*(\s*,\s*[A-Za-z_][\w.]*)*")
+PYTHON_MODULES = {"pytest", "unittest", "ruff", "mypy", "compileall", "doctest"}
+
+
+def check_command(executable: str, arguments: list[str]) -> None:
+    """Refuse argument patterns that would turn an allowed program into a shell."""
+    name = executable.lower().removesuffix(".exe")
+    first = arguments[0] if arguments else ""
+    for index, arg in enumerate(arguments):
+        if name in ("python", "node") and (arg in INLINE_CODE_FLAGS or arg.startswith(("-c", "--eval=", "--exec="))):
+            code = arguments[index + 1] if arg == "-c" and index + 1 < len(arguments) else None
+            if name == "python" and code is not None and SAFE_INLINE.fullmatch(code.strip()):
+                continue  # "import a.b, c" or "pass": the build/import checks the planner runs
+            raise ToolError("Inline code is not allowed; put code in a file in the workspace")
+        if arg.startswith("!"):
+            raise ToolError("Shell escapes are not allowed")
+    git_config = any(a == "-c" or a.startswith(("--config", "--exec")) for a in arguments)
+    if name == "git" and (first not in GIT_SUBCOMMANDS or git_config):
+        raise ToolError(f"git is limited to: {', '.join(sorted(GIT_SUBCOMMANDS))}")
+    if name == "npm" and (first not in NPM_SUBCOMMANDS or {"exec", "install", "i"} & set(arguments)):
+        raise ToolError(f"npm is limited to: {', '.join(sorted(NPM_SUBCOMMANDS))}")
+    if name == "python" and first == "-m" and (len(arguments) < 2 or arguments[1] not in PYTHON_MODULES):
+        raise ToolError(f"python -m is limited to: {', '.join(sorted(PYTHON_MODULES))}")
 
 
 class ToolArguments(BaseModel):
@@ -280,6 +309,60 @@ def tool_input_hash(tool_name: str, arguments: dict[str, Any]) -> str:
     )
 
 
+PROJECT_READ_TOOLS = {"read_file", "list_directory", "search_code"}
+
+
+def may_use_task_tools(db: Session, project_id: str, task_user_id: str, user_id: str) -> bool:
+    """Owners and admins may run tools on any task of their project; members on their own tasks."""
+    from .identity import active_membership
+
+    membership = active_membership(db, project_id, user_id)
+    if membership is None:
+        return False
+    return membership.role in ("OWNER", "ADMIN") or (membership.role == "MEMBER" and task_user_id == user_id)
+
+
+def run_read_tool(root: Path, tool_name: str, parsed: Any) -> dict:
+    """The read-only tools, against any folder already resolved and authorized by the caller."""
+    if tool_name == "read_file":
+        path, content = validate_existing_file(root, parsed.path, parsed.max_bytes)
+        return {"path": path.relative_to(root).as_posix(), "size": len(content), "sha256": sha256_bytes(content),
+                "content": content.decode("utf-8", errors="replace")}
+    if tool_name == "list_directory":
+        directory = resolve_workspace_path(root, parsed.path)
+        if not directory.exists() or not directory.is_dir():
+            raise ToolError("Directory does not exist")
+        return {"path": directory.relative_to(root).as_posix(),
+                "entries": [{"name": child.name, "type": "directory" if child.is_dir() else "file",
+                             "symlink": child.is_symlink()}
+                            for child in sorted(directory.iterdir(), key=lambda item: item.name)
+                            if child.name != ".git"]}
+    if tool_name == "search_code":
+        return {"matches": search_workspace(root, parsed)}
+    raise ToolError("Not a read-only project tool")
+
+
+def run_project_read_tool(db: Session, project_id: str, tool_name: str, arguments: dict[str, Any]) -> dict:
+    """A read-only tool on the project's repository with no task: browsing the code from the workspace chat."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise ToolError("Project not found")
+    if not project.is_authorized:
+        raise ToolError("Project workspace is not authorized")
+    if tool_name not in PROJECT_READ_TOOLS:
+        raise ToolError(f"Only {', '.join(sorted(PROJECT_READ_TOOLS))} run without a task; open a task to use "
+                        f"{tool_name}")
+    try:
+        parsed = ARGUMENT_TYPES[tool_name].model_validate(arguments)
+    except ValueError as exc:
+        raise ToolError(f"Invalid tool arguments: {exc}") from exc
+    root = Path(project.repository_path or "")
+    if not root.is_dir():
+        raise ToolError("The project's repository folder does not exist")
+    return {"tool_name": tool_name, "status": "SUCCESS", "output": run_read_tool(root.resolve(strict=True), tool_name,
+                                                                                 parsed)}
+
+
 def execute_tool(
     db: Session,
     task_id: str,
@@ -302,8 +385,8 @@ def execute_tool(
     project = db.get(Project, task.project_id)
     if not project:
         raise ToolError("Project not found")
-    if workspace_root is None and (task.user_id != user_id or project.owner_user_id != user_id):
-        raise ToolError("User does not own the task project")
+    if workspace_root is None and not may_use_task_tools(db, project.project_id, task.user_id, user_id):
+        raise ToolError("User may not run tools on this task")
     if not project.is_authorized:
         raise ToolError("Project workspace is not authorized")
 
@@ -329,31 +412,8 @@ def execute_tool(
             raise ToolError("Authorized workspace does not exist")
         root = root.resolve(strict=True)
 
-        if tool_name == "read_file":
-            path, content = validate_existing_file(root, parsed.path, parsed.max_bytes)
-            output = {
-                "path": path.relative_to(root).as_posix(),
-                "size": len(content),
-                "sha256": sha256_bytes(content),
-                "content": content.decode("utf-8", errors="replace"),
-            }
-        elif tool_name == "list_directory":
-            directory = resolve_workspace_path(root, parsed.path)
-            if not directory.exists() or not directory.is_dir():
-                raise ToolError("Directory does not exist")
-            output = {
-                "path": directory.relative_to(root).as_posix(),
-                "entries": [
-                    {
-                        "name": child.name,
-                        "type": "directory" if child.is_dir() else "file",
-                        "symlink": child.is_symlink(),
-                    }
-                    for child in sorted(directory.iterdir(), key=lambda item: item.name)
-                ],
-            }
-        elif tool_name == "search_code":
-            output = {"matches": search_workspace(root, parsed)}
+        if tool_name in PROJECT_READ_TOOLS:
+            output = run_read_tool(root, tool_name, parsed)
         elif tool_name == "create_file":
             path, _ = validate_parent(root, parsed.path, create_parents=True)
             reject_git_metadata(root, path)
@@ -441,6 +501,7 @@ def execute_tool(
             for arg in arguments:
                 if any(token in arg for token in ("&&", "|", ";", "`", "$(", "\n", "\r")):
                     raise ToolError("Shell metacharacters are not allowed")
+            check_command(executable, list(arguments))
             working_directory = resolve_workspace_path(root, parsed.working_directory)
             if not working_directory.exists() or not working_directory.is_dir():
                 raise ToolError("Working directory does not exist")

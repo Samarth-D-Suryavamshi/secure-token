@@ -8,6 +8,7 @@ import { ConsoleProps, LANES, laneOf } from "./context";
 const DESCRIPTIONS = {
   OWNER: "Approve snapshots and corrections, waive optional artifacts and sign off reviews.",
   ADMIN: "Clear the queue: tasks waiting on review come first. Approve snapshots, corrections and waivers.",
+  REVIEWER: "Your queue: specs, snapshots and agent changes waiting for a reviewer's decision.",
   MEMBER: "Plan tasks, accept their artifacts and review your teammates' work.",
   VIEWER: "Delivered artifacts, snapshots, plans and evaluations. Actions are hidden for read-only roles.",
 } as const;

@@ -296,6 +296,41 @@ def list_claims(status: str | None = None, actor: ProviderActor = Depends(provid
     return service.list_claims(db, actor, status)
 
 
+@router.post("/claims/take-next")
+def take_next(key: str = Depends(idem), actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return _once(db, actor, key, "claim.take", {}, lambda: service.take_next_claim(db, actor))
+
+
+@router.get("/review-queue")
+def review_queue(actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return service.review_queue_size(db, actor)
+
+
+class EscalateIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=2000)
+    expected_state_version: int
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    flag: bool = False
+
+
+@router.post("/claims/{claim_id}/escalate")
+def escalate(claim_id: str, payload: EscalateIn, key: str = Depends(idem),
+             actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return _once(db, actor, key, "claim.escalate", {"claim_id": claim_id, **payload.model_dump()},
+                 lambda: service.escalate_claim(db, actor, claim_id, reason=payload.reason,
+                                                expected_version=payload.expected_state_version))
+
+
+@router.post("/claims/{claim_id}/notes")
+def add_note(claim_id: str, payload: NoteIn, key: str = Depends(idem), actor: ProviderActor = Depends(provider_actor),
+             db=Depends(tenant_db)):
+    return _once(db, actor, key, "claim.note", {"claim_id": claim_id, **payload.model_dump()},
+                 lambda: service.add_claim_note(db, actor, claim_id, text=payload.text, flag=payload.flag))
+
+
 @router.get("/claims/{claim_id}")
 def get_claim(claim_id: str, actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
     return service.get_claim(db, actor, claim_id)
@@ -384,6 +419,28 @@ def replenish(reserve_id: str, payload: ReplenishIn, key: str = Depends(idem),
                  lambda: service.replenish_reserve(db, actor, reserve_id, payload.amount, key))
 
 
+@router.get("/reserves")
+def reserves(actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return service.list_reserves(db, actor)
+
+
+@router.post("/reserves/{reserve_id}/fund")
+def fund(reserve_id: str, payload: ReplenishIn, key: str = Depends(idem),
+         actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return _once(db, actor, key, "reserve.fund", {"reserve_id": reserve_id, "amount": str(payload.amount)},
+                 lambda: service.fund_reserve(db, actor, reserve_id, payload.amount, key))
+
+
+@router.get("/users")
+def users(actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return service.list_users(db, actor)
+
+
+@router.get("/integrations")
+def integrations(actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
+    return service.list_integrations(db, actor)
+
+
 @router.get("/reserves/{client_ref}/summary")
 def reserve_summary(client_ref: str, actor: ProviderActor = Depends(provider_actor), db=Depends(tenant_db)):
     return service.reserve_summary(db, actor, client_ref)
@@ -418,7 +475,7 @@ def list_policies(actor: ProviderActor = Depends(provider_actor), db=Depends(ten
     return service.list_policies(db, actor)
 
 
-POLICY_ACTIONS = {"submit": service.submit_policy, "approve": service.approve_policy,
+POLICY_ACTIONS = {"submit": service.submit_policy, "approve": service.approve_policy, "return": service.return_policy,
                   "activate": service.activate_policy, "disable": service.disable_policy}
 
 

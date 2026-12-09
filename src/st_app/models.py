@@ -42,6 +42,9 @@ class UserAccount(Base):
     account_status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Organization level: exactly one OWNER per deployment. Only the organization owner creates projects and is
+    # the OWNER of every project; everyone else reaches a project only through a project membership.
+    org_role: Mapped[str] = mapped_column(String(16), nullable=False, default="MEMBER", server_default="MEMBER")
 
 
 class Project(Base):
@@ -768,6 +771,7 @@ class WalletLedgerEntry(Base):
 
 from .artifact_models import *
 from .context_models import *
+from .conversation_models import *
 from .core_pool_models import *
 from .feedback_models import *
 from .harness_models import *
@@ -775,4 +779,5 @@ from .identity_models import *
 from .pool.models import *
 from .quality_models import *
 from .review_models import *
+from .service_models import *
 from .telemetry_models import *

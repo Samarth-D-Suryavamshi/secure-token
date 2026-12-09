@@ -17,7 +17,7 @@ from .database import get_db
 from .harness import HarnessError
 
 router = APIRouter()
-READERS = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+READERS = ("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")
 WRITERS = ("OWNER", "ADMIN", "MEMBER")
 
 

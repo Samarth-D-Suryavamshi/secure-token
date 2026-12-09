@@ -34,7 +34,7 @@ test("VIEWER has no agent workspace and no task composer", async ({ page }) => {
 test("OWNER manages people and agents; MEMBER only reads", async ({ page, browser }) => {
   await signIn(page, "OWNER");
   await openPage(page, "Team & roles");
-  await expect(page.getByRole("button", { name: "Add or invite" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send invitation" })).toBeVisible();
   await openPage(page, "Agents");
   await expect(page.getByRole("button", { name: "Create agent" })).toBeVisible();
 
@@ -42,7 +42,7 @@ test("OWNER manages people and agents; MEMBER only reads", async ({ page, browse
   const member = await memberContext.newPage();
   await signIn(member, "MEMBER");
   await openPage(member, "Team directory");
-  await expect(member.getByRole("button", { name: "Add or invite" })).toHaveCount(0);
+  await expect(member.getByRole("button", { name: "Send invitation" })).toHaveCount(0);
   await openPage(member, "Agents");
   await expect(member.getByLabel("Agents")).toBeVisible();
   await expect(member.getByRole("button", { name: "Create agent" })).toHaveCount(0);

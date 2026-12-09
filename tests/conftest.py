@@ -50,6 +50,16 @@ initialize_database()
 
 
 @pytest.fixture(autouse=True)
+def _open_project_creation(request, monkeypatch):
+    """Most tests create projects as several different users. Production allows only the organization owner
+    (identity.may_create_project); tests marked `org_rules` keep the real rule."""
+    if request.node.get_closest_marker("org_rules") is None:
+        from src.st_app import identity
+
+        monkeypatch.setattr(identity, "may_create_project", lambda _db, _user_id: True)
+
+
+@pytest.fixture(autouse=True)
 def _offline_task_evaluator(monkeypatch):
     """Post-snapshot evaluation must never depend on a locally running model."""
     async def offline(*_args, **_kwargs):

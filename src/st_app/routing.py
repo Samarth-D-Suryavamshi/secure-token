@@ -62,6 +62,7 @@ class RouteRequest:
     # Operator provider order (ST_LLM_PROVIDER + ST_LLM_FALLBACKS): these models are operator-approved even without
     # a benchmark profile, and earlier ones get a small score bonus. The score, not the order, picks the model.
     preferred_model_keys: list[str] = field(default_factory=list)
+    excluded_model_keys: list[str] = field(default_factory=list)  # e.g. a model that failed evaluation twice
 
 
 def canonical_hash(value) -> str:
@@ -220,6 +221,7 @@ def route(db: Session, req: RouteRequest, *, fallback_from: RouteDecision | None
             cursor = db.get(RouteDecision, cursor.fallback_from_decision_id) if cursor.fallback_from_decision_id else None
         status_ok = "FALLBACK_SELECTED"
     models = db.scalars(select(ModelRegistry).order_by(ModelRegistry.model_key)).all()
+    excluded |= {m.model_registry_id for m in models if m.model_key in req.excluded_model_keys}
     if req.pinned_model_key:
         models = [m for m in models if m.model_key == req.pinned_model_key]
     centrals = [_profile(m, req.task_class) for m in models if m.locality == "CENTRAL" and _profile(m, req.task_class).get("quality_gate_passed")]

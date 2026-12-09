@@ -15,7 +15,8 @@ export function TasksPage({ session, role, activeProject, tasks, activeTask, onS
     && (!mine || t.user_id === session.account.user_id)
     && t.raw_request.toLowerCase().includes(query.trim().toLowerCase()));
   // Viewers read outcomes; members continue in the agent workspace; managers triage into approvals.
-  const target = role === "MEMBER" ? "workspace" : "approvals";
+  // Opening a task shows its own thread (its conversation, spec and agent activity) in the workspace.
+  const target = "workspace";
   const open = (task: Task) => { onSelectTask(task.task_id); onNavigate(target); };
   const board = role === "OWNER" || role === "ADMIN";
 

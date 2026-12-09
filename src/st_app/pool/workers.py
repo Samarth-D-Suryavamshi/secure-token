@@ -72,7 +72,14 @@ def _callback_body(db, event: ProviderOutboxEvent) -> tuple[str | None, dict | N
 
     calculation = db.get(PoolClaimCalculation, claim.current_calculation_id) if claim.current_calculation_id else None
     _debit, settled = _paid_totals(db, claim.claim_id)
-    payload = {"event_id": event.event_id, "provider_org_id": event.provider_org_id,
+    from .models import PoolReserve
+
+    reserve = db.scalar(select(PoolReserve).where(PoolReserve.client_ref == integration.client_ref)
+                        .order_by(PoolReserve.cycle_start.desc()).limit(1))
+    payload = {
+               # the client's own pool balance for the current cycle (an aggregate; never other clients' data)
+               "reserve_balance": str(reserve.balance) if reserve is not None else None,
+               "reserve_currency": reserve.currency if reserve is not None else None,"event_id": event.event_id, "provider_org_id": event.provider_org_id,
                "credit_quantity": str(calculation.credit_quantity) if calculation else None,
                "settled_credits": str(settled), "currency": calculation.currency if calculation else None,
                "reason_code": claim.reason_code,

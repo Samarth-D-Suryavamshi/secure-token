@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { newRun, wasStopped, type Run } from "./runs";
 import { AuthGate, Session } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { ReauthDialog } from "./components/ReauthDialog";
+import { ThreadView } from "./components/ThreadView";
 import { ChatThread, type ChatMessage } from "./components/ChatThread";
 import { AgentFeed } from "./components/AgentFeed";
 import { CopilotStream } from "./components/CopilotStream";
@@ -35,10 +36,11 @@ import {
   ToolOperation,
 } from "./types";
 
-/** Console URLs: /p/<project_id>/<view>. The server's dashboard_route uses the same /p/<project_id>/ prefix. */
-function readLocation(): { projectId: string; view: View | null } {
-  const match = window.location.pathname.match(/^\/p\/([^/]+)(?:\/([a-z]+))?/);
-  return { projectId: match?.[1] ?? "", view: (match?.[2] as View | undefined) ?? null };
+/** Console URLs: /p/<project_id>/<view>, and /p/<project_id>/workspace/t/<task_id> when a task's own thread is open
+ *  beside the workspace thread. The server's dashboard_route uses the same /p/<project_id>/ prefix. */
+function readLocation(path = window.location.pathname): { projectId: string; view: View | null; taskId: string | null } {
+  const match = path.match(/^\/p\/([^/]+)(?:\/([a-z]+))?(?:\/t\/([^/]+))?/);
+  return { projectId: match?.[1] ?? "", view: (match?.[2] as View | undefined) ?? null, taskId: match?.[3] ?? null };
 }
 
 type Theme = "light" | "dark";
@@ -82,7 +84,8 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => readLocation().projectId);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  // The task whose own thread is open beside the workspace thread (the workspace thread itself never closes).
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => readLocation().taskId);
 
   const [versions, setVersions] = useState<RequirementVersion[]>([]);
   const [findings, setFindings] = useState<RequirementFinding[]>([]);
@@ -98,10 +101,19 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const [promptText, setPromptText] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  // The task thread has its own composer, so typing in one thread never sends to the other.
+  const [childText, setChildText] = useState("");
+  const [childAttachments, setChildAttachments] = useState<File[]>([]);
+  const [childSubmitting, setChildSubmitting] = useState(false);
+  const [childPending, setChildPending] = useState<string | null>(null);
+  const [childPoke, setChildPoke] = useState(0);
+  const [showActivity, setShowActivity] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [chatLog, setChatLog] = useState<ChatMessage[]>([]);
-  const [chatWaiting, setChatWaiting] = useState(false);
+  const [threadPoke, setThreadPoke] = useState(0);
+  const [pendingText, setPendingText] = useState<string | null>(null);
+  const chatWaiting = false; // chat replies now arrive through the stored thread (ThreadView)
   const runRef = useRef<Run | null>(null);
   const [feedPoke, setFeedPoke] = useState(0);
   const [showToolRunner, setShowToolRunner] = useState(false);
@@ -146,8 +158,11 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
       .catch((err) => notify(`Invitation not accepted: ${err instanceof Error ? err.message : "unknown error"}`, true));
   }, [notify, refreshAll]);
 
+  // Several loads can be in flight when someone clicks through tasks quickly: only the latest task's data is shown.
+  const loadingTask = useRef<string | null>(null);
   const loadTaskData = useCallback(
     async (taskId: string, userId: string) => {
+      loadingTask.current = taskId;
       try {
         const [reqVersions, taskSnapshots, contextRec, toolOps] = await Promise.all([
           api<RequirementVersion[]>(`/api/tasks/${taskId}/requirement-versions`).catch(() => []),
@@ -157,6 +172,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
             () => [],
           ),
         ]);
+        if (loadingTask.current !== taskId) return;
         setVersions(reqVersions);
         setSnapshots(taskSnapshots);
         setReconstruction(contextRec);
@@ -170,6 +186,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
               () => [],
             ),
           ]);
+          if (loadingTask.current !== taskId) return;
           setFindings(verFindings);
           setQuestions(verQuestions);
         } else {
@@ -222,9 +239,26 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const view: View = requestedView && viewsFor(activeRole).includes(requestedView) ? requestedView : roleConsole.home;
 
   useEffect(() => {
-    const path = activeProject ? `/p/${activeProject.project_id}/${view}` : "/";
-    if (window.location.pathname !== path) window.history.replaceState(null, "", path);
-  }, [activeProject, view]);
+    const base = activeProject ? `/p/${activeProject.project_id}/${view}` : "/";
+    const path = view === "workspace" && activeTask ? `${base}/t/${activeTask.task_id}` : base;
+    if (window.location.pathname === path) return;
+    // Opening a task thread is a step the browser's Back button undoes; other changes just keep the URL true.
+    if (readLocation().taskId !== (view === "workspace" ? activeTask?.task_id ?? null : null) && activeTask) {
+      window.history.pushState(null, "", path);
+    } else {
+      window.history.replaceState(null, "", path);
+    }
+  }, [activeProject, view, activeTask]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const location = readLocation();
+      setSelectedTaskId(location.taskId);
+      setRequestedView(location.view);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   const selectProject = useCallback((projectId: string) => {
     setSelectedProjectId(projectId);
@@ -234,7 +268,12 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
 
   const handleSelectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
-    if (!taskId) setChatLog([]);
+    setShowActivity(false);
+    setChildText("");
+    setChildAttachments([]);
+    setVersions([]);
+    setFindings([]);
+    setQuestions([]);
     if (!taskId) {
       setVersions([]);
       setFindings([]);
@@ -253,98 +292,173 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
     return () => window.clearTimeout(timer);
   }, [activeTask, loadTaskData]);
 
-  const say = (text: string, userText?: string) => setChatLog((log) => [
-    ...log, ...(userText ? [{ id: `u-${Date.now()}`, role: "user" as const, text: userText }] : []),
-    { id: `s-${Date.now()}`, role: "assistant" as const, text, model: "Secure Token" }]);
+  /** A local reply (commands, tool output) in the thread it was typed in: the workspace, or a task's thread. */
+  const say = (text: string, userText?: string, taskId: string | null = null) => setChatLog((log) => [
+    ...log, ...(userText ? [{ id: `u-${Date.now()}`, role: "user" as const, text: userText, taskId }] : []),
+    { id: `s-${Date.now()}`, role: "assistant" as const, text, model: "Secure Token", taskId }]);
 
-  /** /help, /tool and @agent:ROLE run without going through intake. Returns true when handled. */
-  const runCommand = async (text: string): Promise<boolean> => {
+  /** /help, /tool, /service and @agent run without going through intake. Returns true when handled. `task` is the
+   *  task whose thread the command was typed in (null in the workspace thread). */
+  const runCommand = async (text: string, task: Task | null): Promise<boolean> => {
+    const where = task?.task_id ?? null;
     if (text === "/help") {
       say(["**What you can type**", "- A question (\"how does checkout work?\", \"what's the progress?\") gets a chat reply.",
-           "- Work (\"fix the TypeError in cart.py\", \"add CSV export\") becomes a task with a spec to approve.",
+           "- Work (\"fix the TypeError in cart.py\", \"add CSV export\") becomes a task: a progress card here, and its own thread.",
            "- `@path/to/file.py` points the task at that file (agents start there).",
-           "- `/tool <name> {json}` runs one tool on the active task, e.g. `/tool read_file {\"path\": \"README.md\"}`.",
-           "- `@agent:REVIEWER <instruction>` asks one agent role to do one thing on the active task "
-           + "(roles: CONTEXT_CURATOR, REVIEWER, TESTER, IMPLEMENTER, PLANNER, DOC_GENERATOR).",
-           "- 📎 Attach adds files (text, code, PDF, DOCX, images, ZIP; 25 MB each)."].join("\n"), text);
+           "- `@agent:` lists the agents (built-in roles and your custom agents); in a task's thread, "
+           + "`@agent:TESTER add a test for the empty cart` asks that agent to do one thing.",
+           "- `#` lists the tools (type `#read` for read_file). In the workspace thread the read-only tools browse the "
+           + "repository; in a task's thread every tool runs on that task.",
+           "- `/service` lists this project's local services; owners and admins can `/service start <name>` / `stop` / `logs`.",
+           "- \"quoted text\" in a request is kept word for word as a requirement.",
+           "- 📎 Attach adds files (text, code, PDF, DOCX, images, ZIP; 25 MB each)."].join("\n"), text, where);
       return true;
     }
     const tool = /^\/tool\s+(\w+)\s*(\{[\s\S]*\})?$/.exec(text);
     if (tool) {
-      if (!activeTask) { notify("Select a task first: tools run on the active task.", true); return true; }
-      const result = await api<{ status: string; output?: string }>("/api/tools/execute", {
-        method: "POST", body: JSON.stringify({ task_id: activeTask.task_id, user_id: session.account.user_id,
-                                               tool_name: tool[1], arguments: tool[2] ? JSON.parse(tool[2]) : {} }) });
-      say(`\`${tool[1]}\` → **${result.status}**\n\n\`\`\`\n${String(result.output ?? "").slice(0, 4000)}\n\`\`\``, text);
-      if (activeTask) await loadTaskData(activeTask.task_id, activeTask.user_id);
+      const args = tool[2] ? JSON.parse(tool[2]) : {};
+      const result = task
+        ? await api<{ status: string; output?: unknown }>("/api/tools/execute", {
+          method: "POST", body: JSON.stringify({ task_id: task.task_id, user_id: session.account.user_id,
+                                                 tool_name: tool[1], arguments: args }) })
+        : await api<{ status: string; output?: unknown }>(`/api/v1/projects/${activeProject?.project_id}/tools/execute`, {
+          method: "POST", body: JSON.stringify({ tool_name: tool[1], arguments: args }) });
+      const output = typeof result.output === "string" ? result.output : JSON.stringify(result.output ?? "", null, 2);
+      say(`\`${tool[1]}\` → **${result.status.toLowerCase()}**\n\n\`\`\`\n${output.slice(0, 4000)}\n\`\`\``, text, where);
+      if (task) await loadTaskData(task.task_id, task.user_id);
       return true;
     }
-    const agent = /^@agent:([A-Z_]+)\s+([\s\S]+)$/.exec(text);
+    const service = /^\/service(?:\s+(list|start|stop|logs))?(?:\s+([a-z0-9-]+))?\s*$/.exec(text);
+    if (service) {
+      if (!activeProject) { notify("Open a project first.", true); return true; }
+      const base = `/api/v1/projects/${activeProject.project_id}/services`;
+      const action = service[1] ?? "list";
+      type Svc = { name: string; command: string; status: string; url: string | null; exit_code: number | null };
+      if (action === "list" || !service[2]) {
+        const found = await api<{ enabled: boolean; can_manage: boolean; services: Svc[] }>(base);
+        const rows = found.services.map((s) => `- **${s.name}** (\`${s.command}\`): ${s.status.toLowerCase()}`
+                                         + (s.url ? `, ${s.url}` : "") + (s.exit_code !== null ? `, exit ${s.exit_code}` : ""));
+        say([rows.length ? "**Local services**" : "No local services are registered for this project yet.", ...rows,
+             found.enabled ? "" : "_Starting services is turned off on this machine (ST_ALLOW_LOCAL_SERVICES)._",
+             found.can_manage ? "Use `/service start <name>`, `/service stop <name>` or `/service logs <name>`." : ""]
+          .filter(Boolean).join("\n"), text, where);
+        return true;
+      }
+      if (action === "logs") {
+        const logs = await api<{ lines: string[] }>(`${base}/${service[2]}/logs`);
+        say(`**${service[2]}** (last lines)\n\n\`\`\`\n${logs.lines.slice(-40).join("\n") || "(no output yet)"}\n\`\`\``, text, where);
+        return true;
+      }
+      const result = await api<Svc>(`${base}/${service[2]}/${action}`, { method: "POST" });
+      say(`**${result.name}** is ${result.status.toLowerCase()}${result.url ? ` at ${result.url}` : ""}.`, text, where);
+      return true;
+    }
+    const agent = /^@agent:([\w-]+)\s+([\s\S]+)$/.exec(text);
     if (agent) {
-      if (!activeTask) { notify("Select a task first: agents work on the active task.", true); return true; }
-      const run = await api<{ role: string; write_paths: string[] }>(`/api/v1/tasks/${activeTask.task_id}/agent-runs`, {
-        method: "POST", body: JSON.stringify({ role: agent[1], instruction: agent[2] }) });
+      if (!task) {
+        say("Agents work on a task. Describe the work here to start one, or open a task's thread and ask the agent "
+            + "there.", text, where);
+        return true;
+      }
+      const run = await api<{ role: string; write_paths: string[] }>(`/api/v1/tasks/${task.task_id}/agent-runs`, {
+        method: "POST", body: JSON.stringify(/^[A-Z_]+$/.test(agent[1])
+          ? { role: agent[1], instruction: agent[2] } : { agent_name: agent[1], instruction: agent[2] }) });
       setFeedPoke((n) => n + 1);
-      say(`Asked the **${run.role}** agent. Follow it in the activity panel above.`
-          + (run.write_paths.length ? ` It may change: ${run.write_paths.join(", ")}.` : " It is read-only."), text);
+      setShowActivity(true);
+      say(`Asked the **${run.role.toLowerCase().replace(/_/g, " ")}** agent. Its steps show under "See agent activity".`
+          + (run.write_paths.length ? ` It may change: ${run.write_paths.join(", ")}.` : " It is read-only."), text, where);
       return true;
     }
     return false;
   };
 
+  const commandFailed = (err: unknown, text: string, where: string | null) => {
+    const message = err instanceof Error ? err.message : "Command failed";
+    say(`**Could not run that.** ${message}`
+        + (message.includes("SNAPSHOT_NOT_APPROVED") || message.includes("approved")
+          ? "\n\nAgents change code only after the spec and the PRE snapshot are approved (Approvals page)." : "")
+        + (message.includes("tag the files") ? "\n\nType `@` and pick the files the implementer may change." : ""),
+        text, where);
+  };
+
+  const tags = (text: string) => ({
+    tagged_files: Array.from(text.matchAll(/(?:^|\s)@([\w./-]+\.\w+)/g), (m) => m[1]),
+    tagged_text: Array.from(text.matchAll(/"([^"]{3,400})"/g), (m) => m[1]),
+  });
+
+  /** A message in the open task's own thread: attachments go to the task's inputs, the text to its thread. */
+  const sendToTask = async () => {
+    const task = activeTask;
+    const text = childText.trim();
+    if (!task || (!text && childAttachments.length === 0) || childSubmitting) return;
+    setChildSubmitting(true);
+    setChildText("");
+    try {
+      if (text.startsWith("/") || text.startsWith("@agent:")) {
+        try {
+          if (await runCommand(text, task)) return;
+        } catch (err) {
+          commandFailed(err, text, task.task_id);
+          return;
+        }
+      }
+      if (childAttachments.length) {
+        const form = new FormData();
+        childAttachments.forEach((file) => form.append("files", file));
+        const stored = await api<{ file_name: string; status: string; rejection_reason: string | null }[]>(
+          `/api/v1/tasks/${task.task_id}/inputs`, { method: "POST", body: form });
+        setChildAttachments([]);
+        const rejected = stored.filter((f) => f.status === "REJECTED");
+        if (rejected.length) notify(rejected.map((f) => `${f.file_name}: ${f.rejection_reason}`).join("; "), true);
+      }
+      if (text) {
+        setChildPending(text);
+        await api(`/api/v1/tasks/${task.task_id}/messages`, { method: "POST", body: JSON.stringify({ text, ...tags(text) }) });
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not send the message", true);
+    } finally {
+      setChildPending(null);
+      setChildSubmitting(false);
+      setChildPoke((n) => n + 1);
+      void loadTaskData(task.task_id, task.user_id);
+    }
+  };
+
+  /** A message in the workspace thread. It never waits for the model: questions are answered and work becomes
+   *  task cards in the background, so the next message can be typed at once. */
   const handleSubmitPrompt = async () => {
     const text = promptText.trim();
     if ((!text && attachments.length === 0) || submitting) return;
     if (text.startsWith("/") || text.startsWith("@agent:")) {
       setSubmitting(true);
       try {
-        if (await runCommand(text)) { setPromptText(""); return; }
+        if (await runCommand(text, null)) { setPromptText(""); return; }
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Command failed";
-        say(`**Could not run that.** ${message}`
-            + (message.includes("SNAPSHOT_NOT_APPROVED") || message.includes("approved")
-              ? "\n\nAgents work only after the spec and the PRE snapshot are approved (Approvals page)." : "")
-            + (message.includes("tag the files") ? "\n\nType `@` and pick the files the implementer may change." : ""),
-            text);
+        commandFailed(err, text, null);
         setPromptText("");
         return;
       } finally {
         setSubmitting(false);
       }
     }
-    const taggedFiles = Array.from(text.matchAll(/(?:^|\s)@([\w./-]+\.\w+)/g), (m) => m[1]);
-    if (activeProject && attachments.length === 0 && taggedFiles.length === 0) {
-      // Casual messages and questions get a chat reply; only work requests become tasks with specs.
-      const userMessage: ChatMessage = { id: `u-${Date.now()}`, role: "user", text };
+    const { tagged_files: taggedFiles, tagged_text: taggedText } = tags(text);
+    if (activeProject && attachments.length === 0) {
       setSubmitting(true);
-      setChatWaiting(true);
-      const run = newRun();
-      runRef.current = run;
+      setPendingText(text);
+      setPromptText("");
       try {
-        const answer = await api<{ mode: "chat" | "task"; reply?: string; model?: string | null;
-                                   model_call_id?: string | null }>(
-          `/api/v1/projects/${activeProject.project_id}/conversation`,
-          { method: "POST", body: JSON.stringify({ message: text, task_id: selectedTaskId }), ...run.init });
-        if (answer.mode === "chat") {
-          setPromptText("");
-          setChatLog((log) => [...log, userMessage,
-            { id: `a-${Date.now()}`, role: "assistant", text: answer.reply ?? "", model: answer.model,
-              modelCallId: answer.model_call_id ?? null, taskId: selectedTaskId || null }]);
-          return;
-        }
+        await api(`/api/v1/projects/${activeProject.project_id}/messages`, {
+          method: "POST", body: JSON.stringify({ text, tagged_files: taggedFiles, tagged_text: taggedText }) });
       } catch (err) {
-        if (wasStopped(err)) {
-          setPromptText("");
-          setChatLog((log) => [...log, userMessage,
-            { id: `s-${Date.now()}`, role: "assistant", text: "_Stopped. Nothing was saved._", model: "Secure Token" }]);
-          return;
-        }
-        // otherwise fall through: treat it as a task request
+        notify(err instanceof Error ? err.message : "Could not send the message", true);
       } finally {
-        runRef.current = null;
-        setChatWaiting(false);
+        setPendingText(null);
         setSubmitting(false);
+        setThreadPoke((n) => n + 1);
+        void refreshAll();
       }
+      return;
     }
     setSubmitting(true);
     setAnalyzing(true);
@@ -354,6 +468,10 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
     try {
       let targetProject = activeProject;
       if (!targetProject) {
+        if (!session.account.can_create_project) {
+          notify("You are not in a project yet. Ask the organization owner or a project admin to add you.", true);
+          return;
+        }
         const created = await api<{ project_id: string }>("/api/v1/projects", {
           method: "POST",
           body: JSON.stringify({ name: "My workspace" }),
@@ -370,7 +488,6 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         }),
       });
       setPromptText("");
-      setSelectedTaskId(created.task_id);
       if (taggedFiles.length) {
         await api(`/api/v1/tasks/${created.task_id}/inputs/tagged`, {
           method: "POST", body: JSON.stringify({ paths: taggedFiles }) });
@@ -384,18 +501,13 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         const rejected = stored.filter((f) => f.status === "REJECTED");
         if (rejected.length) notify(rejected.map((f) => `${f.file_name}: ${f.rejection_reason}`).join("; "), true);
       }
+      handleSelectTask(created.task_id);
       const analysis = await api<{ executable: boolean; kind: string; markdown: string }>(
         `/api/tasks/${created.task_id}/analyze-review?allow_no_repo=true`, { method: "POST", ...run.init });
       await refreshAll();
       await loadTaskData(created.task_id, created.user_id);
-      if (!analysis.executable) {
-        // RESEARCH / QUESTION: the answer is the result; nothing to approve.
-        setChatLog((log) => [...log, { id: `${created.task_id}-answer`, role: "assistant", text: analysis.markdown,
-                                       model: analysis.kind, taskId: created.task_id }]);
-        notify("Answered: nothing to approve or execute for this request.");
-      } else {
-        notify(`${analysis.kind} request analyzed: the spec is ready for review`);
-      }
+      notify(analysis.executable ? `${analysis.kind} request analyzed: the spec is ready for review`
+        : "Answered: nothing to approve or execute for this request.");
     } catch (err) {
       if (wasStopped(err)) {
         notify("Stopped. The task is kept; open it and choose Analyze again when you are ready.");
@@ -523,9 +635,96 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         )}
 
         {view === "workspace" ? (
-          <>
-            <main className="copilot-scroll">
-              {(activeTask || chatLog.length === 0) && <CopilotStream
+          <div className={`workspace-split${activeTask ? " has-task" : ""}`}>
+            <section className="thread-pane parent-pane" aria-label="Workspace thread">
+              <main className="copilot-scroll">
+                {activeProject ? (
+                  <ThreadView projectId={activeProject.project_id} taskId={null} refreshKey={threadPoke}
+                              pendingText={pendingText} activeTaskId={activeTask?.task_id ?? null}
+                              onOpenTask={(taskId) => handleSelectTask(taskId)}
+                              emptyState={<CopilotStream
+                activeProject={activeProject}
+                activeTask={null}
+                analyzing={analyzing}
+                analysisError={analysisError}
+                versions={versions}
+                findings={findings}
+                questions={questions}
+                snapshots={snapshots}
+                reconstruction={reconstruction}
+                toolOperations={toolOperations}
+                routingDecision={routingDecision}
+                taskChatResponse={null}
+                showToolRunner={showToolRunner}
+                onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+                onPromptSuggestion={(text) => setPromptText(text)}
+                onOpenSettings={() => setDrawer("settings")}
+                onRefreshTaskData={loadTaskData}
+                onRefreshAll={refreshAll}
+                onNotify={notify}
+              />} />
+                ) : <CopilotStream
+                activeProject={activeProject}
+                activeTask={null}
+                analyzing={analyzing}
+                analysisError={analysisError}
+                versions={versions}
+                findings={findings}
+                questions={questions}
+                snapshots={snapshots}
+                reconstruction={reconstruction}
+                toolOperations={toolOperations}
+                routingDecision={routingDecision}
+                taskChatResponse={null}
+                showToolRunner={showToolRunner}
+                onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+                onPromptSuggestion={(text) => setPromptText(text)}
+                onOpenSettings={() => setDrawer("settings")}
+                onRefreshTaskData={loadTaskData}
+                onRefreshAll={refreshAll}
+                onNotify={notify}
+              />}
+                <ChatThread messages={chatLog.filter((m) => !m.taskId)} waiting={chatWaiting}
+                            projectId={activeProject?.project_id ?? null} />
+              </main>
+              {activeProject && !can.createTask ? (
+                <div className="composer-dock">
+                  <p className="composer-disclaimer" role="note">
+                    {activeRole === "VIEWER" ? "Read-only role: open a task (Task threads) to follow it and ask about it."
+                      : activeRole === "REVIEWER" ? "Reviewers do not start work. Open a task to comment on it, answer its questions and approve it."
+                      : "You are not a member of this project."}
+                  </p>
+                </div>
+              ) : (
+                <Composer
+                  promptText={promptText}
+                  onChangePrompt={setPromptText}
+                  onSubmitPrompt={handleSubmitPrompt}
+                  activeProject={activeProject}
+                  activeTask={null}
+                  routingPolicy={routingPolicy}
+                  showToolRunner={showToolRunner}
+                  onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+                  onToggleRoutingPolicy={toggleRoutingPolicy}
+                  onOpenSettings={() => setDrawer("settings")}
+                  submitting={submitting}
+                  onStop={stopWork}
+                  attachments={attachments}
+                  onAttach={(files) => setAttachments((current) => [...current, ...files].slice(0, 20))}
+                  onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, i) => i !== index))}
+                />
+              )}
+            </section>
+
+            {activeTask && activeProject && (
+              <section className="thread-pane task-pane" aria-label={`Task thread: ${activeTask.raw_request.slice(0, 80)}`}>
+                <header className="task-pane-head">
+                  <button type="button" className="thread-back" onClick={() => handleSelectTask(null)}>
+                    ← Back to the workspace thread</button>
+                  <div className="task-pane-title">{activeTask.raw_request.split("\n")[0].slice(0, 140)}</div>
+                </header>
+                <main className="copilot-scroll">
+                  <CopilotStream
                 activeProject={activeProject}
                 activeTask={activeTask}
                 analyzing={analyzing}
@@ -545,40 +744,39 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                 onRefreshTaskData={loadTaskData}
                 onRefreshAll={refreshAll}
                 onNotify={notify}
-              />}
-              {activeTask && <AgentFeed key={activeTask.task_id} taskId={activeTask.task_id} refreshKey={feedPoke}
-                                          projectId={activeTask.project_id} />}
-              <ChatThread messages={activeTask ? chatLog.slice(-6) : chatLog} waiting={chatWaiting}
-                          projectId={activeProject?.project_id ?? null} />
-            </main>
-
-            {activeProject && !can.createTask ? (
-              <div className="composer-dock">
-                <p className="composer-disclaimer" role="note">
-                  {activeRole === "VIEWER" ? "Read-only role: you can follow tasks, governance and usage, but not start tasks."
-                    : "You are not a member of this project."}
-                </p>
-              </div>
-            ) : (
-            <Composer
-              promptText={promptText}
-              onChangePrompt={setPromptText}
-              onSubmitPrompt={handleSubmitPrompt}
-              activeProject={activeProject}
-              activeTask={activeTask}
-              routingPolicy={routingPolicy}
-              showToolRunner={showToolRunner}
-              onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
-              onToggleRoutingPolicy={toggleRoutingPolicy}
-              onOpenSettings={() => setDrawer("settings")}
-              submitting={submitting}
-              onStop={stopWork}
-              attachments={attachments}
-              onAttach={(files) => setAttachments((current) => [...current, ...files].slice(0, 20))}
-              onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, i) => i !== index))}
-            />
+              />
+                  <ThreadView key={activeTask.task_id} projectId={activeProject.project_id} taskId={activeTask.task_id}
+                              refreshKey={childPoke} pendingText={childPending}
+                              activityToggle={
+                                <AgentActivity open={showActivity} onToggle={() => setShowActivity((v) => !v)}>
+                                  <AgentFeed key={activeTask.task_id} taskId={activeTask.task_id} refreshKey={feedPoke}
+                                             projectId={activeTask.project_id} />
+                                </AgentActivity>} />
+                  <ChatThread messages={chatLog.filter((m) => m.taskId === activeTask.task_id)} waiting={false}
+                              projectId={activeProject.project_id} />
+                </main>
+                <Composer
+                  promptText={childText}
+                  onChangePrompt={setChildText}
+                  onSubmitPrompt={sendToTask}
+                  activeProject={activeProject}
+                  activeTask={activeTask}
+                  routingPolicy={routingPolicy}
+                  showToolRunner={showToolRunner}
+                  onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+                  onToggleRoutingPolicy={toggleRoutingPolicy}
+                  onOpenSettings={() => setDrawer("settings")}
+                  submitting={childSubmitting}
+                  onStop={stopWork}
+                  placeholder={activeRole === "REVIEWER" ? "Comment for the task's owner, or answer its questions"
+                    : "Reply in this task's thread: answers, @agent:, #tools"}
+                  attachments={childAttachments}
+                  onAttach={(files) => setChildAttachments((current) => [...current, ...files].slice(0, 20))}
+                  onRemoveAttachment={(index) => setChildAttachments((current) => current.filter((_, i) => i !== index))}
+                />
+              </section>
             )}
-          </>
+          </div>
         ) : (
           <main className="copilot-scroll">
             {view === "projects" ? (
@@ -612,6 +810,18 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         onRefresh={refreshAll}
         onNotify={notify}
       />
+    </div>
+  );
+}
+
+/** "See agent activity": the agents' steps and tool calls stay folded away until someone asks to see them. */
+function AgentActivity({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <div className="agent-activity">
+      <button type="button" className="activity-toggle" aria-expanded={open} onClick={onToggle}>
+        {open ? "Hide agent activity" : "See agent activity"}
+      </button>
+      {open && children}
     </div>
   );
 }

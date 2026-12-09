@@ -69,6 +69,12 @@ TASK_OWNER_OR_ADMIN_ROUTES = {
     ("POST", "/api/tasks/{task_id}/snapshots/post"),
     ("POST", "/api/tasks/{task_id}/handoff"),
 }
+# Legacy (non-/api/v1) mutations a REVIEWER may call: deciding on a spec, its questions and re-evaluation.
+REVIEWER_LEGACY_ROUTES = {
+    ("POST", "/api/requirements/{version_id}/approve"),
+    ("POST", "/api/requirements/{version_id}/reject"),
+    ("POST", "/api/requirements/questions/{question_id}/answers"),
+}
 # The project role contract. Routes enforce it; /api/v1/me sends it to the UI (src/frontend/rbac.ts mirrors it).
 CAPABILITIES: dict[str, frozenset[str]] = {
     "OWNER": frozenset({
@@ -82,11 +88,13 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "MEMBER": frozenset({
         "createTask", "viewMembers", "viewAgents", "acceptArtifact", "createPlan", "review", "viewUsage",
         "giveFeedback"}),
+    # REVIEWER: reviews and approves specs, PRE snapshots and agent changes; never starts work, manages people
+    # or files claims.
+    "REVIEWER": frozenset({
+        "viewMembers", "viewAgents", "approveSnapshot", "acceptArtifact", "review", "viewUsage", "giveFeedback"}),
     "VIEWER": frozenset({"viewUsage", "giveFeedback"}),
 }
-# Signed-in users with no project role may always create a project (and become its OWNER).
-NO_ROLE_CAPABILITIES = frozenset({"createProject"})
-CAPABILITIES.update({role: actions | NO_ROLE_CAPABILITIES for role, actions in CAPABILITIES.items()})
+# Creating projects is an organization-level right (identity.may_create_project), never a project role.
 
 # Removed from the public trust boundary: accounts are created by invitation only.
 RETIRED_ROUTES = {("POST", "/api/users"): "ROUTE_RETIRED: accounts are created through project invitations"}
@@ -270,6 +278,8 @@ async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -
                                target_id=template[:64])
                 db.commit()
                 raise _deny(403, "FORBIDDEN: viewers cannot mutate project data")
+            if membership.role == "REVIEWER" and (method, template) not in REVIEWER_LEGACY_ROUTES:
+                raise _deny(403, "FORBIDDEN: reviewers review and approve; they do not start or change work")
             if (method, template) in TASK_OWNER_OR_ADMIN_ROUTES and membership.role == "MEMBER" \
                     and principal.task_owner_id and principal.task_owner_id != principal.user_id:
                 raise _deny(403, "FORBIDDEN: only the task owner or a project OWNER/ADMIN may do this")
