@@ -1,3 +1,4 @@
+import { Page, PAGE_LABELS } from "../rbac";
 import { Project, Task } from "../types";
 import { MenuIcon, PlusIcon } from "./Icons";
 
@@ -10,6 +11,9 @@ type SidebarProps = {
   tasks: Task[];
   selectedTaskId: string | null;
   onSelectTask: (taskId: string | null) => void;
+  pages: Page[];
+  page: Page;
+  onSelectPage: (page: Page) => void;
 };
 
 export function Sidebar({
@@ -21,6 +25,9 @@ export function Sidebar({
   tasks,
   selectedTaskId,
   onSelectTask,
+  pages,
+  page,
+  onSelectPage,
 }: SidebarProps) {
   const filteredTasks = selectedProjectId
     ? tasks.filter((task) => task.project_id === selectedProjectId)
@@ -52,6 +59,21 @@ export function Sidebar({
 
       {!collapsed && (
         <>
+          <div className="sidebar-section-label">Pages</div>
+          <nav className="sidebar-history" aria-label="Pages">
+            {pages.map((item) => (
+              <button
+                type="button"
+                key={item}
+                className={`history-item${page === item ? " active" : ""}`}
+                aria-current={page === item ? "page" : undefined}
+                onClick={() => onSelectPage(item)}
+              >
+                <span className="history-title">{PAGE_LABELS[item]}</span>
+              </button>
+            ))}
+          </nav>
+
           <div className="sidebar-section-label">Workspace</div>
           <select
             className="sidebar-project-select"

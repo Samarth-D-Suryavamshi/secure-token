@@ -343,9 +343,35 @@ function ReviewPacket({ taskId, planTaskId, role, onNotify, onChanged }:
 function PlansSection({ taskId, role, onNotify }: Props) {
   const [state, reload] = useLoad<Plan[]>(`/api/v1/tasks/${taskId}/plans`, isEmptyList);
   const [open, setOpen] = useState<string | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const autoPlan = async (useModel: boolean) => {
+    setPlanning(true);
+    try {
+      const result = await api<{ mode: string; source: string; rejected_proposal: string[] }>(
+        `/api/v1/tasks/${taskId}/plans/auto`, { method: "POST", body: JSON.stringify({ use_model: useModel }) });
+      onNotify(`${result.mode} plan created from ${result.source === "MODEL_PROPOSAL" ? "the model proposal" : "the template"}`
+        + (result.rejected_proposal.length ? ` (proposal rejected: ${result.rejected_proposal.join(", ")})` : ""));
+      reload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Planning failed", true);
+    } finally {
+      setPlanning(false);
+    }
+  };
   return (
     <div className="drawer-section">
       <h3>Execution plans</h3>
+      {role !== "VIEWER" && (
+        <div className="btn-row">
+          <button type="button" className="btn-primary" disabled={planning} onClick={() => void autoPlan(false)}>
+            {planning ? "Planning…" : "Auto plan"}
+          </button>
+          <button type="button" className="btn-secondary" disabled={planning} onClick={() => void autoPlan(true)}
+                  title="The local model proposes modules; the DAG and budget gates still decide">
+            Auto plan with model proposal
+          </button>
+        </div>
+      )}
       <StateNote state={state} empty="No execution plan. Plans need an approved PRE snapshot and accepted artifacts." />
       {state.kind === "READY" && state.data.map((plan) => (
         <div key={plan.plan_id} className="sub-list" aria-label="Plan tasks">

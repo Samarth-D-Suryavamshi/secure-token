@@ -3,15 +3,14 @@ import { api } from "./api";
 import { AuthGate, Session } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { CopilotStream } from "./components/CopilotStream";
-import {
-  InsuranceShieldIcon,
-  RefreshIcon,
-  SettingsIcon,
-  SparkleIcon,
-  WorkflowIcon,
-} from "./components/Icons";
+import { RefreshIcon, SettingsIcon, SparkleIcon } from "./components/Icons";
 import { Sidebar } from "./components/Sidebar";
 import { TopBarDrawers } from "./components/TopBarDrawers";
+import { GovernancePage } from "./pages/GovernancePage";
+import { InsurancePage } from "./pages/InsurancePage";
+import { ProjectsPage } from "./pages/ProjectsPage";
+import { TeamPage } from "./pages/TeamPage";
+import { capabilities, Page, pagesFor } from "./rbac";
 import {
   ActiveDrawer,
   ClarificationQuestion,
@@ -48,6 +47,7 @@ export function App() {
 function Workspace({ session, onSessionChange }: { session: Session; onSessionChange: (s: Session | null) => void }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawer, setDrawer] = useState<ActiveDrawer>("none");
+  const [page, setPage] = useState<Page>("workspace");
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -171,6 +171,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const activeTask = tasks.find((t) => t.task_id === selectedTaskId) || null;
   const activeProject =
     projects.find((p) => p.project_id === (activeTask?.project_id || selectedProjectId)) || null;
+  const activeRole = session.projects.find((p) => p.project_id === activeProject?.project_id)?.role ?? null;
 
   const handleSelectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
@@ -270,6 +271,9 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         tasks={tasks}
         selectedTaskId={selectedTaskId}
         onSelectTask={handleSelectTask}
+        pages={pagesFor(activeRole)}
+        page={page}
+        onSelectPage={setPage}
       />
 
       <div className="gemini-main">
@@ -311,26 +315,6 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
 
             <button
               type="button"
-              className={`icon-btn${drawer === "workflow" ? " active" : ""}`}
-              onClick={() => setDrawer((prev) => (prev === "workflow" ? "none" : "workflow"))}
-              title="Task governance"
-              aria-label="Task governance"
-            >
-              <WorkflowIcon />
-            </button>
-
-            <button
-              type="button"
-              className={`icon-btn${drawer === "claim" ? " active" : ""}`}
-              onClick={() => setDrawer((prev) => (prev === "claim" ? "none" : "claim"))}
-              title="Simulated Insurance Pool"
-              aria-label="Insurance Claim"
-            >
-              <InsuranceShieldIcon />
-            </button>
-
-            <button
-              type="button"
               className={`icon-btn${drawer === "settings" ? " active" : ""}`}
               onClick={() => setDrawer((prev) => (prev === "settings" ? "none" : "settings"))}
               title="Settings"
@@ -350,43 +334,70 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
           </div>
         )}
 
-        <main className="copilot-scroll">
-          <CopilotStream
-            activeProject={activeProject}
-            activeTask={activeTask}
-            analyzing={analyzing}
-            analysisError={analysisError}
-            versions={versions}
-            findings={findings}
-            questions={questions}
-            snapshots={snapshots}
-            reconstruction={reconstruction}
-            toolOperations={toolOperations}
-            routingDecision={routingDecision}
-            taskChatResponse={taskChatResponse}
-            showToolRunner={showToolRunner}
-            onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
-            onPromptSuggestion={(text) => setPromptText(text)}
-            onOpenSettings={() => setDrawer("settings")}
-            onRefreshTaskData={loadTaskData}
-            onRefreshAll={refreshAll}
-            onNotify={notify}
-          />
-        </main>
+        {page === "workspace" ? (
+          <>
+            <main className="copilot-scroll">
+              <CopilotStream
+                activeProject={activeProject}
+                activeTask={activeTask}
+                analyzing={analyzing}
+                analysisError={analysisError}
+                versions={versions}
+                findings={findings}
+                questions={questions}
+                snapshots={snapshots}
+                reconstruction={reconstruction}
+                toolOperations={toolOperations}
+                routingDecision={routingDecision}
+                taskChatResponse={taskChatResponse}
+                showToolRunner={showToolRunner}
+                onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+                onPromptSuggestion={(text) => setPromptText(text)}
+                onOpenSettings={() => setDrawer("settings")}
+                onRefreshTaskData={loadTaskData}
+                onRefreshAll={refreshAll}
+                onNotify={notify}
+              />
+            </main>
 
-        <Composer
-          promptText={promptText}
-          onChangePrompt={setPromptText}
-          onSubmitPrompt={handleSubmitPrompt}
-          activeProject={activeProject}
-          activeTask={activeTask}
-          routingPolicy={routingPolicy}
-          showToolRunner={showToolRunner}
-          onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
-          onToggleRoutingPolicy={toggleRoutingPolicy}
-          onOpenSettings={() => setDrawer("settings")}
-          submitting={submitting}
-        />
+            {activeProject && !capabilities(activeRole).createTask ? (
+              <div className="composer-dock">
+                <p className="composer-disclaimer" role="note">
+                  {activeRole === "VIEWER" ? "Read-only role: you can follow tasks, governance and usage, but not start tasks."
+                    : "You are not a member of this project."}
+                </p>
+              </div>
+            ) : (
+            <Composer
+              promptText={promptText}
+              onChangePrompt={setPromptText}
+              onSubmitPrompt={handleSubmitPrompt}
+              activeProject={activeProject}
+              activeTask={activeTask}
+              routingPolicy={routingPolicy}
+              showToolRunner={showToolRunner}
+              onToggleToolRunner={() => setShowToolRunner((prev) => !prev)}
+              onToggleRoutingPolicy={toggleRoutingPolicy}
+              onOpenSettings={() => setDrawer("settings")}
+              submitting={submitting}
+            />
+            )}
+          </>
+        ) : (
+          <main className="copilot-scroll">
+            {page === "projects" && (
+              <ProjectsPage session={session} projects={projects} selectedProjectId={selectedProjectId}
+                            onSelectProject={setSelectedProjectId} onRefresh={refreshAll} onNotify={notify} />
+            )}
+            {page === "team" && <TeamPage session={session} activeProject={activeProject} onNotify={notify} />}
+            {page === "governance" && (
+              <GovernancePage session={session} activeProject={activeProject} activeTask={activeTask} onNotify={notify} />
+            )}
+            {page === "insurance" && (
+              <InsurancePage session={session} activeProject={activeProject} activeTask={activeTask} onNotify={notify} />
+            )}
+          </main>
+        )}
       </div>
 
       <TopBarDrawers
@@ -394,8 +405,6 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         onClose={() => setDrawer("none")}
         session={session}
         onSignOut={signOut}
-        activeProject={activeProject}
-        activeTask={activeTask}
         routingPolicy={routingPolicy}
         executionClass={executionClass}
         onChangeRoutingConfig={(policy, execClass) => {
@@ -404,8 +413,6 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
           void decideRoute(policy, execClass);
         }}
         onDecideRoute={decideRoute}
-        onRefresh={refreshAll}
-        onNotify={notify}
       />
     </div>
   );
