@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import threading
 import time
+from contextlib import contextmanager
 
 from sqlalchemy import select
 
@@ -20,6 +23,7 @@ from . import core_llm
 from .agents import (
     accept_handoff,
     agent_gateway_preflight,
+    agent_heartbeat,
     create_handoff,
     end_agent_run,
     start_agent_run,
@@ -37,6 +41,7 @@ from .harness import (
     claim_next,
     exhaust_budget,
     finish_cancel,
+    heartbeat,
     record_event,
     record_verification,
     recover_expired_leases,
@@ -44,10 +49,17 @@ from .harness import (
     submit_for_verification,
     transition,
 )
-from .harness_models import AgentHandoff, ExecutionPlan, PlanTask, PlanTaskDependency
+from .harness_models import (
+    AgentHandoff,
+    AgentRun,
+    ExecutionPlan,
+    PlanTask,
+    PlanTaskDependency,
+)
 from .identity_models import AgentGrant
 
 MAX_AGENT_STEPS = 6
+HEARTBEAT_SECONDS = 20.0
 EXCERPT_CHARS = 3000
 ACTION_SCHEMA = {"type": "object", "required": ["actions", "summary", "done"],
                  "properties": {"actions": {"type": "array", "maxItems": 10, "items": {
@@ -129,13 +141,17 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                   f"Previous tool results: {json.dumps(observations[-6:])}\n"
                   f"Latest tool output (redacted, truncated):\n{latest}\n"
                   "Reply with JSON {\"actions\": [{\"tool\": str, \"arguments\": {}}], \"summary\": str, \"done\": bool}.")
-        result = core_llm.GATEWAY.call(CallRequest(
-            project_id=task.project_id, task_id=plan.task_id, agent_run_id=run.agent_run_id, stage="IMPLEMENTATION",
-            task_class="CODE", call_role=task.role, prompt=prompt, context_packet_id=packet["context_packet_id"],
-            prompt_template_version="agent-loop-v1", response_schema=ACTION_SCHEMA, validator=_valid_actions,
-            max_output_tokens=2048, idempotency_key=f"{task.idempotency_key}:a{task.attempt_no}:s{step}",
-            preflight=[agent_gateway_preflight(SessionLocal, run.agent_run_id, task.plan_task_id)],
-            budget=TaskBudget(SessionLocal, task.plan_task_id, "IMPLEMENTATION")))
+        with _keep_alive(task.plan_task_id, run.agent_run_id, worker_id):
+            result = core_llm.GATEWAY.call(CallRequest(
+                project_id=task.project_id, task_id=plan.task_id, agent_run_id=run.agent_run_id, stage="IMPLEMENTATION",
+                task_class="CODE", call_role=task.role, prompt=prompt, context_packet_id=packet["context_packet_id"],
+                prompt_template_version="agent-loop-v1", response_schema=ACTION_SCHEMA, validator=_valid_actions,
+                max_output_tokens=2048, idempotency_key=f"{task.idempotency_key}:a{task.attempt_no}:s{step}",
+                # operator pin (e.g. a local qwen3:4b); routing records PINNED_BY_CONFIG, grants and budgets still apply
+                pinned_model_key=os.getenv("ST_AGENT_MODEL") or None,
+                timeout_seconds=float(os.getenv("ST_AGENT_TIMEOUT_SECONDS", "300")),
+                preflight=[agent_gateway_preflight(SessionLocal, run.agent_run_id, task.plan_task_id)],
+                budget=TaskBudget(SessionLocal, task.plan_task_id, "IMPLEMENTATION")))
         db.refresh(task)
         decision = json.loads(result.text)
         locks = {lock.resource_key: lock.fencing_token for lock in _locks(db, task)}
@@ -162,6 +178,34 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
     end_agent_run(db, run, "SUCCEEDED", "proposal ready for verification")
     submit_for_verification(db, task, worker_id=worker_id, summary=f"agent proposal after {len(observations)} actions")
     verify(db, task, worker_id, run.agent_run_id)
+
+
+@contextmanager
+def _keep_alive(plan_task_id: str, agent_run_id: str, worker_id: str, every: float | None = None):
+    """Renew the task and agent-run leases while a slow external model call is in flight (a local model can take
+    minutes; leases are 60 s). Renewal is fenced: it only extends a lease this worker still holds and that has not
+    expired, so it never resurrects a task that was cancelled, recovered or reassigned. If renewal fails, it stops and
+    the next preflight refuses the call."""
+    interval = every or HEARTBEAT_SECONDS
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(interval):
+            try:
+                with SessionLocal() as session:
+                    heartbeat(session, session.get_one(PlanTask, plan_task_id), worker_id)
+                    agent_heartbeat(session, session.get_one(AgentRun, agent_run_id))
+                    session.commit()
+            except HarnessError:
+                return
+
+    thread = threading.Thread(target=beat, name=f"lease-{plan_task_id[:8]}", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=interval)
 
 
 def _excerpt(tool: str, output: dict, limit: int = EXCERPT_CHARS) -> str:

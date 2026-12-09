@@ -74,6 +74,8 @@ The provider portal is at `http://127.0.0.1:5173/provider`. The operating flow i
 | `ST_POOL_RATE_CLAIMS` / `_APPEALS` / `_DECISIONS` / `_EXPORTS` | 10 / 5 / 30 / 30 per minute | Pool rate limits |
 | `ST_REPOSITORY_ROOT`, `ST_ALLOW_UNSANDBOXED` | — | Workspace and sandbox controls |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `*_BASE_URL`, `QWEN_MODEL` | — | Model providers (environment only) |
+| `ST_AGENT_MODEL` / `ST_AGENT_TIMEOUT_SECONDS` | unset / 300 | Pin agent calls to one registered model (e.g. `qwen3:4b`); grants and budgets still apply |
+| `ST_REAUTH_WINDOW_SECONDS` | 300 | Step-up validity in seconds; can only be shortened |
 
 `INSURANCE_*` variables belong to the retired legacy claim engine. Its HTTP mutations now return `410 Gone`.
 
@@ -89,7 +91,17 @@ The provider portal is at `http://127.0.0.1:5173/provider`. The operating flow i
 ## Verification
 
 ```powershell
-.\scripts\test.ps1
+.\scripts\check.ps1                            # ruff, mypy, pytest (deprecations as errors), tsc, eslint, vitest, build
+$env:ST_RUN_E2E = "1"; .\scripts\check.ps1     # also the Playwright browser journeys (needs PostgreSQL)
+npx playwright test                            # browser journeys alone; e2e/serve.py seeds an isolated schema
+```
+
+User journeys UC1–UC6 (onboarding, role denials, debug a repository, build a product, failure and retry,
+concurrent review) are in `tests/integration/test_journeys.py`. Live capability runs against a local model:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\capability_run.py --scenario all --model qwen3:4b   # appends docs/CAPABILITY_RESULTS.md
+.\.venv\Scripts\python.exe -m pytest -m live                                          # the same as tests; skips without Ollama
 ```
 
 Provider credentials are environment-only. Never place credentials in `.env`, source control, or provider request payloads.

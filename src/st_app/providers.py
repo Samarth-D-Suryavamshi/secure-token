@@ -81,6 +81,9 @@ class OllamaAdapter(ProviderAdapter):
             f"{base_url.rstrip('/')}/api/generate",
             json={"model": model, "prompt": prompt, "stream": False,
                   **({"format": response_schema} if response_schema else {}),
+                  # Structured calls discard hidden reasoning anyway, and on thinking models (qwen3) it can consume the
+                  # whole output budget and truncate the JSON. Opt back in with OLLAMA_THINK=true.
+                  **({"think": False} if response_schema and os.getenv("OLLAMA_THINK", "").lower() != "true" else {}),
                   "options": {k: v for k, v in (("num_predict", max_output_tokens), ("temperature", temperature))
                               if v is not None}},
             timeout=timeout_seconds,

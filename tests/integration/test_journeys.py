@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -402,6 +403,33 @@ def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer):
     assert quality.status_code == 200 and quality.json()["task_success_rate"]["numerator"] == 3
     usage = team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/usage-by-stage")
     assert usage.status_code == 200
+
+
+class SlowEngineer(ScriptedEngineer):
+    """Each call outlasts the (shortened) leases, like a local 4B model taking minutes per step."""
+
+    def infer(self, *args, **kwargs):
+        time.sleep(2.5)
+        return super().infer(*args, **kwargs)
+
+
+def test_uc3_slow_model_calls_keep_their_leases_alive(tmp_path, engineer, monkeypatch):
+    from datetime import timedelta
+
+    from src.st_app import agents, harness, worker
+    monkeypatch.setattr(harness, "LEASE", timedelta(seconds=1))
+    monkeypatch.setattr(agents, "LEASE", timedelta(seconds=1))
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.3)
+    engineer(SlowEngineer())
+    team = onboard(tmp_path, "bugfix-repo")
+    seeded = seed_task(team, DEBUG_REQUEST, DEBUG_SPEC, [("AC-1", "all pager tests pass")])
+    approve_snapshot_and_artifacts(team, seeded)
+    provision_agents(team, ["CONTEXT_CURATOR", "IMPLEMENTER", "TESTER"], seeded["task_id"])
+    plan = auto_plan(team, seeded["task_id"])
+    rows = drive(team, seeded["task_id"], plan["plan_id"])
+    assert {k: r.state for k, r in rows.items()} == {"discover": "SUCCEEDED", "fix": "SUCCEEDED", "verify": "SUCCEEDED"}
+    assert all(r.attempt_no == 1 for r in rows.values())  # no lease loss, no recovery, no retry
+    assert run_unittests(team["repo"]) == 0
 
 
 # ------------------------------------------------------------------ UC4: build a new product
