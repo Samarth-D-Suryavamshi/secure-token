@@ -23,6 +23,7 @@ pytest-result.txt
 .kilo/
 .st_blobs/
 .st_workspaces/
+.st_services/
 e2e/.seed.json
 test-results/
 playwright-report/

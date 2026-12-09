@@ -18,7 +18,7 @@ type UsageReport = {
 };
 type CallUsage = { status: string; input_tokens: number | null; output_tokens: number | null;
   cached_input_tokens: number | null; estimated_input_tokens: number | null } | null;
-type Call = { model_call_id: string; stage: string; status: string; model_key?: string; provider_id?: string;
+type Call = { model_call_id: string; task_id?: string | null; stage: string; status: string; model_key?: string; provider_id?: string;
   model_id?: string; provider?: string; model?: string; attempt_no: number; latency_ms: number | null; started_at: string; usage: CallUsage };
 type Dimension = "task" | "stage" | "model";
 type Row = { key: string; calls: number; tokens: number };
@@ -31,9 +31,12 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
   const [usage, setUsage] = useState<UsageReport | null>(null);
   const [quality, setQuality] = useState<Quality | null>(null);
   const [dimension, setDimension] = useState<Dimension>("task");
-  const [openTask, setOpenTask] = useState<string | null>(null);
-  const [loadedCalls, setLoadedCalls] = useState<{ task: string; calls: Call[] } | null>(null);
-  const calls = openTask && loadedCalls?.task === openTask ? loadedCalls.calls : null;
+  // The open row: a task, a stage or a provider/model. Its calls load beneath the table.
+  const [openRow, setOpenRow] = useState<{ dimension: Dimension; key: string } | null>(null);
+  const [openKpi, setOpenKpi] = useState<string | null>(null);
+  const [loadedCalls, setLoadedCalls] = useState<{ id: string; calls: Call[] } | null>(null);
+  const openId = openRow ? `${openRow.dimension}:${openRow.key}` : null;
+  const calls = openId && loadedCalls?.id === openId ? loadedCalls.calls : null;
   const projectId = activeProject?.project_id;
   const tick = useLiveTick();
 
@@ -48,13 +51,17 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
   }, [projectId, role, tick]);
 
   useEffect(() => {
-    if (!openTask) return;
+    if (!openRow || !openId || !projectId) return;
     let cancelled = false;
-    api<{ calls: Call[] }>(`/api/v1/tasks/${openTask}/usage`)
-      .then((r) => { if (!cancelled) setLoadedCalls({ task: openTask, calls: r.calls }); })
-      .catch(() => { if (!cancelled) setLoadedCalls({ task: openTask, calls: [] }); });
+    const url = openRow.dimension === "task" ? `/api/v1/tasks/${openRow.key}/usage`
+      : `/api/v1/projects/${projectId}/model-calls?${openRow.dimension}=${encodeURIComponent(openRow.key)}`;
+    api<{ calls: Call[] }>(url)
+      .then((r) => { if (!cancelled) setLoadedCalls({ id: openId, calls: r.calls }); })
+      .catch(() => { if (!cancelled) setLoadedCalls({ id: openId, calls: [] }); });
     return () => { cancelled = true; };
-  }, [openTask, tick]);
+  }, [openRow, openId, projectId, tick]);
+  const toggleRow = (key: string) => setOpenRow((current) =>
+    current && current.dimension === dimension && current.key === key ? null : { dimension, key });
 
   const taskName = useMemo(() => Object.fromEntries(tasks.map((t) => [t.task_id, t.raw_request])), [tasks]);
   const rows: Row[] = useMemo(() => {
@@ -111,14 +118,14 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
                 {(["task", "stage", "model"] as Dimension[]).map((d) => (
                   <button key={d} type="button" role="tab" aria-selected={dimension === d}
                           className={dimension === d ? "active" : undefined}
-                          onClick={() => { setDimension(d); setOpenTask(null); }}>
+                          onClick={() => { setDimension(d); setOpenRow(null); }}>
                     By {d}
                   </button>
                 ))}
               </div>
               <DataTable<Row> rows={rows} rowKey={(r) => r.key} label={`Usage by ${dimension}`}
                               empty="No reported usage in this group yet."
-                              onRowClick={dimension === "task" ? (r) => setOpenTask(openTask === r.key ? null : r.key) : undefined}
+                              onRowClick={role === "VIEWER" ? undefined : (r) => toggleRow(r.key)}
                               columns={[
                                 { key: "name", header: dimension === "task" ? "Task" : dimension === "stage" ? "Stage" : "Model",
                                   primary: true,
@@ -127,18 +134,21 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
                                 { key: "tokens", header: "Tokens", render: (r) => formatNumber(r.tokens) },
                                 { key: "share", header: "Share", render: (r) => total ? `${Math.round((r.tokens / total) * 100)}%` : "—" },
                               ]} />
-              {dimension === "task" && <p className="muted-text">Select a task to see every model call it made.</p>}
+              {role !== "VIEWER" && <p className="muted-text">Select a row to see every model call behind it.</p>}
             </Section>
           )}
 
-          {openTask && (
-            <Section title={`Model calls - ${taskName[openTask] ?? openTask.slice(0, 8)}`} label="Task model calls"
-                     actions={<button type="button" className="btn-secondary" onClick={() => setOpenTask(null)}>Close</button>}>
+          {openRow && (
+            <Section title={`Model calls - ${openRow.dimension === "task" ? (taskName[openRow.key] ?? openRow.key.slice(0, 8)) : openRow.key}`}
+                     label="Model calls"
+                     actions={<button type="button" className="btn-secondary" onClick={() => setOpenRow(null)}>Close</button>}>
               {calls === null ? <p className="muted-text">Loading calls...</p> : (
                 <DataTable<Call> rows={calls} rowKey={(r) => r.model_call_id} label="Calls" empty="No calls for this task."
                                  columns={[
                                    { key: "when", header: "Started", render: (r) => formatDate(r.started_at) },
                                    { key: "stage", header: "Stage", primary: true, render: (r) => r.stage },
+                                   ...(openRow.dimension === "task" ? [] : [{ key: "task", header: "Task",
+                                     render: (r: Call) => r.task_id ? (taskName[r.task_id] ?? r.task_id.slice(0, 8)).slice(0, 60) : "—" }]),
                                    { key: "model", header: "Model", render: (r) => `${r.provider ?? ""}/${r.model ?? ""}` },
                                    { key: "status", header: "Status", render: (r) => <span className={`badge ${r.status === "SUCCEEDED" ? "ok" : "err"}`}>{r.status}</span> },
                                    { key: "in", header: "Input", render: (r) => formatNumber(r.usage?.input_tokens) },
@@ -154,9 +164,21 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
         <Section title="Quality & delivery KPIs" label="Project KPIs">
           <div className="stat-grid">
             {KPI_KEYS.map((key) => (
-              <StatCard key={key} label={key.replace(/_/g, " ")} value={formatMetric(quality[key] as Metric | undefined)} />
+              <StatCard key={key} label={key.replace(/_/g, " ")} value={formatMetric(quality[key] as Metric | undefined)}
+                        onClick={() => setOpenKpi(openKpi === key ? null : key)} active={openKpi === key} />
             ))}
           </div>
+          {openKpi && (() => {
+            const metric = quality[openKpi] as Metric | undefined;
+            return (
+              <div className="kpi-detail" role="region" aria-label={`How ${openKpi} is measured`}>
+                <strong>{openKpi.replace(/_/g, " ")}</strong>
+                <p className="muted-text">{metric?.formula || "Measured from recorded task outcomes."}</p>
+                <p>{metric ? `${formatNumber(metric.numerator)} / ${formatNumber(metric.denominator)}` : "No data yet"}
+                  {metric?.denominator === 0 ? " - nothing has reached this step yet, so the value is n/a rather than 0." : ""}</p>
+              </div>
+            );
+          })()}
         </Section>
       )}
     </div>

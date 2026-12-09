@@ -285,7 +285,8 @@ def analyze(db: Session, *, project_id: str, task_id: str, raw_request: str, rep
         mode = {"FIX": "DEBUG", "CHANGE": "CHANGE", "BUILD": "BUILD"}[intent.kind]
         analysis.workflow = preview_workflow(mode, [hit["path"] for hit in located[:3]])
     new_deps = bool(research.KNOWN_TECH.search(raw_request)) and intent.kind == "CHANGE"
-    if research.should_research(intent.kind, intent.confidence, located, new_dependencies=new_deps):
+    if research.should_research(intent.kind, intent.confidence, located, new_dependencies=new_deps,
+                                raw_request=raw_request):
         analysis.research = research.research(db, project_id=project_id, task_id=task_id, raw_request=raw_request,
                                               kind=intent.kind, located=located, search=searcher)
     prompt = build_prompt(raw_request, analysis, repo_context, revision)

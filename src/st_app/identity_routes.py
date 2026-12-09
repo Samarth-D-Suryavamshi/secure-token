@@ -26,18 +26,26 @@ from .identity_models import (
     ProjectInvitation,
     SecurityEvent,
 )
-from .models import ModelCall, Project, Task, TokenUsageSnapshot, WorkflowExecution
+from .models import (
+    ModelCall,
+    Project,
+    Task,
+    TokenUsageSnapshot,
+    UserAccount,
+    WorkflowExecution,
+)
 
 router = APIRouter(prefix="/api/v1")
 COOKIE_SECURE = os.getenv("ST_COOKIE_SECURE", "false").lower() == "true"
-DASHBOARD_PATHS = {"OWNER": "owner", "ADMIN": "admin", "MEMBER": "work", "VIEWER": "read"}
+DASHBOARD_PATHS = {"OWNER": "owner", "ADMIN": "admin", "REVIEWER": "review", "MEMBER": "work", "VIEWER": "read"}
 NAVIGATION = {  # same views as consoleFor() in src/frontend/rbac.ts
     "OWNER": ["overview", "workspace", "tasks", "approvals", "projects", "team", "agents", "usage", "security",
               "feedback", "insurance"],
     "ADMIN": ["overview", "tasks", "approvals", "workspace", "team", "agents", "usage", "security", "feedback",
               "insurance", "projects"],
     "MEMBER": ["workspace", "overview", "tasks", "approvals", "usage", "feedback", "team", "agents", "projects"],
-    "VIEWER": ["overview", "tasks", "approvals", "usage", "feedback", "projects"],
+    "REVIEWER": ["approvals", "overview", "workspace", "tasks", "usage", "feedback", "team", "agents", "projects"],
+    "VIEWER": ["overview", "workspace", "tasks", "approvals", "usage", "feedback", "projects"],
 }
 
 
@@ -103,6 +111,12 @@ class OwnershipTransferIn(BaseModel):
 class AgentIn(BaseModel):
     agent_name: str = Field(min_length=1, max_length=128)
     agent_type: str
+    # Custom agents: how this agent should work, typed in or read from an uploaded .md file (max 20,000 chars).
+    instructions: str | None = Field(default=None, max_length=20000)
+
+
+class AgentInstructionsIn(BaseModel):
+    instructions: str = Field(max_length=20000)
 
 
 class AgentGrantIn(BaseModel):
@@ -142,6 +156,9 @@ def _account(db: Session, user) -> dict:
     return {
         "user_id": user.user_id, "email": user.email, "display_name": user.display_name,
         "account_status": user.account_status, "totp_enabled": svc.totp_enabled(db, user.user_id),
+        "org_role": user.org_role,
+        # A fresh deployment has no organization owner yet: the first project's creator becomes it.
+        "can_create_project": user.org_role == "OWNER" or svc.org_owner_id(db) is None,
     }
 
 
@@ -262,6 +279,9 @@ def list_projects(principal: Principal = Depends(current_principal), db: Session
 @router.post("/projects", status_code=201)
 def create_project(payload: ProjectIn, principal: Principal = Depends(current_principal),
                    db: Session = Depends(get_db)):
+    if not svc.may_create_project(db, principal.user_id):
+        raise HTTPException(403, {"code": "ORG_OWNER_ONLY",
+                                  "message": "only the organization owner creates projects; ask them to add you"})
     name = payload.name.strip()
     if not name:
         raise HTTPException(422, "enter a project name")
@@ -338,7 +358,7 @@ def dashboard(project_id: str, principal: Principal = Depends(current_principal)
         data["active_agent_grants"] = db.scalar(select(func.count()).select_from(AgentGrant).where(
             AgentGrant.project_id == project_id, AgentGrant.revoked_at.is_(None),
             AgentGrant.expires_at > func.now()))
-    if role == "MEMBER":
+    if role in ("MEMBER", "REVIEWER"):
         data["my_tasks"] = [
             {"task_id": t.task_id, "state": t.state, "raw_request": t.raw_request[:200]}
             for t in db.scalars(select(Task).where(Task.project_id == project_id, Task.user_id == principal.user_id)
@@ -355,6 +375,30 @@ def members(project_id: str, principal: Principal = Depends(current_principal), 
     return svc.list_members(db, project_id, principal.role)
 
 
+@router.get("/projects/{project_id}/member-candidates")
+def member_candidates(project_id: str, q: str = "", limit: int = 50,
+                      principal: Principal = Depends(require_project_role("OWNER", "ADMIN")),
+                      db: Session = Depends(get_db)):
+    """People in the organization who could be added to this project (owners and admins only): active accounts
+    that are not active members yet. Name and email only. Also lists the roles the caller may grant."""
+    from sqlalchemy import or_
+
+    from .identity_models import ProjectMembership
+
+    members = select(ProjectMembership.user_id).where(ProjectMembership.project_id == project_id,
+                                                      ProjectMembership.membership_status == "ACTIVE")
+    query = select(UserAccount).where(UserAccount.account_status == "ACTIVE", UserAccount.email.is_not(None),
+                                      UserAccount.user_id.not_in(members))
+    needle = q.strip().lower()
+    if needle:
+        like = f"%{needle.replace('%', '').replace('_', '')}%"
+        query = query.where(or_(UserAccount.display_name.ilike(like), UserAccount.email.ilike(like)))
+    rows = db.scalars(query.order_by(UserAccount.display_name).limit(max(1, min(limit, 200)))).all()
+    return {"people": [{"user_id": u.user_id, "display_name": u.display_name, "email": u.email} for u in rows],
+            "grantable_roles": (["ADMIN", "REVIEWER", "MEMBER", "VIEWER"] if principal.role == "OWNER"
+                                else ["REVIEWER", "MEMBER", "VIEWER"])}
+
+
 @router.post("/projects/{project_id}/invitations", status_code=201)
 def invite(project_id: str, payload: InvitationIn, request: Request,
            principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
@@ -367,7 +411,7 @@ def invite(project_id: str, payload: InvitationIn, request: Request,
 
 class MemberAddIn(BaseModel):
     email: str = Field(min_length=3, max_length=320)
-    role: str = Field(pattern="^(ADMIN|MEMBER|VIEWER)$")
+    role: str = Field(pattern="^(ADMIN|REVIEWER|MEMBER|VIEWER)$")
 
 
 def _send_invitation(db: Session, request: Request, project_id: str, invitation, raw: str) -> dict:
@@ -449,10 +493,12 @@ def transfer_ownership(project_id: str, payload: OwnershipTransferIn, request: R
 
 # ------------------------------------------------------------------ agents
 @router.get("/projects/{project_id}/agents")
-def list_agents(project_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
+def list_agents(project_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER")),
                 db: Session = Depends(get_db)):
     return [
-        {"agent_id": a.agent_id, "agent_name": a.agent_name, "agent_type": a.agent_type, "status": a.status}
+        {"agent_id": a.agent_id, "agent_name": a.agent_name, "agent_type": a.agent_type, "status": a.status,
+         "custom": bool(a.instructions_md),
+         "instructions": a.instructions_md if principal.role in ("OWNER", "ADMIN") else None}
         for a in db.scalars(select(AgentIdentity).where(AgentIdentity.project_id == project_id))
     ]
 
@@ -463,9 +509,19 @@ def create_agent(project_id: str, payload: AgentIn, request: Request,
     if payload.agent_type not in AGENT_TYPES:
         raise svc.IdentityError(422, "INVALID_AGENT_TYPE")
     agent = svc.create_agent(db, _resolved(request), project_id, principal.role,
-                             payload.agent_name, payload.agent_type)
+                             payload.agent_name, payload.agent_type, instructions=payload.instructions)
     db.commit()
-    return {"agent_id": agent.agent_id, "agent_name": agent.agent_name, "agent_type": agent.agent_type}
+    return {"agent_id": agent.agent_id, "agent_name": agent.agent_name, "agent_type": agent.agent_type,
+            "custom": bool(agent.instructions_md)}
+
+
+@router.put("/projects/{project_id}/agents/{agent_id}/instructions")
+def set_agent_instructions(project_id: str, agent_id: str, payload: AgentInstructionsIn, request: Request,
+                           principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    agent = svc.set_agent_instructions(db, _resolved(request), project_id, principal.role, agent_id,
+                                       payload.instructions)
+    db.commit()
+    return {"agent_id": agent.agent_id, "custom": bool(agent.instructions_md)}
 
 
 def _grant_out(grant: AgentGrant) -> dict:

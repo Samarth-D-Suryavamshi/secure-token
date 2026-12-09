@@ -121,6 +121,7 @@ class PlanTask(Base):
     failure_code: Mapped[str | None] = mapped_column(String(48))
     result_artifact_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("artifact_registry.artifact_id"))
     supersedes_plan_task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("plan_task.plan_task_id"))
+    attempt_model_keys: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # one per attempt
     cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

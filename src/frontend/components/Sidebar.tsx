@@ -124,7 +124,7 @@ export function Sidebar({
                           className={`history-item${selectedTaskId === task.task_id ? " active" : ""}`}
                           onClick={() => onSelectTask(task.task_id)}>
                     <span className="history-title">{task.raw_request}</span>
-                    <span className="history-meta"><span>{task.state}</span><span>{task.task_id.slice(0, 8)}</span></span>
+                    <span className="history-meta"><span>{task.state.replace(/_/g, " ").toLowerCase()}</span><span>{new Date(task.created_at).toLocaleDateString()}</span></span>
                   </button>
                 ))}
               </div>}

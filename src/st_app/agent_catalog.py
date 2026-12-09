@@ -117,7 +117,9 @@ def select_agent(db: Session, project_id: str, role: str, created_by_user_id: st
     row = db.execute(select(AgentIdentity.agent_id).outerjoin(busy, busy.c.agent_id == AgentIdentity.agent_id)
                      .where(AgentIdentity.project_id == project_id, AgentIdentity.agent_type == role,
                             AgentIdentity.status == "ACTIVE")
-                     .order_by(func.coalesce(busy.c.runs, 0), AgentIdentity.created_at).limit(1)).first()
+                     # custom agents (with owner instructions) are preferred for their role, then the least busy
+                     .order_by(AgentIdentity.instructions_md.is_(None), func.coalesce(busy.c.runs, 0),
+                               AgentIdentity.created_at).limit(1)).first()
     assert row is not None  # ensure_project_roster guarantees one
     return row[0]
 

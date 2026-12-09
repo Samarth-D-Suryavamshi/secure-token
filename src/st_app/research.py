@@ -56,12 +56,28 @@ class ResearchResult:
         return [s for s in self.sources if s["source_id"].startswith("WEB-")]
 
 
-def should_research(kind: str, confidence: float, located: list[dict], *, new_dependencies: bool = False) -> bool:
-    """FIX tasks are grounded in the code index; research only when the code can't be found or intent is unclear."""
-    if kind in ("BUILD", "RESEARCH"):
+WEB_CUES = re.compile(r"https?://|\b(?:best practices?|latest|recommend(?:ed|ation)?s?|compare|comparison|"
+                      r"similar to|like the one|industry standard|state of the art|modern)\b", re.IGNORECASE)
+
+
+def request_urls(raw_request: str, limit: int = 3) -> list[str]:
+    """Public https pages the person pointed at ("a UI like the one at https://...") to read before suggesting."""
+    urls = []
+    for raw in re.findall(r"https://[^\s<>\"')\]]+", raw_request):
+        host = (urlsplit(raw).hostname or "").lower()
+        private = host in ("localhost", "") or host.endswith((".local", ".internal")) or re.match(
+            r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|0\.)", host)
+        if not private:
+            urls.append(raw.rstrip(".,;:")[:1500])
+    return list(dict.fromkeys(urls))[:limit]
+
+
+def should_research(kind: str, confidence: float, located: list[dict], *, new_dependencies: bool = False,
+                    raw_request: str = "") -> bool:
+    """Research when it helps: new builds and changes, research questions, any request that points at a page or asks
+    for current practice. A FIX is grounded in the code index and searches the web only when the code isn't found."""
+    if kind in ("BUILD", "RESEARCH", "CHANGE") or WEB_CUES.search(raw_request):
         return True
-    if kind == "CHANGE":
-        return new_dependencies or confidence < 0.55
     if kind == "FIX":
         return not located or confidence < 0.55
     return confidence < 0.55 or not located  # QUESTION: answer from code when it's about the code
@@ -157,6 +173,17 @@ def gather_web(queries: list[str], search: Searcher, extract: Extractor | None) 
     return candidates, failures
 
 
+def pointed_pages(urls: list[str], extract: Extractor) -> list[dict]:
+    """The pages the person linked, read in full; they come first because they were asked for by name."""
+    try:
+        full = extract(urls)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        full = {}
+    return [{"title": f"Page you linked: {urlsplit(url).netloc}", "url": url, "content": full[url][:EXTRACT_CHARS],
+             "published_date": "", "score": 1.0, "query": "linked by the user", "extracted": True}
+            for url in urls if full.get(url)]
+
+
 def repo_sources(located: list[dict]) -> list[dict]:
     return [{"source_id": f"REPO-{i:02d}", "title": hit["path"], "url": "", "content":
              "; ".join(hit.get("symbols") or []) or "matched the request", "evidence": hit.get("evidence", [])}
@@ -168,15 +195,21 @@ def research(db: Session, *, project_id: str, task_id: str | None, raw_request: 
              extract: Extractor | None = None) -> ResearchResult:
     located = located if located is not None else code_index.locate(db, project_id, raw_request)
     queries = plan_queries(raw_request, kind)
+    pages = request_urls(raw_request)
     web: list[dict] = []
     if search is None and not os.getenv("TAVILY_API_KEY"):
         status = "NOT_CONFIGURED"
-    elif not queries:
+    elif not queries and not pages:
         status = "SKIPPED"
     else:
-        web, failures = gather_web(queries, search or tavily_search,
-                                   extract if search is not None else (extract or tavily_extract))
-        status = "FAILED" if failures == len(queries) else "PARTIAL" if failures else "AVAILABLE"
+        reader = extract if search is not None else (extract or tavily_extract)
+        web, failures = gather_web(queries, search or tavily_search, reader) if queries else ([], 0)
+        if pages and reader is not None:
+            web = pointed_pages(pages, reader) + web
+            for position, source in enumerate(web, 1):
+                source["source_id"] = f"WEB-{position:02d}"
+        status = "FAILED" if queries and failures == len(queries) and not web else \
+            "PARTIAL" if failures else "AVAILABLE"
     sources = web + repo_sources(located)
     run = ResearchRun(project_id=project_id, task_id=task_id, purpose=purpose, status=status, queries=queries,
                       sources=[{k: s.get(k) for k in ("source_id", "title", "url", "query", "extracted")}

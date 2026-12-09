@@ -57,6 +57,10 @@ class CorePoolIntegration(Base):
     enabled_by_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
     core_owner_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     provider_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # last pool balance the provider reported in a signed callback (the client's reserve for the current cycle)
+    reported_reserve_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    reported_reserve_currency: Mapped[str | None] = mapped_column(String(16))
+    reported_reserve_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (

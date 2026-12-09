@@ -32,14 +32,20 @@ function session(role: Role | null): Session {
 }
 
 describe("Projects page", () => {
-  it("shows the caller's role per project; every signed-in user can create a project", () => {
-    for (const role of ["OWNER", "ADMIN", "MEMBER", "VIEWER", null] as (Role | null)[]) {
+  it("shows the caller's role per project; only the organization owner can create a project", () => {
+    for (const role of ["OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER", null] as (Role | null)[]) {
       const html = renderToStaticMarkup(
         <ProjectsPage session={session(role)} role={role} projects={[project]} selectedProjectId="p1"
                       onSelectProject={noop} onRefresh={refresh} onNotify={noop} />);
       expect(html).toContain(role ?? "NO ACCESS");
-      expect(html).toContain("Create project");
+      expect(html).not.toContain("Create project");
+      expect(html).toContain("Only the organization owner creates projects");
     }
+    const owner = session("OWNER");
+    owner.account = { ...owner.account, org_role: "OWNER", can_create_project: true };
+    expect(renderToStaticMarkup(
+      <ProjectsPage session={owner} role="OWNER" projects={[project]} selectedProjectId="p1"
+                    onSelectProject={noop} onRefresh={refresh} onNotify={noop} />)).toContain("Create project");
   });
 
   it("never shows an empty ratio as 0%", () => {
@@ -54,7 +60,7 @@ describe("Team page by role", () => {
 
   it("OWNER and ADMIN can invite and manage agents; only the owner can transfer ownership", () => {
     for (const role of ["OWNER", "ADMIN"] as Role[]) {
-      expect(render(role)).toContain(">Add or invite<");
+      expect(render(role)).toContain(">Send invitation<");
       expect(agents(role)).toContain("Create agent");
     }
     expect(render("OWNER")).toContain("Transfer ownership");
@@ -62,7 +68,7 @@ describe("Team page by role", () => {
   });
 
   it("MEMBER sees agents read-only and cannot invite", () => {
-    expect(render("MEMBER")).not.toContain(">Add or invite<");
+    expect(render("MEMBER")).not.toContain(">Send invitation<");
     expect(agents("MEMBER")).not.toContain("Create agent");
   });
 

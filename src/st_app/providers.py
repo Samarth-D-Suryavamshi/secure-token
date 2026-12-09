@@ -142,7 +142,54 @@ class VLLMAdapter(ProviderAdapter):
                                  timeout_seconds, max_output_tokens, None, None)
 
 
+class _HostedOpenAICompatible(ProviderAdapter):
+    """A hosted OpenAI-compatible endpoint with a free tier. Subclasses name the key and the base URL."""
+
+    key_envs: tuple[str, ...] = ()
+    base_env = ""
+    default_base = ""
+    json_mode = True
+
+    def infer(self, prompt: str, model: str, timeout_seconds: float = 30.0,
+              max_output_tokens: int | None = None, response_schema: dict | None = None,
+              temperature: float | None = None) -> dict[str, Any]:
+        api_key = next((os.getenv(env) for env in self.key_envs if os.getenv(env)), None)
+        if not api_key:
+            raise RuntimeError(f"{self.key_envs[0]} is not configured")
+        base_url = os.getenv(self.base_env) or self.default_base
+        return _chat_completions(base_url, api_key, prompt, model, timeout_seconds, max_output_tokens,
+                                 response_schema if self.json_mode else None, temperature)
+
+
+class GroqAdapter(_HostedOpenAICompatible):
+    key_envs, base_env, default_base = ("GROQ_API_KEY",), "GROQ_BASE_URL", "https://api.groq.com/openai/v1"
+
+
+class CerebrasAdapter(_HostedOpenAICompatible):
+    key_envs, base_env, default_base = ("CEREBRAS_API_KEY",), "CEREBRAS_BASE_URL", "https://api.cerebras.ai/v1"
+
+
+class OpenRouterAdapter(_HostedOpenAICompatible):
+    key_envs, base_env, default_base = ("OPENROUTER_API_KEY",), "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+    json_mode = False  # free models differ in JSON-mode support; the gateway validates the output anyway
+
+
+class GitHubModelsAdapter(_HostedOpenAICompatible):
+    key_envs = ("GITHUB_MODELS_TOKEN",)  # never GITHUB_TOKEN: a git token must not switch on a model provider
+    base_env, default_base = "GITHUB_MODELS_BASE_URL", "https://models.github.ai/inference"
+
+
+class HuggingFaceAdapter(_HostedOpenAICompatible):
+    key_envs, base_env, default_base = ("HF_TOKEN",), "HF_BASE_URL", "https://router.huggingface.co/v1"
+    json_mode = False
+
+
 ADAPTERS: dict[str, type[ProviderAdapter]] = {
+    "groq": GroqAdapter,
+    "cerebras": CerebrasAdapter,
+    "openrouter": OpenRouterAdapter,
+    "github": GitHubModelsAdapter,
+    "huggingface": HuggingFaceAdapter,
     "openai": OpenAICompatibleAdapter,
     "anthropic": AnthropicAdapter,
     "mistral": MistralAdapter,

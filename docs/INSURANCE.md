@@ -33,10 +33,18 @@ with several roles switches with **Working as**, and only that role's actions ar
 | SENIOR_REVIEWER | Escalations, two-person reviews and appeals | Everything a reviewer can, plus second decisions and appeal decisions; read the ledger and audit log | Second their own decision; decide appeals on claims they decided |
 | POLICY_AUTHOR | Writing policy versions (coverage, rates, windows, thresholds, caps) | Draft, edit own draft, submit | Approve or activate their own policy; edit an active version |
 | POLICY_APPROVER | Checking and approving submitted versions | Approve or return a version | Approve a version they wrote; activate (a pool admin does) |
-| POOL_ADMIN | Running the pool day to day | Assign reviewers, activate approved policies, replenish reserves, see all claims, ledger and audit log | Decide claims without a reviewer role; settle by hand (the ledger service settles) |
-| PROVIDER_ORG_OWNER | The provider organisation | Grant and remove roles, approve project integrations, full read access | Bypass separation of duties |
+| POOL_ADMIN | Running the pool day to day | Assign reviewers, activate approved policies, add funds to a client's pool, add people and grant roles, confirm integrations, see all claims, ledger and audit log | Decide claims without a reviewer role; settle by hand (the ledger service settles) |
+| PROVIDER_ORG_OWNER | The provider organisation | Add people, grant and remove any role, confirm project integrations, add funds, full read access | Bypass separation of duties |
 | POOL_AUDITOR | Independent checking | Read everything, export the audit log | Change anything |
 | INTEGRATION_SERVICE, SYSTEM_LEDGER | Service accounts | Verify exports; settle approved claims | Sign in to the portal |
+
+## Pool balance on both sides
+
+- **Provider portal > Pool balance** (pool admins, the owner; auditors and senior reviewers read-only): balance,
+  amount funded and paid out per client and cycle, with **Add funds**. Every change is a ledger entry.
+- **Secure Token > Insurance** (project owners and admins): the balance the provider last reported for this
+  project's pool (carried on every signed status callback, with the time it was reported), plus credits approved
+  and settled and the number of open claims. It refreshes on its own.
 
 ## Filing a claim, end to end
 

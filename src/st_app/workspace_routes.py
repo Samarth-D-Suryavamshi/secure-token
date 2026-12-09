@@ -107,7 +107,7 @@ def classify_upload(file_name: str, data: bytes) -> tuple[str, str]:
 def _input_view(row: TaskInput) -> dict:
     return {"input_id": row.input_id, "kind": row.input_kind, "file_name": row.file_name,
             "repository_path": row.repository_path, "mime_type": row.mime_type, "byte_size": row.byte_size,
-            "sha256": row.sha256, "status": row.status, "rejection_reason": row.rejection_reason,
+            "status": row.status, "rejection_reason": row.rejection_reason,
             "created_at": row.created_at}
 
 
@@ -116,6 +116,9 @@ async def upload_inputs(task_id: str, files: list[UploadFile] = File(...),
                         principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
                         db: Session = Depends(get_db)):
     task = task_in_scope(db, principal, task_id)
+    from .models import Task
+
+    db.scalar(select(Task.task_id).where(Task.task_id == task_id).with_for_update())  # serialise quota checks
     existing = db.execute(select(func.count(), func.coalesce(func.sum(TaskInput.byte_size), 0)).where(
         TaskInput.task_id == task_id, TaskInput.status == "ACCEPTED")).one()
     count, total = int(existing[0]), int(existing[1])
@@ -177,7 +180,7 @@ def tag_repository_files(task_id: str, body: TaggedFiles,
 
 
 @router.get("/tasks/{task_id}/inputs")
-def list_inputs(task_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+def list_inputs(task_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                 db: Session = Depends(get_db)):
     task_in_scope(db, principal, task_id)
     rows = db.scalars(select(TaskInput).where(TaskInput.task_id == task_id).order_by(TaskInput.created_at)).all()
@@ -200,7 +203,7 @@ def _index_in_background(project_id: str, user_id: str) -> None:
         with SessionLocal() as db:
             index_repository(db, project_id, actor_type="USER", actor_id=user_id)
             db.commit()
-    except Exception:  # noqa: BLE001 - best effort; the next search tries again
+    except Exception:
         import logging
 
         logging.getLogger("st_app.index").warning("background index of project %s failed", project_id,
@@ -225,7 +228,7 @@ def ensure_indexed(db: Session, background: BackgroundTasks, project_id: str, us
 
 @router.get("/projects/{project_id}/files")
 def search_files(project_id: str, background: BackgroundTasks, q: str = "", limit: int = 20,
-                 principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+                 principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                  db: Session = Depends(get_db)):
     """Paths and symbols for @ autocomplete, from the project's code index. A connected project without an
     index starts indexing here, so tagging works without a separate step (``indexing: true`` until done)."""
@@ -251,7 +254,8 @@ def search_files(project_id: str, background: BackgroundTasks, q: str = "", limi
 
 # ------------------------------------------------------------------ explicit agent run (@agent / /tool)
 class AgentRunIn(BaseModel):
-    role: str = Field(pattern="^(CONTEXT_CURATOR|REVIEWER|TESTER|IMPLEMENTER|PLANNER|DOC_GENERATOR)$")
+    role: str | None = Field(default=None, pattern="^(CONTEXT_CURATOR|REVIEWER|TESTER|IMPLEMENTER|PLANNER|DOC_GENERATOR)$")
+    agent_name: str | None = Field(default=None, max_length=128)  # a custom agent, by name
     instruction: str = Field(min_length=3, max_length=4000)
 
 
@@ -269,7 +273,24 @@ def request_agent_run(task_id: str, body: AgentRunIn,
     task = task_in_scope(db, principal, task_id)
     if principal.role == "MEMBER" and task.user_id != principal.user_id:
         raise HTTPException(403, "members can direct agents only on their own tasks")
-    agent_id = select_agent(db, task.project_id, body.role, principal.user_id)
+    if body.agent_name:
+        from .identity_models import AgentIdentity
+
+        wanted = body.agent_name.lower().replace(" ", "-")  # the composer writes "My Agent" as @agent:My-Agent
+        named = db.scalar(select(AgentIdentity).where(
+            AgentIdentity.project_id == task.project_id, AgentIdentity.status == "ACTIVE",
+            func.lower(func.replace(AgentIdentity.agent_name, " ", "-")) == wanted))
+        if named is None:
+            raise HTTPException(404, f"no active agent named {body.agent_name!r} in this project")
+        if named.agent_type not in ("CONTEXT_CURATOR", "REVIEWER", "TESTER", "IMPLEMENTER", "PLANNER",
+                                    "DOC_GENERATOR"):
+            raise HTTPException(409, "that agent's role cannot be asked directly")
+        body.role, agent_id = named.agent_type, named.agent_id
+    elif body.role:
+        agent_id = select_agent(db, task.project_id, body.role, principal.user_id)
+    else:
+        raise HTTPException(422, "name a role (@agent:TESTER) or a custom agent (@agent:my-agent)")
+    assert body.role is not None
     writes: tuple[str, ...] = ()
     if body.role == "IMPLEMENTER":
         writes = tuple(tagged_paths(db, task_id)[:5])
@@ -324,7 +345,7 @@ def _feedback_view(row: FeedbackEvent) -> dict:
 
 @router.post("/tasks/{task_id}/feedback", status_code=201)
 def give_feedback(task_id: str, body: FeedbackIn,
-                  principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+                  principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                   db: Session = Depends(get_db)):
     """Any project member, viewers included, can mark agent output as not satisfactory and say why."""
     task = task_in_scope(db, principal, task_id)
@@ -340,7 +361,7 @@ def give_feedback(task_id: str, body: FeedbackIn,
 
 @router.post("/projects/{project_id}/conversation-feedback", status_code=201)
 def give_chat_feedback(project_id: str, body: FeedbackIn,
-                       principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+                       principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                        db: Session = Depends(get_db)):
     """Feedback on a chat reply that belongs to no task."""
     if db.get(Project, project_id) is None:
@@ -353,7 +374,7 @@ def give_chat_feedback(project_id: str, body: FeedbackIn,
 
 @router.get("/projects/{project_id}/feedback")
 def list_feedback(project_id: str, task_id: str | None = None,
-                  principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+                  principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                   db: Session = Depends(get_db)):
     stmt = select(FeedbackEvent).where(FeedbackEvent.project_id == project_id)
     if task_id:

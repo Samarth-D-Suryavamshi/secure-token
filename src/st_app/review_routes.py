@@ -21,7 +21,7 @@ from .review import (
 from .review_models import ReviewDecision
 
 router = APIRouter()
-READERS = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+READERS = ("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")
 
 
 class DecisionIn(BaseModel):
@@ -68,7 +68,7 @@ def review_item(task_id: str, object_type: str, object_id: str,
 
 @router.post("/api/v1/tasks/{task_id}/review-decisions", status_code=201)
 def record_decision(task_id: str, body: DecisionIn,
-                    principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
+                    principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER")),
                     db: Session = Depends(get_db)):
     try:
         row = decide(db, task_id=task_id, actor_user_id=principal.user_id, actor_role=principal.role,

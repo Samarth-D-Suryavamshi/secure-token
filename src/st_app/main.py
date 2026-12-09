@@ -31,9 +31,12 @@ from .evaluation import evaluate_execution
 from .harness_routes import router as harness_router
 from .quality_routes import router as quality_router
 from .review_routes import router as review_router
+from .services_control import router as services_router
+from .services_control import stop_all as stop_local_services
 from .snapshot_routes import router as snapshot_router
 from .snapshots import manifest_hash as snapshot_manifest_hash
 from .telemetry_routes import router as telemetry_router
+from .threads import router as threads_router
 
 
 async def evaluate_task_with_ollama(requirement, manifest, tool_evidence, *, ctx: ModelContext):
@@ -44,6 +47,7 @@ from .authz import (
     Principal,
     current_principal,
     enforce_core_access,
+    require_project_role,
     retired_router,
     visible_project_ids,
 )
@@ -144,6 +148,7 @@ from .workspace_routes import router as workspace_router
 async def lifespan(_app: FastAPI):
     verify_migrations()
     yield
+    stop_local_services()
 
 app = FastAPI(
     title="Secure Token (ST)", version="2.0", lifespan=lifespan,
@@ -159,6 +164,13 @@ async def http_exception_handler(_request: Request, exc: HTTPException):
 async def not_found_handler(_request: Request, _exc: NoResultFound):
     # Session.get_one() on an id that does not exist (or is not visible under RLS): never a 500
     return JSONResponse({"detail": "Error:NOT_FOUND", "code": "NOT_FOUND"}, status_code=404)
+
+
+@app.exception_handler(IntegrityError)
+async def conflict_handler(_request: Request, _exc: IntegrityError):
+    # Two users (or a double-click) racing the same unique key: a clear 409, never a 500 or SQL text
+    return JSONResponse({"detail": "Error:CONFLICT: this changed at the same time elsewhere; reload and retry",
+                         "code": "CONFLICT"}, status_code=409)
 
 
 @app.exception_handler(IdentityError)
@@ -184,6 +196,8 @@ app.include_router(snapshot_router)
 app.include_router(review_router)
 app.include_router(artifact_router)
 app.include_router(workspace_router)
+app.include_router(threads_router)
+app.include_router(services_router)
 app.include_router(retired_router)
 
 
@@ -207,13 +221,21 @@ app.add_middleware(
 def _may_act(db: Session, project_id: str, user_id: str, task_owner_id: str | None = None) -> bool:
     """Project mutation rule shared by every legacy handler (mirrors authz.enforce_core_access).
 
-    OWNER/ADMIN may act on any task in the project; MEMBER only on their own tasks; VIEWER never.
+    OWNER/ADMIN may act on any task in the project; MEMBER only on their own tasks; VIEWER never. REVIEWER is
+    refused here: the middleware lets REVIEWER reach only the review routes, which check with ``_may_review``.
     """
     membership = active_membership(db, project_id, user_id)
-    if membership is None or membership.role == "VIEWER":
+    if membership is None or membership.role in ("VIEWER", "REVIEWER"):
         return False
     return membership.role in ("OWNER", "ADMIN") or task_owner_id in (None, user_id)
 
+
+
+def _may_review(db: Session, project_id: str, user_id: str, task_owner_id: str | None = None) -> bool:
+    """Approve or reject a spec: anyone who may act on the task, plus the project's REVIEWERs."""
+    membership = active_membership(db, project_id, user_id)
+    return (membership is not None and membership.role == "REVIEWER") or \
+        _may_act(db, project_id, user_id, task_owner_id)
 
 
 def require_version_owner(db: Session, version: RequirementVersion, user_id: str, role: str) -> None:
@@ -240,6 +262,25 @@ def tool_registry():
     return {"tools": list(TOOL_REGISTRY.values())}
 
 
+class ProjectToolIn(BaseModel):
+    tool_name: str = Field(min_length=1, max_length=64)
+    arguments: dict = Field(default_factory=dict)
+
+
+@app.post("/api/v1/projects/{project_id}/tools/execute")
+def execute_project_read_tool(project_id: str, payload: ProjectToolIn,
+                              principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER",
+                                                                                  "REVIEWER")),
+                              db: Session = Depends(get_db)):
+    """`/tool read_file {...}` typed in the workspace thread: read-only tools on the project repository."""
+    from .tools import ToolError, run_project_read_tool
+
+    try:
+        return run_project_read_tool(db, project_id, payload.tool_name, payload.arguments)
+    except ToolError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/tools/execute")
 def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depends(get_db)):
     task = db.get(Task, payload.task_id)
@@ -258,14 +299,18 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
             raise HTTPException(404, "workflow execution not found")
         if execution.task_id != payload.task_id:
             raise HTTPException(409, "execution does not belong to the task")
+    from .tools import READ_TOOL_NAMES
+
+    read_only = payload.tool_name in READ_TOOL_NAMES and payload.execution_id is None
     requirement_versions = latest_requirement_versions_for_task(db, payload.task_id)
-    if not requirement_versions or not all(
+    # Reading the code is always allowed to the task's people; changing it needs the approved requirement.
+    if not read_only and (not requirement_versions or not all(
         is_explicitly_approved_r2_requirement_version(db, payload.task_id, version)
         for version in requirement_versions
-    ):
+    )):
         raise HTTPException(409, "tool execution requires the current approved R2 requirement version")
     current_version_ids = {
-        version.requirement_version_id for version in requirement_versions
+        version.requirement_version_id for version in requirement_versions or []
     }
     if execution is not None and execution.state in {"COMPLETED", "FAILED", "CANCELLED"}:
         raise HTTPException(409, f"cannot execute tool on {execution.state.lower()} workflow execution")
@@ -310,6 +355,11 @@ def list_tool_operations(task_id: str, user_id: str, db: Session = Depends(get_d
 def create_project(payload: ProjectCreate, db: Session = Depends(get_db)):
     if not db.get(UserAccount, payload.owner_user_id):
         raise HTTPException(404, "user not found")
+    from .identity import may_create_project
+
+    if not may_create_project(db, payload.owner_user_id):
+        raise HTTPException(403, {"code": "ORG_OWNER_ONLY",
+                                  "message": "only the organization owner creates projects; ask them to add you"})
     repository_path = payload.repository_path
     if payload.repository_url:
         if not payload.is_authorized:
@@ -739,7 +789,9 @@ def reject_requirement(
     user = db.get(UserAccount, payload.rejected_by)
     if not user:
         raise HTTPException(404, "rejecting user not found")
-    require_version_owner(db, version, payload.rejected_by, "rejecting user")
+    rejected_task = db.get_one(Task, db.get_one(Requirement, version.requirement_id).task_id)
+    if not _may_review(db, rejected_task.project_id, payload.rejected_by, rejected_task.user_id):
+        raise HTTPException(403, "rejecting user may not review this task")
     prior = version.approval_state
     version.approval_state = "REJECTED"
     version.rejected_at = datetime.now(UTC)
@@ -835,8 +887,8 @@ def approve_requirement(version_id: str, payload: ApprovalRequest, db: Session =
     requirement = db.get_one(Requirement, version.requirement_id)
     task = db.get_one(Task, requirement.task_id)
     project = db.get_one(Project, task.project_id)
-    if not _may_act(db, project.project_id, payload.approved_by, task.user_id):
-        raise HTTPException(403, "approver does not own the task project")
+    if not _may_review(db, project.project_id, payload.approved_by, task.user_id):
+        raise HTTPException(403, "approver may not review this task")
     if version.readiness_state != "R2":
         raise HTTPException(409, "requirement approval requires readiness R2")
     if version.approval_state == "APPROVED":
@@ -1833,7 +1885,7 @@ def _template_documents_from_requirement(requirement: Requirement, version: Requ
         f"- {item.get('criterion_code', 'AC')}: {item.get('description', '')}"
         for item in criteria if isinstance(item, dict)
     ) or "- See the approved requirement contract."
-    source = f"Source: requirement version {version.version_no} (hash `{version.requirement_hash}`)."
+    source = f"Based on approved requirement v1.{version.version_no - 1}."
     spec = version.formal_spec_json or {}
     kind = spec.get("task_kind") or "BUILD"
     if kind in ("FIX", "CHANGE"):

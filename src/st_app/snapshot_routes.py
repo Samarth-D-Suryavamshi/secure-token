@@ -47,7 +47,7 @@ def _fail(db: Session, error: SnapshotError):
 
 
 @router.get("/api/v1/tasks/{task_id}/snapshots")
-def list_snapshots(task_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+def list_snapshots(task_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                    db: Session = Depends(get_db)):
     rows = db.scalars(select(ProjectSnapshot).where(ProjectSnapshot.task_id == task_id)
                       .order_by(ProjectSnapshot.captured_at.desc())).all()
@@ -61,7 +61,7 @@ def list_snapshots(task_id: str, principal: Principal = Depends(require_project_
 
 @router.post("/api/v1/tasks/{task_id}/snapshots/{snapshot_id}/baseline-health")
 def baseline_health(task_id: str, snapshot_id: str, body: HealthIn,
-                    principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
+                    principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER")), db: Session = Depends(get_db)):
     snapshot = _snapshot(db, task_id, snapshot_id)
     try:
         health = run_baseline_health(db, snapshot, body.command, timeout=body.timeout_seconds)
@@ -73,7 +73,7 @@ def baseline_health(task_id: str, snapshot_id: str, body: HealthIn,
 
 @router.post("/api/v1/tasks/{task_id}/snapshots/{snapshot_id}/approve")
 def approve_snapshot(task_id: str, snapshot_id: str, body: ApproveIn,
-                     principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
+                     principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER")), db: Session = Depends(get_db)):
     snapshot = _snapshot(db, task_id, snapshot_id)
     try:
         approve(db, snapshot, user_id=principal.user_id, role=principal.role, expected_root_hash=body.root_hash)

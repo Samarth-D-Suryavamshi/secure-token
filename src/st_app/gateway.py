@@ -84,6 +84,8 @@ class CallRequest:
     idempotency_key: str | None = None
     pinned_model_key: str | None = None
     preferred_model_keys: list[str] = field(default_factory=list)
+    # Retry policy: models that already failed this step's evaluation; routing picks the next best other model.
+    excluded_model_keys: list[str] = field(default_factory=list)
     response_schema: dict | None = None
     temperature: float | None = None
     validator: Callable[[str], bool] | None = None
@@ -166,7 +168,8 @@ class ProviderGateway:
                     risk_class=req.risk_class, data_class=req.data_class, capabilities=req.capabilities,
                     required_context_tokens=est_in, max_output_tokens=req.max_output_tokens,
                     task_id=req.task_id, execution_id=req.execution_id, pinned_model_key=req.pinned_model_key,
-                    preferred_model_keys=list(req.preferred_model_keys)),
+                    preferred_model_keys=list(req.preferred_model_keys),
+                    excluded_model_keys=list(req.excluded_model_keys)),
                     fallback_from=db.get(RouteDecision, fallback_from.route_decision_id) if fallback_from else None,
                     fallback_reason=fallback_reason)
             except RoutingError as exc:

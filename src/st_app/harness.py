@@ -632,7 +632,8 @@ def create_successor(db: Session, task: PlanTask, *, actor_id: str, actor_role: 
     successor = PlanTask(**{c: getattr(task, c) for c in (
         "plan_id", "project_id", "title", "task_type", "role", "objective", "acceptance_criteria_ids", "owner_type",
         "owner_id", "read_only", "write_paths", "allowed_tools", "verification", "priority", "retry_cap",
-        "central_token_budget", "local_token_budget", "model_call_budget", "tool_call_budget", "wall_clock_seconds")})
+        "central_token_budget", "local_token_budget", "model_call_budget", "tool_call_budget", "wall_clock_seconds",
+        "attempt_model_keys")})
     for key, value in budget.items():
         if key in DEFAULT_TASK_BUDGET:
             setattr(successor, key, int(value))
@@ -857,7 +858,7 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
         raise HarnessError("INVALID_STATE", f"task is {task.state}, not REVIEW_REQUIRED")
     if reviewer_id in task_authors(db, task):
         raise HarnessError("SELF_REVIEW_FORBIDDEN", "authors cannot review or approve their own work", status=403)
-    if reviewer_type == "USER" and reviewer_role not in ("OWNER", "ADMIN", "MEMBER"):
+    if reviewer_type == "USER" and reviewer_role not in ("OWNER", "ADMIN", "REVIEWER", "MEMBER"):
         raise HarnessError("FORBIDDEN", "viewers cannot review", status=403)
     review = {"reviewer_type": reviewer_type, "reviewer_id": reviewer_id, "approved": approve, "notes": notes[:2000]}
     if not approve:
@@ -939,7 +940,53 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
                          f"{reviewer_type.lower()} {reviewer_id}.") if branch is not None else None
     transition(db, task, "SUCCEEDED", actor_type=reviewer_type, actor_id=reviewer_id, reason="reviewed and merged",
                evidence={"verification": verification or {}, "review": review, "merged": changes, "git": git})
+    if changes:
+        post_what_changed(db, plan, task, changes, git, verification, project_root)
     return {"status": "SUCCEEDED", "merged_files": [c["path"] for c in changes], "sequence_no": sequence, "git": git}
+
+
+def post_what_changed(db: Session, plan: ExecutionPlan, task: PlanTask, changes: list[dict], git: dict | None,
+                      verification: dict | None, project_root: Path) -> None:
+    """Proof of execution in the task's thread: the files the agents changed (with the diff), the checks that ran,
+    and the commit in the user's own repository. The parent thread is told too."""
+    from .models import Task
+    from .threads import append, notify_workspace, task_thread
+
+    parent = db.get(Task, plan.task_id)
+    if parent is None:
+        return
+    files = []
+    for change in changes:
+        diff = change.get("diff") or ""
+        lines = diff.splitlines()
+        files.append({"path": change["path"], "category": change.get("category"),
+                      "added": sum(1 for ln in lines if ln.startswith("+") and not ln.startswith("+++")),
+                      "removed": sum(1 for ln in lines if ln.startswith("-") and not ln.startswith("---")),
+                      "status": "deleted" if change.get("after") is None else
+                                "added" if change.get("before") is None else "modified",
+                      "diff": diff[:DIFF_LIMIT]})
+    check = verification or {}
+    ran = check.get("method") == "COMMAND"
+    check_line = (f"Ran `{check.get('command')}`: exit code {check.get('exit_code')} (passed)." if ran else
+                  "No automated check was configured for this step; an independent reviewer approved it.")
+    rows = [f"- `{f['path']}` ({f['status']}, +{f['added']} −{f['removed']})" for f in files]
+    text = "\n".join([f"**What changed: {task.title}**", "", *rows, "",
+                      check_line,
+                      (f"Committed on branch `{git['branch']}` ({git['commit'][:10]}) in `{project_root}`."
+                       if git else f"Written to `{project_root}` (not committed: git is off or this is not a "
+                       "git repository).")])
+    append(db, task_thread(db, parent), "assistant", text, task_id=parent.task_id,
+           meta={"kind": "changes", "plan_task_id": task.plan_task_id, "files": files, "git": git,
+                 "repository": str(project_root),
+                 "check": {"command": check.get("command"), "exit_code": check.get("exit_code")} if ran else None})
+    notify_workspace(db, parent.project_id, parent.user_id,
+                     f"**{_short(parent.raw_request)}**: {len(files)} file(s) changed"
+                     + (f" and committed on `{git['branch']}`." if git else "."), parent.task_id)
+
+
+def _short(text: str, limit: int = 70) -> str:
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else "Task"
+    return first if len(first) <= limit else first[: limit - 1] + "…"
 
 
 DIFF_LIMIT = 20_000

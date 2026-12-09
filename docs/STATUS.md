@@ -31,8 +31,9 @@ named parts are missing. **Open** = not done.
 - **Live providers** are exercised only manually (`scripts/capability_run.py`); automated tests stub the gateway.
 - **Docker isolation** must be verified on each host; without Docker, commands are refused unless the unsafe
   opt-in is set.
-- **Analysis is one blocking request.** The agent feed shows execution steps live, but intake analysis still
-  runs as a single call (the UI shows a progress indicator meanwhile).
+- **Local services** run as plain processes on the host (no container); they are off unless the operator sets
+  `ST_ALLOW_LOCAL_SERVICES=true`, and a server restart forgets running handles (status shows STOPPED).
+- **Free-tier providers** are rate-limited and their model lists change; defaults were checked in December 2026.
 - **Context packets** are rebuilt per agent run (reused across its steps); later steps resend the packet rather
   than a delta, relying on provider prompt caching.
 - **Rate limiting** (login and Pool) is per process; a multi-instance deployment needs a shared limiter.

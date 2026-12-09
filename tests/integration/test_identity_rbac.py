@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,7 +42,7 @@ def new_project(client: SessionClient, tmp_path, name="Team project") -> str:
 
 
 def invite_and_join(owner: SessionClient, project_id: str, role: str, display_name: str) -> SessionClient:
-    email = f"{display_name.lower().replace(' ', '.')}.{utcnow().timestamp():.0f}{id(owner) % 997}@example.test"
+    email = f"{display_name.lower().replace(' ', '.')}.{uuid4().hex[:10]}@example.test"
     invitation = owner.post(f"/api/v1/projects/{project_id}/invitations", json={"email": email, "role": role})
     assert invitation.status_code == 201, invitation.text
     token = invitation.json()["token"]

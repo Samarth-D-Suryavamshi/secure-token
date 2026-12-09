@@ -56,7 +56,7 @@ AGENT_GRANT_MAX = timedelta(hours=2)
 DEFAULT_AGENT_TOOLS = ["read_file", "list_directory", "search_code", "inspect_diff"]
 MUTATING_TOOLS = {"create_file", "modify_file", "apply_patch"}
 COMMAND_TOOLS = {"run_command", "run_tests"}
-ROLE_RANK = {"VIEWER": 0, "MEMBER": 1, "ADMIN": 2, "OWNER": 3}
+ROLE_RANK = {"VIEWER": 0, "REVIEWER": 1, "MEMBER": 1, "ADMIN": 2, "OWNER": 3}
 
 
 class IdentityError(Exception):
@@ -429,6 +429,31 @@ def memberships_for(db: Session, user_id: str) -> list[tuple[ProjectMembership, 
     return [(row[0], row[1]) for row in rows]
 
 
+def org_owner_id(db: Session) -> str | None:
+    return db.scalar(select(UserAccount.user_id).where(UserAccount.org_role == "OWNER").limit(1))
+
+
+def is_org_owner(db: Session, user_id: str) -> bool:
+    return org_owner_id(db) == user_id
+
+
+def claim_org_owner_if_unset(db: Session, user_id: str) -> bool:
+    """A fresh deployment has no organization owner: the first person to create a project becomes it."""
+    if org_owner_id(db) is not None:
+        return False
+    user = db.get(UserAccount, user_id, with_for_update=True)
+    if user is None or org_owner_id(db) is not None:
+        return False
+    user.org_role = "OWNER"
+    db.flush()
+    return True
+
+
+def may_create_project(db: Session, user_id: str) -> bool:
+    """Only the organization owner creates projects (decision 2026-12-09)."""
+    return is_org_owner(db, user_id) or claim_org_owner_if_unset(db, user_id)
+
+
 def accessible_project_ids(db: Session, user_id: str) -> list[str]:
     return list(db.scalars(select(ProjectMembership.project_id).where(
         ProjectMembership.user_id == user_id, ProjectMembership.membership_status == "ACTIVE")))
@@ -464,7 +489,7 @@ def create_invitation(db: Session, resolved: ResolvedSession, project_id: str, a
                       email: str, role: str) -> tuple[ProjectInvitation, str]:
     if actor_role not in ("OWNER", "ADMIN"):
         raise IdentityError(403, "FORBIDDEN")
-    if role not in ("ADMIN", "MEMBER", "VIEWER"):
+    if role not in ("ADMIN", "REVIEWER", "MEMBER", "VIEWER"):
         raise IdentityError(422, "INVALID_INVITATION_ROLE")
     if actor_role == "ADMIN" and role == "ADMIN":
         raise IdentityError(403, "ADMIN_CANNOT_GRANT_ADMIN")
@@ -488,6 +513,8 @@ def create_invitation(db: Session, resolved: ResolvedSession, project_id: str, a
         db.flush()
     except IntegrityError as exc:
         db.rollback()
+        if "ck_project_invitation" in str(exc.orig):
+            raise IdentityError(422, "INVALID_INVITATION_ROLE") from exc
         raise IdentityError(409, "INVITATION_PENDING") from exc
     security_event(db, "INVITE_CREATED", outcome="ALLOW", actor_id=resolved.user.user_id, project_id=project_id,
                    target_type="invitation", target_id=invitation.invitation_id, metadata={"role": role})
@@ -500,7 +527,7 @@ def add_existing_member(db: Session, resolved: ResolvedSession, project_id: str,
     (the caller then sends an invitation instead)."""
     if actor_role not in ("OWNER", "ADMIN"):
         raise IdentityError(403, "FORBIDDEN")
-    if role not in ("ADMIN", "MEMBER", "VIEWER"):
+    if role not in ("ADMIN", "REVIEWER", "MEMBER", "VIEWER"):
         raise IdentityError(422, "INVALID_INVITATION_ROLE")
     if actor_role == "ADMIN" and role == "ADMIN":
         raise IdentityError(403, "ADMIN_CANNOT_GRANT_ADMIN")
@@ -522,7 +549,11 @@ def add_existing_member(db: Session, resolved: ResolvedSession, project_id: str,
         membership.role, membership.membership_status = role, "ACTIVE"
         membership.removed_at, membership.joined_at = None, now
         membership.row_version += 1
-    db.flush()
+    try:
+        with db.begin_nested():  # a double-click races the unique (project, user) key: answer 409, not 500
+            db.flush()
+    except IntegrityError as exc:
+        raise IdentityError(409, "ALREADY_MEMBER", "this person is already a member") from exc
     security_event(db, "MEMBER_ADDED", outcome="ALLOW", actor_id=resolved.user.user_id, project_id=project_id,
                    target_type="user", target_id=user.user_id, metadata={"role": role})
     return membership
@@ -641,7 +672,7 @@ def change_member_role(db: Session, resolved: ResolvedSession, project_id: str, 
                        membership_id: str, new_role: str, expected_row_version: int) -> ProjectMembership:
     if actor_role not in ("OWNER", "ADMIN"):
         raise IdentityError(403, "FORBIDDEN")
-    if new_role not in ("ADMIN", "MEMBER", "VIEWER"):
+    if new_role not in ("ADMIN", "REVIEWER", "MEMBER", "VIEWER"):
         # Promotion to OWNER only via the explicit ownership-transfer flow.
         raise IdentityError(422, "INVALID_ROLE", "use ownership transfer to assign OWNER")
     require_privileged_step_up(db, resolved)
@@ -715,16 +746,45 @@ def transfer_ownership(db: Session, resolved: ResolvedSession, project_id: str, 
 
 
 # ------------------------------------------------------------------ agents
+def clean_instructions(text: str | None) -> str | None:
+    """Agent instructions guide how an agent works; they are stored, so they must not carry secrets."""
+    from .services import SECRET_PATTERN
+
+    text = (text or "").replace("\r\n", "\n").strip()
+    if not text:
+        return None
+    if len(text) > 20000:
+        raise IdentityError(422, "INSTRUCTIONS_TOO_LONG", "instructions are limited to 20,000 characters")
+    if SECRET_PATTERN.search(text.lower()):
+        raise IdentityError(422, "INSTRUCTIONS_CONTAIN_SECRET",
+                            "the instructions look like they contain a key, token or password; remove it first")
+    return text
+
+
 def create_agent(db: Session, resolved: ResolvedSession, project_id: str, actor_role: str,
-                 name: str, agent_type: str) -> AgentIdentity:
+                 name: str, agent_type: str, instructions: str | None = None) -> AgentIdentity:
     if actor_role not in ("OWNER", "ADMIN"):
         raise IdentityError(403, "FORBIDDEN")
     agent = AgentIdentity(project_id=project_id, agent_name=name.strip()[:128], agent_type=agent_type,
-                          created_by_user_id=resolved.user.user_id)
+                          created_by_user_id=resolved.user.user_id, instructions_md=clean_instructions(instructions))
     db.add(agent)
     db.flush()
     audit(db, "AGENT_CREATED", "agent_identity", agent.agent_id, actor_id=resolved.user.user_id,
           project_id=project_id, metadata={"agent_type": agent_type})
+    return agent
+
+
+def set_agent_instructions(db: Session, resolved: ResolvedSession, project_id: str, actor_role: str,
+                           agent_id: str, instructions: str) -> AgentIdentity:
+    if actor_role not in ("OWNER", "ADMIN"):
+        raise IdentityError(403, "FORBIDDEN")
+    agent = db.scalar(select(AgentIdentity).where(AgentIdentity.agent_id == agent_id,
+                                                  AgentIdentity.project_id == project_id).with_for_update())
+    if agent is None:
+        raise IdentityError(404, "AGENT_NOT_FOUND")
+    agent.instructions_md = clean_instructions(instructions)
+    audit(db, "AGENT_INSTRUCTIONS_SET", "agent_identity", agent.agent_id, actor_id=resolved.user.user_id,
+          project_id=project_id, metadata={"length": len(agent.instructions_md or "")})
     return agent
 
 

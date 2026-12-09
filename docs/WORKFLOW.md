@@ -26,16 +26,23 @@ flowchart TD
 
 ## 1. Chat or task
 
-The workspace sends every message to `POST /api/v1/projects/{id}/conversation`. `intent.is_conversational` decides:
+Every message is **stored first** in your workspace thread for the project (`POST /api/v1/projects/{id}/messages`,
+tables `conversation` and `conversation_message`), so nothing disappears on reload. Then
+`intent.is_conversational` decides:
 
 - **Conversational** (greetings, "how…", "what's the progress", short questions ending in `?`, no planning
   words): `conversation.respond` answers like a normal assistant. It uses the project's task and plan status and
   code-index hits as context, and calls the model through the gateway (stage INTAKE). If the model is unavailable
   it falls back to a factual status summary. No documents are produced.
-- **Work** (plan, build, fix, debug, execute, implement, integrate, deploy…): the endpoint returns
-  `{"mode": "task"}` and the UI creates a task.
+- **Work** (plan, build, fix, debug, execute, implement, integrate, deploy…): the server creates a task, starts
+  its analysis in the background and posts a **task card** into your thread. A list of requests ("a: build
+  authentication, b: create test cases, c: implement RBAC…") becomes one task per item, each with its own card.
 
-A typing indicator and progress bar show while the agent works.
+Cards show live progress (analysis, spec waiting, approved, agents running with steps done/total, finished, needs
+you, failed) and several run side by side; the thread notifies you when one needs input, finishes or fails. Each
+task also has **its own thread** (`/api/v1/tasks/{id}/messages`): the spec and questions are posted there, you
+answer in the normal input (numbered or one per line), and follow-ups stay with that task. Open it from the card
+or the Task board.
 
 **Commands in the composer** (they skip intake):
 
@@ -43,6 +50,9 @@ A typing indicator and progress bar show while the agent works.
 |---|---|
 | `/help` | Lists what you can type |
 | `@path/to/file.py` | Points the new task at that file (autocompletes from the code index: files and symbols) |
+| `#tool` | Autocompletes a tool and writes its `/tool` command with the required arguments |
+| `"quoted text"` | Kept word for word as an explicit requirement |
+| `/service [list|start|stop|logs] <name>` | Local services (owners and admins start and stop) |
 | `/tool <name> {json}` | Runs one tool on the active task under your grants, e.g. `/tool read_file {"path": "README.md"}` |
 | `@agent:<ROLE> <instruction>` | Asks one agent role to do one thing on the active task (see [HARNESS.md](HARNESS.md)) |
 | 📎 Attach | Adds files to the new task: text, code, PDF, DOCX, images, ZIP (25 MB each, 100 MB and 20 files per task) |
@@ -56,7 +66,8 @@ listed with the reason. @-tagged paths are recorded as inputs too, and the spec 
 ## 2. Task creation
 
 `POST /api/tasks` stores the request verbatim (`task.raw_request`) and links it to the project and the user. Any
-OWNER, ADMIN or MEMBER can create tasks; a MEMBER works only on their own tasks; a VIEWER cannot create any.
+OWNER, ADMIN or MEMBER can create tasks; a MEMBER works only on their own tasks; a REVIEWER or VIEWER cannot
+create any (a reviewer answers questions and approves in task threads).
 
 ## 3. Analysis: what kind of work is this? (`POST /api/tasks/{id}/analyze-review`)
 
@@ -180,6 +191,9 @@ The plan view lists the changed files, branch and commit.
 - Failures are diagnosed into a taxonomy; at most 2 corrections per lineage; stop on a repeated failure signature,
   budget exhaustion, stale baseline or security issue.
 - A POST snapshot records the final state and its diff against PRE.
+- Evaluation is **internal**: results are visible only to owners and admins. A failed attempt is retried with the
+  same model, then with the next best model; after that the task asks you in its thread (see
+  [HARNESS.md](HARNESS.md#when-the-result-is-not-good-enough-internal-evaluation-and-retries)).
 
 ## 12. Usage and claims
 

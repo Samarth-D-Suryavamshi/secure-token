@@ -29,8 +29,11 @@ model call); they act on escalation and document generation.
 ## How an agent is chosen
 
 1. The planner gives each plan task a role (e.g. the "fix" step is IMPLEMENTER).
-2. `select_agent` picks the **least-busy** active agent of that role in the project, within the cap of at most
-   3 concurrent runs per project.
+2. `select_agent` picks the agent for that role: a **custom agent** of that role if the project has one (owners and
+   admins create these on the Agents page with written or uploaded `.md` instructions), otherwise the
+   **least-busy** active agent of that role, within the cap of at most 3 concurrent runs per project. The agent's
+   role description and custom instructions go at the top of its prompt; instructions can shape how it works but
+   can never add tools, paths or model classes, and are refused if they contain a secret.
 3. `issue_task_grant` issues a **task-scoped grant** and writes an audit event. Authorisation comes from the human
    who approved the plan.
 

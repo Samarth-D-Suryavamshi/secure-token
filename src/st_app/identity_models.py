@@ -25,7 +25,7 @@ from .database import Base
 from .models import utcnow, uuid_string
 
 ACCOUNT_STATUSES = ("INVITED", "ACTIVE", "LOCKED", "SUSPENDED", "CLOSED")
-PROJECT_ROLES = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+PROJECT_ROLES = ("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")
 MEMBERSHIP_STATUSES = ("ACTIVE", "SUSPENDED", "REMOVED")
 AGENT_TYPES = (
     "COORDINATOR", "REQUIREMENT_ANALYST", "CONTEXT_CURATOR", "PLANNER",
@@ -131,7 +131,7 @@ class ProjectInvitation(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
     __table_args__ = (
-        CheckConstraint("role IN ('ADMIN', 'MEMBER', 'VIEWER')", name="ck_project_invitation_role_not_owner"),
+        CheckConstraint("role IN ('ADMIN', 'REVIEWER', 'MEMBER', 'VIEWER')", name="ck_project_invitation_role_not_owner"),
         CheckConstraint(_in("status", ("PENDING", "ACCEPTED", "REVOKED", "EXPIRED")),
                         name="ck_project_invitation_status"),
         Index("uq_project_invitation_pending_email", "project_id", "email_normalized", unique=True,
@@ -147,6 +147,9 @@ class AgentIdentity(Base):
     agent_type: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
     created_by_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_account.user_id"), nullable=False)
+    # Custom agents: the owner's instructions (typed or an uploaded .md), placed in the agent's prompt. They guide
+    # how the agent works; they can never widen its tools, paths or budgets.
+    instructions_md: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     __table_args__ = (

@@ -236,7 +236,7 @@ def waive_artifact(db: Session, manifest_id: str, artifact_type: str, *, user_id
 
 def accept_manifest(db: Session, manifest_id: str, *, user_id: str, role: str, manifest_hash: str) -> ArtifactDecisionManifest:
     manifest = _draft(db, manifest_id)
-    if role not in ("OWNER", "ADMIN", "MEMBER"):
+    if role not in ("OWNER", "ADMIN", "REVIEWER", "MEMBER"):
         raise HarnessError("FORBIDDEN", "viewers cannot accept a manifest", status=403)
     version = current_requirement(db, manifest.task_id)
     if version is None or version.requirement_version_id != manifest.requirement_version_id:
@@ -306,7 +306,7 @@ def _section_body(artifact_type: str, section: str, inputs: dict, db: Session, v
         ("IMPLEMENTATION_PLAN", "Dependencies"): bullets(inputs.get("dependencies")),
         ("RUNBOOK", "Commands"): bullets(inputs.get("operations")),
         ("DOCUMENT_BRIEF", "Purpose"): inputs.get("description"),
-        ("DOCUMENT_BRIEF", "Source requirement"): f"Requirement version {version.version_no} (`{version.requirement_hash}`)",
+        ("DOCUMENT_BRIEF", "Source requirement"): f"Approved requirement v1.{version.version_no - 1}",
     }
     if section in ("Acceptance criteria", "Cases", "Negative tests", "Errors"):
         rows = [c for c in criteria if section != "Negative tests" or c["criticality"] in ("MANDATORY", "CRITICAL")]
@@ -346,7 +346,7 @@ def generate_artifact(db: Session, item: ArtifactDecisionItem, *, user_id: str, 
         RequirementFinding.requirement_version_id == version.requirement_version_id,
         RequirementFinding.resolved.is_(False))).all()]
     lines = [f"# {item.artifact_type.replace('_', ' ').title()} — {requirement.title}", "",
-             f"Source: requirement version {version.version_no} (`{version.requirement_hash}`)"
+             f"Based on approved requirement v1.{version.version_no - 1}"
              + (f"; PRE snapshot `{snapshot.snapshot_hash}`" if snapshot else "; PRE snapshot not yet approved"),
              f"Template {TEMPLATE_VERSION}; generator deterministic-template; selection reason {item.reason_code}.", ""]
     unresolved = []
@@ -392,7 +392,7 @@ def validate_artifact(db: Session, artifact: GeneratedArtifact, item: ArtifactDe
 
 
 def accept_artifact(db: Session, artifact: GeneratedArtifact, *, user_id: str, role: str, content_hash: str) -> GeneratedArtifact:
-    if role not in ("OWNER", "ADMIN", "MEMBER"):
+    if role not in ("OWNER", "ADMIN", "REVIEWER", "MEMBER"):
         raise HarnessError("FORBIDDEN", "viewers cannot accept artifacts", status=403)
     if artifact.status != "DRAFT":
         raise HarnessError("INVALID_STATE", f"artifact is {artifact.status}")

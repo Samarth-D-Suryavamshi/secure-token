@@ -28,7 +28,10 @@ from .quality_models import (
 )
 
 router = APIRouter()
-READERS = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+READERS = ("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")
+# Evaluation is internal: it measures whether the agents met the acceptance criteria and drives the retry policy.
+# Owners and admins read it to investigate a task (for example before filing an insurance claim); others do not.
+INTERNAL = ("OWNER", "ADMIN")
 
 
 def _fail(error: HarnessError):
@@ -81,7 +84,7 @@ def _plan_task(db: Session, task_id: str, plan_task_id: str) -> PlanTask:
 
 @router.post("/api/v1/tasks/{task_id}/plan-tasks/{plan_task_id}/evaluations", status_code=201)
 def evaluate(task_id: str, plan_task_id: str, body: EvaluateIn,
-             principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
+             principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER")),
              db: Session = Depends(get_db)):
     row = _plan_task(db, task_id, plan_task_id)
     if principal.user_id == row.owner_id and body.human:
@@ -99,7 +102,7 @@ def evaluate(task_id: str, plan_task_id: str, body: EvaluateIn,
 
 
 @router.get("/api/v1/tasks/{task_id}/evaluations")
-def list_evaluations(task_id: str, principal: Principal = Depends(require_project_role(*READERS)),
+def list_evaluations(task_id: str, principal: Principal = Depends(require_project_role(*INTERNAL)),
                      db: Session = Depends(get_db)):
     rows = db.scalars(select(PlanEvaluation).where(PlanEvaluation.task_id == task_id)
                       .order_by(PlanEvaluation.created_at.desc())).all()
@@ -107,7 +110,7 @@ def list_evaluations(task_id: str, principal: Principal = Depends(require_projec
 
 
 @router.get("/api/v1/tasks/{task_id}/failures")
-def list_failures(task_id: str, principal: Principal = Depends(require_project_role(*READERS)),
+def list_failures(task_id: str, principal: Principal = Depends(require_project_role(*INTERNAL)),
                   db: Session = Depends(get_db)):
     plans = select(ExecutionPlan.plan_id).where(ExecutionPlan.task_id == task_id)
     failures = db.scalars(select(FailureEvent).where(FailureEvent.plan_id.in_(plans))
@@ -146,7 +149,7 @@ def approve(task_id: str, correction_id: str, principal: Principal = Depends(req
 
 
 @router.get("/api/v1/projects/{project_id}/quality")
-def project_quality(project_id: str, principal: Principal = Depends(require_project_role(*READERS)),
+def project_quality(project_id: str, principal: Principal = Depends(require_project_role(*INTERNAL)),
                     db: Session = Depends(get_db)):
     return quality_report(db, project_id)
 

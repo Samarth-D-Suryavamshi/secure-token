@@ -58,6 +58,46 @@ READY ─claim─▶ CLAIMED ─▶ RUNNING ─▶ VERIFYING ─▶ REVIEW_REQUI
 7. **Next.** Steps that depended on this one become READY. When every step has succeeded, the task completes and a
    POST snapshot is taken.
 
+## How an agent actually edits your code
+
+An agent never types into a terminal and never writes into your repository directly. For "build authentication"
+or "fix the licence text" the path is always the same:
+
+1. **Its own copy.** The step gets a private workspace: a copy of the repository at the approved PRE snapshot
+   (`ST_WORKSPACE_ROOT`).
+2. **Tool calls, not a shell.** The model asks for tools by name with JSON arguments: `read_file`, `search_code`,
+   `index_search` to look; `create_file` and `apply_patch` (a unified diff) to change files; `run_tests` and
+   `run_command` for an allowlisted program (python, pytest, ruff, node, npm test, read-only git) with no shell, no
+   inline code, no package installs and no network, inside the Docker sandbox. Each call is checked against the
+   step's grant and write paths before it runs.
+3. **Shown as it happens.** Each round appears in the task's agent feed: the agent's reasoning summary, then rows
+   such as `apply_patch src/auth/login.py: +42 -3` and `run_tests pytest -q: exit 0`. Rows name targets, never file
+   contents.
+4. **Checked.** The harness runs the step's verification, evaluates every acceptance criterion internally, and an
+   independent reviewer (agent or person) approves the change set.
+5. **Merged and committed.** Only then are the changed files copied into the project's local clone (refused if
+   those files changed since the snapshot), and committed on `st/task-<id>` with a message naming the step. Nothing
+   is pushed; you review the branch in your own editor or with `git log`. Set `ST_GIT_AUTOCOMMIT=false` to skip
+   the commit.
+
+`tests/integration/test_journeys.py::test_uc3_debug_journey_fixes_a_real_failing_test` proves this end to end on a
+fixture repository: the failing test passes afterwards, the branch is `st/task-…`, the commit touches only the
+fixed file, the working tree is clean, and the feed shows `apply_patch src/pager.py`.
+
+## When the result is not good enough (internal evaluation and retries)
+
+Evaluation is internal: it measures whether the result meets the requirement and is visible only to owners and
+admins (Approvals > Quality), so they can investigate a task before filing an insurance claim. Members and
+viewers see the outcome, not the scores.
+
+1. Attempt 1 fails evaluation → the step runs again with the **same model** (with the failure as feedback).
+2. Attempt 2 fails → it runs with the **next best model**, chosen by the routing score with the failed model
+   excluded.
+3. Attempt 3 fails → the task stops and the task's thread asks you, in the normal chat input, for what is missing
+   (an example of the expected behaviour, the exact error, the file to change).
+
+Each attempt's model is recorded on the step (`attempt_model_keys`).
+
 ## Safety rules the harness enforces
 
 - **Least privilege.** An agent may only use the tools in its grant, write only its step's paths, and use only the
@@ -79,7 +119,18 @@ READY ─claim─▶ CLAIMED ─▶ RUNNING ─▶ VERIFYING ─▶ REVIEW_REQUI
 In the workspace you can type `@agent:REVIEWER check the error handling in checkout` (or another role). This
 creates a one-step plan for that role on the active task, and the result streams into the agent feed. Read-only
 roles can run once the PRE snapshot is approved; an IMPLEMENTER needs @-tagged files to know what it may change.
-`/tool read_file {"path": "README.md"}` runs a single tool under the same grant rules. `/help` lists the commands.
+`@agent:<name>` asks one of your custom agents by name. `/tool read_file {"path": "README.md"}` runs a single
+tool under the same grant rules; type `#` to pick a tool and get its arguments filled in. `/help` lists the
+commands.
+
+## Local services
+
+Owners and admins can register a project service (for example `npm run dev` or `python -m http.server`) with a
+name, a working folder inside the repository and a port, then start, stop and read its logs from the workspace
+(`/service start web`). This is off unless the operator sets `ST_ALLOW_LOCAL_SERVICES=true`, because it runs a
+real process on the machine. The command is checked like an agent command (allowlisted program, no shell, no inline
+code, no installs) and the process gets a minimal environment: none of the server's API keys or database settings.
+Agents cannot register or start services.
 
 ## Where to look when something stops
 

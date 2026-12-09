@@ -49,8 +49,11 @@ def status_summary(db: Session, project_id: str, task_id: str | None = None, lim
     return "\n".join(lines)
 
 
-async def respond(db: Session, *, project_id: str, message: str, task_id: str | None = None) -> dict:
+async def respond(db: Session, *, project_id: str, message: str, task_id: str | None = None,
+                  history: list[dict] | None = None) -> dict:
+    """``history`` is the thread's last few turns (oldest first), so follow-ups like "and the tests?" make sense."""
     status = status_summary(db, project_id, task_id)
+    earlier = "\n".join(f"{turn['role'].upper()}: {turn['text']}" for turn in (history or []))
     hits = code_index.locate(db, project_id, message, limit=4) if len(message.split()) > 2 else []
     code = "\n".join(f"- {hit['path']}: {', '.join(hit.get('symbols') or [])}" for hit in hits) or "(none matched)"
     prompt = ("You are Secure Token's workspace assistant. Reply conversationally and briefly, like a helpful "
@@ -58,7 +61,9 @@ async def respond(db: Session, *, project_id: str, message: str, task_id: str | 
               "Use the project status below for any question about progress; never invent progress, files or "
               "results. If the user is asking for work to be planned, built, fixed or changed, say you can start it "
               "and ask them to describe it as a task.\n\n"
-              f"PROJECT STATUS\n{status}\n\nRELATED CODE (from the index)\n{code}\n\nUSER MESSAGE\n{message}\n")
+              f"PROJECT STATUS\n{status}\n\nRELATED CODE (from the index)\n{code}\n\n"
+              + (f"EARLIER IN THIS CONVERSATION\n{earlier}\n\n" if earlier else "")
+              + f"USER MESSAGE\n{message}\n")
     try:
         result = await core_llm.generate(ModelContext(project_id=project_id, task_id=task_id), stage="INTAKE",
                                          task_class="SUMMARIZE", prompt=prompt, call_role="ASSISTANT",

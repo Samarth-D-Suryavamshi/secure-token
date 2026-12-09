@@ -117,7 +117,7 @@ def decide(db: Session, *, task_id: str, object_type: str, object_id: str, objec
            assigned_reviewer_id: str | None = None) -> ReviewDecision:
     if decision not in REVIEW_DECISIONS:
         raise HarnessError("INVALID_DECISION", decision, status=422)
-    if actor_role not in ("OWNER", "ADMIN", "MEMBER"):
+    if actor_role not in ("OWNER", "ADMIN", "REVIEWER", "MEMBER"):
         raise HarnessError("FORBIDDEN", "viewers cannot record review decisions", status=403)
     if not reason or not reason.strip():
         raise HarnessError("REASON_REQUIRED", "every review decision needs a reason", status=422)

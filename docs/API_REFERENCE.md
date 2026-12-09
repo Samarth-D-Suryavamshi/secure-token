@@ -44,7 +44,10 @@ Base URL `http://127.0.0.1:8000`. Interactive docs: `/docs` (Swagger) and `/redo
 | POST | `/tasks/{id}/inputs/tagged` (body `paths`) | Record @-tagged repository paths |
 | GET | `/tasks/{id}/inputs` | The task's attachments and tags |
 | GET | `/projects/{id}/files?q=` | File and symbol search for `@` autocomplete |
-| POST | `/tasks/{id}/agent-runs` (body `role`, `instruction`) | One step by one agent role (`@agent:ROLE`) |
+| POST | `/tasks/{id}/agent-runs` (body `role` or `agent_name`, `instruction`) | One step by one agent role or custom agent |
+| GET, POST | `/projects/{id}/messages` | Your workspace thread; POST stores the message, replies or starts tasks (cards) |
+| GET, POST | `/tasks/{id}/messages` | A task's own thread (answers, approvals, follow-ups) |
+| GET, POST | `/projects/{id}/services`; POST `/services/{name}/start`, `/stop`; GET `/logs`; DELETE | Local services (owner/admin manage; members see status) |
 | GET | `/tasks/{id}/agent-feed?after=` | Agent steps, tool calls, verification and merge events since a cursor |
 | GET | `/tasks/{id}/agent-feed/stream` | The same, as server-sent events |
 | POST | `/tasks/{id}/feedback` | "Not satisfied" on a spec, document, plan task or agent step (any member, viewers included) |
@@ -129,6 +132,7 @@ The older duplicate review pipeline (`/api/tasks/{id}/requirements/reviews*`, `/
 | GET | `/projects/{id}/tasks/{task}/pool-claim-preview` | Auto-captured claim details, eligibility, claim types and evidence categories |
 | POST | `/projects/{id}/tasks/{task}/pool-claim-draft` | The exact payload that filing with these options would sign (nothing stored) |
 | POST | `/projects/{id}/tasks/{task}/pool-exports` | File: sign and send (owner/admin). Body: `integration_id`, `reason` (required), `claim_type`, `categories`, `model_calls` (`ALL`/`LINKED`), `note` |
+| GET | `/projects/{id}/pool-balance` | Pool balance last reported by the provider, credits requested/approved/settled (owner/admin) |
 | GET | `/projects/{id}/pool-claims` | Claims: status, type, reason, approved and settled credits |
 | GET | `/projects/{id}/pool-claims/{claim}` | One claim: what was sent, payload hash, status history, amounts |
 | POST | `/core/v1/pool-callbacks/claim-status` | Signed provider callback (no session) |
@@ -139,8 +143,8 @@ The older duplicate review pipeline (`/api/tasks/{id}/requirements/reviews*`, `/
 `DELETE /users/{id}/roles/{role}`); integrations (`POST /integrations`, `/{id}/confirm`, `/{id}/revoke`); exports
 (`POST /exports/verify`, `/exports/{id}/revoke`); claims (`GET, POST /claims`, `GET /claims/{id}`, `POST /claims/{id}/
 assign`, `/request-information`, `/respond-information`, `/decision`, `/withdraw`, `/settle`, `/appeals`); appeals
-(`POST /appeals/{id}/votes`); reserves (`POST /reserves`, `/reserves/{id}/replenish`, `GET /reserves/{client_ref}/
-summary`); `GET /ledger`, `/reconciliation`, `/audit/events`; policies (`GET, POST /policies`,
+(`POST /appeals/{id}/votes`); reserves (`GET, POST /reserves`, `/reserves/{id}/fund`, `/reserves/{id}/replenish`, `GET /reserves/{client_ref}/
+summary`); `GET /users`, `GET /integrations`; `GET /ledger`, `/reconciliation`, `/audit/events`; policies (`GET, POST /policies`,
 `POST /policies/{version_id}/{action}`); `POST /callbacks/replay/{event_id}`.
 
 ## Retired

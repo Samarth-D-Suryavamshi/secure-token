@@ -563,7 +563,16 @@ def receive_callback(db: Session, body: dict) -> dict:
         raise _error(401, "CALLBACK_SIGNATURE_INVALID")
     if integration.status != "ACTIVE":
         raise _error(409, "INTEGRATION_INACTIVE")
-    event_id = str(payload["event_id"])
+    try:  # signed but malformed: refuse clearly instead of failing on a missing field
+        event_id = str(payload["event_id"])[:64]
+        int(payload["state_version"])
+        str(payload["claim_id"])
+        str(payload["status"])
+        for amount in ("credit_quantity", "settled_credits", "reserve_balance"):
+            if payload.get(amount) is not None:
+                Decimal(str(payload[amount]))
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        raise _error(422, "CALLBACK_PAYLOAD_INVALID") from exc
     if db.get(PoolCallbackInbox, event_id) is not None:
         return {"event_id": event_id, "result": "DUPLICATE"}  # idempotent: acknowledged, not re-applied
     projection = db.get(PoolClaimStatusProjection, payload["claim_id"])
@@ -585,6 +594,10 @@ def receive_callback(db: Session, body: dict) -> dict:
         projection.currency = payload.get("currency") or projection.currency
         projection.reason_code = (payload.get("reason_code") or projection.reason_code or None)
         projection.updated_at = utcnow()
+    if payload.get("reserve_balance") is not None:  # newest signed report wins
+        integration.reported_reserve_balance = Decimal(str(payload["reserve_balance"]))
+        integration.reported_reserve_currency = str(payload.get("reserve_currency") or "")[:16] or None
+        integration.reported_reserve_at = utcnow()
     try:
         db.commit()
     except IntegrityError:
@@ -738,7 +751,7 @@ def export(project_id: str, task_id: str, payload: ExportIn,
 
 @router.get("/api/v1/projects/{project_id}/tasks/{task_id}/pool-claim-preview")
 def preview(project_id: str, task_id: str,
-            principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+            principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
             db: Session = Depends(get_db)):
     return claim_preview(db, principal, project_id, task_id)
 
@@ -754,15 +767,51 @@ def draft(project_id: str, task_id: str, payload: ExportIn,
 
 @router.get("/api/v1/projects/{project_id}/pool-claims/{claim_ref}")
 def claim_detail(project_id: str, claim_ref: str,
-                 principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+                 principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
                  db: Session = Depends(get_db)):
     return project_claim_detail(db, project_id, claim_ref, principal)
 
 
 @router.get("/api/v1/projects/{project_id}/pool-claims")
-def claims(project_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER", "VIEWER")),
+def claims(project_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER")),
            db: Session = Depends(get_db)):
     return project_claims(db, project_id, principal)
+
+
+@router.get("/api/v1/projects/{project_id}/pool-balance")
+def pool_balance(project_id: str, principal: Principal = Depends(require_project_role("OWNER", "ADMIN")),
+                 db: Session = Depends(get_db)):
+    """The project's insurance position: what was claimed, approved, settled and is still pending, plus the pool
+    balance the provider last reported in a signed callback. Owners and admins only (they file claims)."""
+    rows = db.scalars(select(PoolClaimStatusProjection).join(
+        CorePoolIntegration, CorePoolIntegration.integration_id == PoolClaimStatusProjection.integration_id)
+        .where(CorePoolIntegration.project_id == project_id)).all()
+    settled_states = {"SETTLED", "PAID"}
+    approved_states = {"AUTO_APPROVED", "MANUALLY_APPROVED", "APPROVED", "PARTIALLY_APPROVED", *settled_states}
+    closed_states = {"REJECTED", "WITHDRAWN", "EXPIRED", "CANCELLED", *settled_states}
+
+    def total(items, field) -> str:
+        return str(sum((getattr(r, field) or Decimal(0) for r in items), Decimal(0)))
+
+    integration = db.scalar(select(CorePoolIntegration).where(CorePoolIntegration.project_id == project_id)
+                            .order_by(CorePoolIntegration.created_at.desc()).limit(1))
+    currencies = sorted({r.currency for r in rows if r.currency})
+    return {
+        "claims": len(rows),
+        "pending": sum(1 for r in rows if r.status not in closed_states),
+        "rejected": sum(1 for r in rows if r.status == "REJECTED"),
+        "requested_credits": total(rows, "credit_quantity"),
+        "approved_credits": total([r for r in rows if r.status in approved_states], "credit_quantity"),
+        "settled_credits": total(rows, "settled_credits"),
+        "currency": currencies[0] if len(currencies) == 1 else (", ".join(currencies) or None),
+        "pool_balance": str(integration.reported_reserve_balance)
+        if integration is not None and integration.reported_reserve_balance is not None else None,
+        "pool_currency": integration.reported_reserve_currency if integration is not None else None,
+        "pool_balance_reported_at": integration.reported_reserve_at if integration is not None else None,
+        "provider": integration.provider_name if integration is not None else None,
+        "integration_status": integration.status if integration is not None else None,
+        "simulated": True,
+    }
 
 
 @router.post("/core/v1/pool-callbacks/claim-status")

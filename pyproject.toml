@@ -34,7 +34,8 @@ pythonpath = ["."]
 asyncio_default_fixture_loop_scope = "function"
 # fixture repositories contain intentionally failing tests for the capability journeys
 norecursedirs = ["tests/fixtures", ".git", "node_modules", ".venv"]
-markers = ["live: needs a running local Ollama model (qwen3:4b); excluded unless -m live"]
+markers = ["live: needs a running local Ollama model (qwen3:4b); excluded unless -m live",
+           "org_rules: keep the production rule that only the organization owner creates projects"]
 
 [tool.coverage.run]
 source = ["src"]
