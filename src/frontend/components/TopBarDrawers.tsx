@@ -1,6 +1,7 @@
 import { ActiveDrawer, RoutingDecision } from "../types";
 import { Session } from "./AuthGate";
 import { CloseIcon, SettingsIcon } from "./Icons";
+import { MfaEnrollment } from "./MfaEnrollment";
 
 type TopBarDrawersProps = {
   drawer: ActiveDrawer;
@@ -11,6 +12,8 @@ type TopBarDrawersProps = {
   onChangeRoutingConfig: (policy: "fixed" | "cost_transfer", executionClass: "CENTRAL" | "LOCAL") => void;
   onDecideRoute: (policy: "fixed" | "cost_transfer", executionClass: "CENTRAL" | "LOCAL") => Promise<RoutingDecision | null>;
   onSignOut: () => Promise<void>;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, isError?: boolean) => void;
 };
 
 export function TopBarDrawers({
@@ -22,6 +25,8 @@ export function TopBarDrawers({
   onChangeRoutingConfig,
   onDecideRoute,
   onSignOut,
+  onRefresh,
+  onNotify,
 }: TopBarDrawersProps) {
   if (drawer === "none") return null;
 
@@ -46,6 +51,12 @@ export function TopBarDrawers({
                   {session.account.totp_enabled ? <span className="badge ok">MFA on</span> : <span className="badge warn">MFA off</span>}
                 </div>
                 <p className="muted-text">{session.account.display_name} · {session.account.email}</p>
+                {!session.account.totp_enabled && (
+                  <>
+                    <p className="muted-text">Owners and admins need two-factor authentication to change roles, agents and grants.</p>
+                    <MfaEnrollment onEnabled={onRefresh} onNotify={onNotify} />
+                  </>
+                )}
                 <div className="btn-row">
                   <button type="button" className="btn-secondary" onClick={() => void onSignOut()}>Sign out</button>
                 </div>

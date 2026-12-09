@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -93,19 +94,41 @@ def _words(text: str) -> set[str]:
     return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if len(w) > 2}
 
 
-def localize(version: Any, snapshot: Any) -> tuple[list[str], list[str]]:
-    """(source write paths, test paths) for a DEBUG plan: explicit spec paths first, else the snapshot's
-    source files ranked by overlap with the requirement wording."""
+def _identifiers(text: str) -> set[str]:
+    """Code identifiers named in the request (page_count, verifyPassword), which are stronger evidence than words."""
+    return {m for m in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", text) if "_" in m or re.search(r"[a-z][A-Z]", m)}
+
+
+def localize(version: Any, snapshot: Any, root: Path | None = None) -> tuple[list[str], list[str]]:
+    """(source write paths, test paths) for a DEBUG plan. Explicit spec paths win. Otherwise source files are
+    scored: identifiers from the request found in the file (x5), request words in the path (x1, prefix match),
+    bounded reads of the approved snapshot's files. Files scoring zero are never chosen when any file scores."""
     spec = version.formal_spec_json or {}
     paths = _snapshot_paths(snapshot)
     tests = [p for p in paths if _is_test(p) and p.endswith(CODE_SUFFIXES)]
     explicit = _clean(spec.get("write_paths") or spec.get("affected_files"))
     if explicit:
         return explicit[:MAX_MODULES], tests
-    wanted = _words(version.description or "")
+    description = version.description or ""
+    wanted, idents = _words(description), _identifiers(description)
     sources = [p for p in paths if p.endswith(CODE_SUFFIXES) and not _is_test(p)]
-    ranked = sorted(sources, key=lambda p: (-len(_words(p) & wanted), p))
-    return ranked[:3], tests
+
+    def score(path: str) -> int:
+        stems = _words(path)
+        value = sum(1 for w in wanted for s in stems if s.startswith(w) or w.startswith(s))
+        if root is not None and idents:
+            try:
+                body = (root / path).read_text(encoding="utf-8", errors="ignore")[:200_000]
+            except OSError:
+                body = ""
+            value += 5 * sum(1 for ident in idents if ident in body)
+        return value
+
+    scored = sorted(((score(p), p) for p in sources[:400]), key=lambda item: (-item[0], item[1]))
+    best = scored[0][0] if scored else 0
+    if best > 0:
+        return [p for s, p in scored if s * 2 >= best][:3], tests
+    return [p for _, p in scored][:3], tests
 
 
 def _owner(db: Session, project_id: str, role: str, fallback_user: str) -> tuple[str, str]:
@@ -170,7 +193,9 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
     objective = (version.description or "").strip()[:1500]
 
     if mode == "DEBUG":
-        sources, tests = localize(version, snapshot)
+        from .models import Project, Task
+        repo = db.get_one(Project, db.get_one(Task, task_id).project_id).repository_path
+        sources, tests = localize(version, snapshot, Path(repo) if repo else None)
         default = [{"name": "fix", "write_paths": sources or ["src"], "objective": ""}]
     else:
         module_paths = _clean(spec.get("modules") or spec.get("affected_modules"))
@@ -198,6 +223,17 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
         return {"owner_type": owner_type, "owner_id": owner_id}
 
     verification = {"command": verify_cmd, "timeout_seconds": 300}
+    module_cmd = spec.get("module_verification_command")  # before tests exist, a module must at least build
+
+    def module_verification(paths: list[str]) -> dict[str, Any]:
+        if module_cmd:
+            return {"command": str(module_cmd)[:300], "timeout_seconds": 300}
+        # the sandbox mounts the workspace read-only, so the check must not write bytecode: import with -B
+        modules = [re.sub(r"\.py$", "", p).replace("/", ".") for p in paths]
+        modules = [m for m in modules if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", m)]
+        if not modules:
+            return verification
+        return {"command": "python -B -c", "arguments": [f"import {', '.join(modules)}"], "timeout_seconds": 300}
     specs: list[TaskSpec] = []
     if mode == "DEBUG":
         fix = modules[0]
@@ -235,7 +271,9 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
             specs.append(TaskSpec(task_key=key, title=f"Implement {module['name']}", task_type="IMPLEMENTATION",
                                   role="IMPLEMENTER", depends_on=("design",), write_paths=tuple(module["write_paths"]),
                                   allowed_tools=(*READ_ONLY_TOOLS, "create_file", "modify_file", "apply_patch"),
-                                  acceptance_criteria=codes, verification=verification, **own("IMPLEMENTER"),
+                                  # a compile check is not evidence for a criterion; tests/verify carry the codes
+                                  verification=module_verification(module["write_paths"]),
+                                  **own("IMPLEMENTER"),
                                   objective=module["objective"] or f"Implement module {module['name']} inside "
                                                                     f"{', '.join(module['write_paths'])} for: {objective}"))
         specs.append(TaskSpec(task_key="tests", title="Author tests", task_type="IMPLEMENTATION", role="IMPLEMENTER",

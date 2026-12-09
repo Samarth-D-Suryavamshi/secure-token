@@ -16,4 +16,9 @@ foreach ($step in $steps) {
   & $step[1]
   if ($LASTEXITCODE -ne 0) { throw "gate failed: $($step[0])" }
 }
+if ($env:ST_RUN_E2E -eq "1") {
+  Write-Host "== playwright"
+  npx playwright test
+  if ($LASTEXITCODE -ne 0) { throw "gate failed: playwright" }
+}
 Write-Host "ALL GATES PASSED"

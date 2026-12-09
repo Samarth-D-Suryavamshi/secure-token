@@ -147,9 +147,18 @@ def validate_existing_file(root: Path, requested: str, max_bytes: int = MAX_FILE
     return path, content
 
 
-def validate_parent(root: Path, requested: str) -> tuple[Path, Path]:
+def validate_parent(root: Path, requested: str, *, create_parents: bool = False) -> tuple[Path, Path]:
+    """The resolved target and its parent. With create_parents, missing directories are created, but only after the
+    target resolved inside the workspace (existing ancestors' symlinks resolved first) and never under .git."""
     path = resolve_workspace_path(root, requested)
     parent = path.parent
+    if create_parents and not parent.exists():
+        reject_git_metadata(root, path)
+        if any(part in EXCLUDED_PARTS for part in path.relative_to(root.resolve()).parts):
+            raise ToolError("Path is in an excluded directory")
+        parent.mkdir(parents=True, exist_ok=True)
+        if parent.resolve() != parent or not parent.is_relative_to(root.resolve()):
+            raise ToolError("Path is outside the authorized workspace")
     if not parent.exists() or not parent.is_dir():
         raise ToolError("Parent directory does not exist")
     if path.is_symlink():
@@ -315,7 +324,7 @@ def execute_tool(
         elif tool_name == "search_code":
             output = {"matches": search_workspace(root, parsed)}
         elif tool_name == "create_file":
-            path, _ = validate_parent(root, parsed.path)
+            path, _ = validate_parent(root, parsed.path, create_parents=True)
             reject_git_metadata(root, path)
             if path.exists():
                 raise ToolError("create_file does not allow overwrites")

@@ -54,9 +54,26 @@ async function request<T>(path: string, options: RequestInit | undefined, csrfCo
   return response.json() as Promise<T>;
 }
 
+/** Resolves true once the user re-entered their credentials (POST /auth/reauthenticate succeeded). */
+type ReauthHandler = () => Promise<boolean>;
+let reauthHandler: ReauthHandler | null = null;
+
+/** Installed by the app shell: privileged actions answered with REAUTHENTICATION_REQUIRED prompt for a step-up and
+ *  are retried once. The server decides what needs a step-up; the client never skips it. */
+export function setReauthHandler(handler: ReauthHandler | null): void {
+  reauthHandler = handler;
+}
+
 /** Core API (session cookie + synchronizer CSRF token from the st_csrf cookie). */
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  return request<T>(path, options, "st_csrf", {});
+  try {
+    return await request<T>(path, options, "st_csrf", {});
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "REAUTHENTICATION_REQUIRED" && reauthHandler && await reauthHandler()) {
+      return request<T>(path, options, "st_csrf", {});
+    }
+    throw err;
+  }
 }
 
 /** Provider API (separate provider session; every mutation carries a fresh Idempotency-Key). */

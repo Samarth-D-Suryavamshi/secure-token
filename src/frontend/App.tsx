@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { AuthGate, Session } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
+import { ReauthDialog } from "./components/ReauthDialog";
 import { CopilotStream } from "./components/CopilotStream";
 import { RefreshIcon, SettingsIcon, SparkleIcon } from "./components/Icons";
 import { Sidebar } from "./components/Sidebar";
@@ -400,6 +401,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         )}
       </div>
 
+      <ReauthDialog totpEnabled={session.account.totp_enabled} />
       <TopBarDrawers
         drawer={drawer}
         onClose={() => setDrawer("none")}
@@ -413,6 +415,8 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
           void decideRoute(policy, execClass);
         }}
         onDecideRoute={decideRoute}
+        onRefresh={refreshAll}
+        onNotify={notify}
       />
     </div>
   );

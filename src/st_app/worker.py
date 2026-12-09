@@ -204,7 +204,7 @@ def _send_handoffs(db, task: PlanTask, run, summaries: list[str], observations: 
                                                   PlanTask.plan_task_id)
                             .where(PlanTaskDependency.depends_on_plan_task_id == task.plan_task_id)).all()
     for dependent in dependents:
-        payload = {"status": "COMPLETE", "objective": task.objective[:500],
+        payload = {"status": "COMPLETED", "objective": task.objective[:500],
                    "completed_steps": [s[:300] for s in summaries[-8:]], "decisions": [], "unresolved_questions": [],
                    "evidence_refs": [o["output_hash"] for o in observations if o.get("output_hash")][-20:],
                    "next_action": dependent.title[:200], "risks": []}

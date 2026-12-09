@@ -46,7 +46,8 @@ from .models import Project, Task, UserAccount
 SESSION_IDLE = timedelta(minutes=int(os.getenv("ST_SESSION_IDLE_MINUTES", "30")))
 SESSION_ABSOLUTE = timedelta(hours=int(os.getenv("ST_SESSION_ABSOLUTE_HOURS", "12")))
 INVITATION_TTL = timedelta(hours=48)
-REAUTH_WINDOW = timedelta(minutes=5)
+# Spec 02: a step-up lasts at most 5 minutes. Operators may only shorten it (the browser journeys use a few seconds).
+REAUTH_WINDOW = timedelta(seconds=max(1, min(300, int(os.getenv("ST_REAUTH_WINDOW_SECONDS", "300")))))
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_WINDOW = timedelta(minutes=15)
 IP_FAILURE_LIMIT = 30

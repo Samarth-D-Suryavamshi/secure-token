@@ -10,4 +10,5 @@ echo "== tsc";    npx tsc -b
 echo "== eslint"; npx eslint src --max-warnings 0
 echo "== vitest"; npx vitest run --configLoader runner
 echo "== build";  npx vite build
+if [ "${ST_RUN_E2E:-0}" = "1" ]; then echo "== playwright"; npx playwright test; fi
 echo "ALL GATES PASSED"

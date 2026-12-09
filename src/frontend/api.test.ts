@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, providerApi } from "./api";
+import { api, ApiError, providerApi, setReauthHandler } from "./api";
 import { statusBadgeClass } from "./components/poolStatus";
 
 type Captured = { url: string; init: RequestInit };
@@ -15,7 +15,7 @@ function stub(status = 200, body: unknown = { ok: true }) {
   return calls;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); setReauthHandler(null); });
 
 describe("api client", () => {
   it("sends the Core CSRF token only on unsafe methods", async () => {
@@ -52,5 +52,28 @@ describe("pool status badges", () => {
     expect(statusBadgeClass("SETTLEMENT_BLOCKED")).toBe("badge err");
     expect(statusBadgeClass("MANUAL_REVIEW")).toBe("badge warn");
     expect(statusBadgeClass("SETTLEMENT_PENDING")).toBe("badge accent");
+  });
+
+  it("asks for a step-up on REAUTHENTICATION_REQUIRED and retries the action exactly once", async () => {
+    vi.stubGlobal("document", { cookie: "st_csrf=core-token" });
+    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
+    const statuses = [403, 200];
+    const fetchMock = vi.fn(async () => {
+      const status = statuses.shift() ?? 200;
+      const body = status === 403 ? { code: "REAUTHENTICATION_REQUIRED", detail: "x" } : { ok: true };
+      return new Response(JSON.stringify(body), { status });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const prompt = vi.fn(async () => true);
+    setReauthHandler(prompt);
+    await expect(api("/api/v1/projects/p/members/m", { method: "PATCH", body: "{}" })).resolves.toEqual({ ok: true });
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the refusal when the user cancels the step-up", async () => {
+    stub(403, { code: "REAUTHENTICATION_REQUIRED", detail: "re-enter your password" });
+    setReauthHandler(async () => false);
+    await expect(api("/api/v1/x", { method: "POST", body: "{}" })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
   });
 });
