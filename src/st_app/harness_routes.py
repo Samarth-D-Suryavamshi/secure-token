@@ -91,7 +91,7 @@ def _plan(db: Session, task_id: str, plan_id: str) -> ExecutionPlan:
 
 def _plan_task(db: Session, task_id: str, plan_task_id: str) -> PlanTask:
     row = db.get(PlanTask, plan_task_id)
-    if row is None or db.get(ExecutionPlan, row.plan_id).task_id != task_id:
+    if row is None or db.get_one(ExecutionPlan, row.plan_id).task_id != task_id:
         raise HTTPException(404, "NOT_FOUND")
     return row
 
@@ -114,13 +114,37 @@ def new_plan(task_id: str, body: PlanIn, principal: Principal = Depends(require_
                          "write_paths": tuple(t.write_paths), "allowed_tools": tuple(t.allowed_tools)})
              for t in body.tasks]
     try:
-        plan = create_plan(db, task_id, specs, created_by_user_id=principal.user_id, actor_role=principal.project_role,
+        plan = create_plan(db, task_id, specs, created_by_user_id=principal.user_id, actor_role=principal.role,
                            plan_budget=body.plan_budget, max_concurrency=body.max_concurrency)
     except HarnessError as error:
         db.rollback()
         _fail(error)
     db.commit()
     return _plan_view(db, plan)
+
+
+class AutoPlanIn(BaseModel):
+    use_model: bool = False  # let the local model propose modules; gates still decide
+    max_concurrency: int = Field(default=2, ge=1, le=8)
+
+
+@router.post("/api/v1/tasks/{task_id}/plans/auto", status_code=201)
+def new_auto_plan(task_id: str, body: AutoPlanIn, principal: Principal = Depends(require_project_role(*WRITERS)),
+                  db: Session = Depends(get_db)):
+    """DEBUG/BUILD plan from the approved requirement and accepted artifacts (planner.py)."""
+    from .models import Task
+    from .planner import auto_plan, model_proposer
+
+    proposer = model_proposer(db.get_one(Task, task_id).project_id, task_id) if body.use_model else None
+    try:
+        result = auto_plan(db, task_id, user_id=principal.user_id, actor_role=principal.role, proposer=proposer,
+                           max_concurrency=body.max_concurrency)
+    except HarnessError as error:
+        db.rollback()
+        _fail(error)
+    db.commit()
+    return {**_plan_view(db, result.plan), "mode": result.mode, "source": result.source,
+            "rejected_proposal": result.rejected_proposal}
 
 
 @router.get("/api/v1/tasks/{task_id}/plans")
@@ -156,7 +180,7 @@ def _may_control(principal: Principal, row: PlanTask, plan: ExecutionPlan) -> No
 def cancel(task_id: str, plan_task_id: str, principal: Principal = Depends(require_project_role(*WRITERS)),
            db: Session = Depends(get_db)):
     row = _plan_task(db, task_id, plan_task_id)
-    _may_control(principal, row, db.get(ExecutionPlan, row.plan_id))
+    _may_control(principal, row, db.get_one(ExecutionPlan, row.plan_id))
     try:
         request_cancel(db, row, actor_type="USER", actor_id=principal.user_id, reason="user cancel")
     except HarnessError as error:
@@ -190,7 +214,7 @@ def review(task_id: str, plan_task_id: str, body: Review, principal: Principal =
         decision = decide(db, task_id=task_id, object_type="PLAN_TASK", object_id=plan_task_id,
                           object_hash=body.object_hash, decision="ACCEPT" if body.approve else "REJECT",
                           expected_sequence=body.expected_sequence, actor_user_id=principal.user_id,
-                          actor_role=principal.project_role, reason=body.notes)
+                          actor_role=principal.role, reason=body.notes)
     except HarnessError as error:
         db.rollback()
         _fail(error)
@@ -203,7 +227,7 @@ def successor(task_id: str, plan_task_id: str, body: Successor,
               principal: Principal = Depends(require_project_role(*WRITERS)), db: Session = Depends(get_db)):
     row = _plan_task(db, task_id, plan_task_id)
     try:
-        created = create_successor(db, row, actor_id=principal.user_id, actor_role=principal.project_role,
+        created = create_successor(db, row, actor_id=principal.user_id, actor_role=principal.role,
                                    budget=body.budget)
     except HarnessError as error:
         db.rollback()
