@@ -97,6 +97,14 @@ class Principal:
     project_role: str | None = None
     task_owner_id: str | None = None
 
+    @property
+    def role(self) -> str:
+        """The resolved project role. Routes guarded by require_project_role always have one; anything else is
+        refused rather than treated as an empty role."""
+        if self.project_role is None:
+            raise HTTPException(403, "FORBIDDEN")
+        return self.project_role
+
 
 def _deny(status: int, code: str) -> HTTPException:
     return HTTPException(status, code)
@@ -206,7 +214,7 @@ async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -
                 if resolved_scope[0] is None:
                     raise _deny(404, "NOT_FOUND")
                 scopes.append(resolved_scope)
-    project_ids = {scope[0] for scope in scopes}
+    project_ids = {scope[0] for scope in scopes if scope[0] is not None}  # None already refused above
     if len(project_ids) > 1:
         raise _deny(404, "NOT_FOUND")  # cross-project reference: never confirm either exists
     if project_ids:

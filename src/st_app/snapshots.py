@@ -101,8 +101,8 @@ def run_baseline_health(db: Session, snapshot: ProjectSnapshot, command: list[st
         raise SnapshotError("COMMAND_NOT_ALLOWED", "baseline command must be pytest/python/npm", status=422)
     if any(any(t in arg for t in ("&&", "|", ";", "`", "$(", "\n")) for arg in command):
         raise SnapshotError("COMMAND_NOT_ALLOWED", "shell metacharacters are not allowed", status=422)
-    task = db.get(Task, snapshot.task_id)
-    project = db.get(Project, task.project_id)
+    task = db.get_one(Task, snapshot.task_id)
+    project = db.get_one(Project, task.project_id)
     result = run_sandbox(command, Path(project.repository_path), timeout=timeout)
     health = {"status": "PASS" if result["returncode"] == 0 else "FAIL", "command": command,
               "exit_code": result["returncode"], "isolation_level": result["isolation_level"],
@@ -142,8 +142,8 @@ def approve(db: Session, snapshot: ProjectSnapshot, *, user_id: str, role: str, 
         snapshot.status, snapshot.status_reason = "STALE", "requirement changed since capture"
         db.flush()
         raise SnapshotError("STALE", "requirement changed since capture; capture a successor snapshot")
-    task = db.get(Task, snapshot.task_id)
-    project = db.get(Project, task.project_id)
+    task = db.get_one(Task, snapshot.task_id)
+    project = db.get_one(Project, task.project_id)
     live_root, _items = snapshot_directory(Path(project.repository_path), project.project_id)
     if live_root != snapshot.snapshot_hash:
         snapshot.status, snapshot.status_reason = "STALE", "workspace changed since capture"

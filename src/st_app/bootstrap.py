@@ -46,7 +46,8 @@ def create_user(email: str, name: str) -> None:
 
 def seed_pool_demo(domain: str = "provider.example.test") -> dict:
     from .pool import service
-    from .pool.auth import ProviderActor, active_roles, bootstrap_organization, create_user as create_provider_user
+    from .pool.auth import ProviderActor, active_roles, bootstrap_organization
+    from .pool.auth import create_user as create_provider_user
     from .pool.db import tenant_scope
     from .pool.fixtures import SYNTHETIC_RATE_CARD
     from .pool.rules import default_policy_config
@@ -77,9 +78,9 @@ def seed_pool_demo(domain: str = "provider.example.test") -> dict:
             else:
                 accounts[name] = email
 
-        def run(fn, who, *args, **kwargs):
-            with tenant_scope(org_id) as db:
-                return fn(db, actors[who], *args, **kwargs)
+        def run(fn, who, *args, _org=org_id, _actors=actors, **kwargs):
+            with tenant_scope(_org) as db:
+                return fn(db, _actors[who], *args, **kwargs)
 
         draft = run(service.create_policy_draft, "author", "Default simulated coverage",
                     default_policy_config(SYNTHETIC_RATE_CARD))
@@ -90,7 +91,7 @@ def seed_pool_demo(domain: str = "provider.example.test") -> dict:
         client_ref = f"client-{label}-{suffix}"
         now = utcnow()
         run(service.open_reserve_cycle, "ledger", client_ref=client_ref, currency=SYNTHETIC_RATE_CARD["currency"],
-            monthly_limit=Decimal("1000"), funding=Decimal("1000"), cycle_start=now - timedelta(days=1),
+            monthly_limit=Decimal(1000), funding=Decimal(1000), cycle_start=now - timedelta(days=1),
             cycle_end=now + timedelta(days=30))
         summary["providers"][label.upper()] = {"provider_org_id": org_id, "client_ref": client_ref,
                                                "accounts": accounts, "service_tokens": tokens}

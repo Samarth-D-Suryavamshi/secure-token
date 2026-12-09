@@ -53,7 +53,7 @@ def _role_tools(role: str) -> set[str]:
 
 def start_agent_run(db: Session, task: PlanTask, *, agent_id: str, grant_id: str, assigned_by_type: str,
                     assigned_by_id: str, prior_run: AgentRun | None = None) -> AgentRun:
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     agent = db.scalar(select(AgentIdentity).where(AgentIdentity.agent_id == agent_id,
                                                   AgentIdentity.project_id == task.project_id))
     grant = db.get(AgentGrant, grant_id)
@@ -71,7 +71,7 @@ def start_agent_run(db: Session, task: PlanTask, *, agent_id: str, grant_id: str
         raise HarnessError("INVALID_STATE", f"agent runs start on CLAIMED/RUNNING tasks (task is {task.state})")
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agents:{task.project_id}"})
     active = db.scalar(select(func.count()).select_from(AgentRun).where(
-        AgentRun.project_id == task.project_id, AgentRun.status.in_(ACTIVE_AGENT_RUN_STATES)))
+        AgentRun.project_id == task.project_id, AgentRun.status.in_(ACTIVE_AGENT_RUN_STATES))) or 0
     if active >= plan.max_concurrency:
         raise HarnessError("AGENT_CONCURRENCY_CAP", f"project already has {active} active agent runs", status=429)
     now = utcnow()
@@ -97,7 +97,7 @@ def preflight_agent(db: Session, agent_run_id: str, task: PlanTask, *, tool_name
         raise HarnessError("AGENT_RUN_NOT_RUNNING", f"agent run is {run.status}", status=403)
     if run.lease_expires_at is None or run.lease_expires_at <= utcnow():
         raise HarnessError("LEASE_LOST", "agent lease expired", status=409)
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     try:
         if tool_name is not None:
             if tool_name not in _role_tools(run.role):
@@ -105,8 +105,8 @@ def preflight_agent(db: Session, agent_run_id: str, task: PlanTask, *, tool_name
             authorize_agent_tool(db, run.grant_id, task.project_id, plan.task_id, tool_name,
                                  expected_grant_version=run.grant_version)
         else:
-            grant = db.get(AgentGrant, run.grant_id)
-            agent = db.get(AgentIdentity, run.agent_id)
+            grant = db.get_one(AgentGrant, run.grant_id)
+            agent = db.get_one(AgentIdentity, run.agent_id)
             if grant.revoked_at is not None or agent.status != "ACTIVE":
                 raise IdentityError(403, "AGENT_GRANT_REVOKED")
             if grant.expires_at <= utcnow():
@@ -124,13 +124,14 @@ def preflight_agent(db: Session, agent_run_id: str, task: PlanTask, *, tool_name
     return run
 
 
-def agent_gateway_preflight(db_factory, agent_run_id: str, plan_task_id: str, locality: str):
-    """A gateway preflight callable: fresh session, so revocation committed elsewhere is seen."""
+def agent_gateway_preflight(db_factory, agent_run_id: str, plan_task_id: str):
+    """A gateway preflight callable: fresh session, so revocation committed elsewhere is seen. The gateway passes
+    the routed locality, so a grant without that model class refuses the call before it is made."""
     from .gateway import GatewayError
 
-    def check():
+    def check(locality: str) -> None:
         with db_factory() as db:
-            task = db.get(PlanTask, plan_task_id)
+            task = db.get_one(PlanTask, plan_task_id)
             if task.cancel_requested_at is not None:
                 raise GatewayError("CANCELLED", "task cancellation requested")
             try:
@@ -181,7 +182,7 @@ def reassign(db: Session, prior: AgentRun, *, agent_id: str, grant_id: str, assi
              assigned_by_id: str) -> AgentRun:
     if prior.status not in ("TIMED_OUT", "FAILED", "REVOKED", "CANCELLED"):
         raise HarnessError("INVALID_STATE", "only ended runs can be reassigned")
-    task = db.get(PlanTask, prior.plan_task_id)
+    task = db.get_one(PlanTask, prior.plan_task_id)
     run = start_agent_run(db, task, agent_id=agent_id, grant_id=grant_id, assigned_by_type=assigned_by_type,
                           assigned_by_id=assigned_by_id, prior_run=prior)
     return run
@@ -234,7 +235,7 @@ def create_handoff(db: Session, sender: AgentRun, *, receiver_role: str, payload
         if existing.sender_agent_run_id != sender.agent_run_id:
             raise HarnessError("IDEMPOTENCY_CONFLICT", "key used by another sender")
         return existing
-    task = db.get(PlanTask, sender.plan_task_id)
+    task = db.get_one(PlanTask, sender.plan_task_id)
     preflight_agent(db, sender.agent_run_id, task)
     _validate_payload(payload)
     hops = 1
@@ -245,12 +246,12 @@ def create_handoff(db: Session, sender: AgentRun, *, receiver_role: str, payload
         hops = parent.hop_count + 1
         if hops > MAX_HANDOFF_HOPS:
             raise HarnessError("HANDOFF_CHAIN_TOO_LONG", "handoff chains are limited to 3 hops; coordinator must replan")
-    plan = db.get(ExecutionPlan, sender.plan_id)
+    plan = db.get_one(ExecutionPlan, sender.plan_id)
     packet_hash = None
     if task.context_packet_id:
         from .context_models import ContextPacket
-        packet_hash = db.get(ContextPacket, task.context_packet_id).packet_hash
-    files = workspace_changes(db.get(TaskWorkspace, task.workspace_id)) if task.workspace_id else []
+        packet_hash = db.get_one(ContextPacket, task.context_packet_id).packet_hash
+    files = workspace_changes(db.get_one(TaskWorkspace, task.workspace_id)) if task.workspace_id else []
     body = {**payload, "schema_version": HANDOFF_SCHEMA_VERSION, "changed_files": files,
             "requirement_hash": plan.requirement_hash, "snapshot_hash": plan.snapshot_hash,
             "context_packet_id": task.context_packet_id, "packet_hash": packet_hash,
@@ -287,10 +288,10 @@ def accept_handoff(db: Session, handoff: AgentHandoff, receiver: AgentRun) -> di
         return _reject(db, handoff, "REJECTED", "RECEIVER_ROLE_MISMATCH")
     if receiver.agent_run_id == handoff.sender_agent_run_id:
         return _reject(db, handoff, "REJECTED", "SELF_HANDOFF")
-    preflight_agent(db, receiver.agent_run_id, db.get(PlanTask, receiver.plan_task_id))
+    preflight_agent(db, receiver.agent_run_id, db.get_one(PlanTask, receiver.plan_task_id))
     if handoff.expires_at <= utcnow():
         return _reject(db, handoff, "EXPIRED", "HANDOFF_EXPIRED")
-    plan = db.get(ExecutionPlan, handoff.plan_id)
+    plan = db.get_one(ExecutionPlan, handoff.plan_id)
     problem = baseline_problem(db, plan)
     if problem or plan.requirement_hash != handoff.requirement_hash or plan.snapshot_hash != handoff.snapshot_hash:
         return _reject(db, handoff, "HANDOFF_STALE", problem or "SOURCE_HASH_CHANGED")
@@ -304,9 +305,9 @@ def accept_handoff(db: Session, handoff: AgentHandoff, receiver: AgentRun) -> di
         packet = db.get(ContextPacket, handoff.context_packet_id)
         if packet is None or packet.packet_hash != handoff.packet_hash:
             return _reject(db, handoff, "HANDOFF_STALE", "PACKET_HASH_CHANGED")
-    sender_task = db.get(PlanTask, handoff.plan_task_id)
+    sender_task = db.get_one(PlanTask, handoff.plan_task_id)
     if sender_task.workspace_id:
-        current = {c["path"]: c["after"] for c in workspace_changes(db.get(TaskWorkspace, sender_task.workspace_id))}
+        current = {c["path"]: c["after"] for c in workspace_changes(db.get_one(TaskWorkspace, sender_task.workspace_id))}
         recorded = {c["path"]: c["after"] for c in body.get("changed_files", [])}
         if current != recorded:
             return _reject(db, handoff, "HANDOFF_STALE", "CHANGED_FILES_DIFFER")
@@ -348,7 +349,7 @@ def agent_metrics(db: Session, project_id: str) -> dict:
         entry["calls"] += calls
     handoffs = db.scalars(select(AgentHandoff).where(AgentHandoff.project_id == project_id)).all()
     from .context_models import ArtifactRegistry
-    transfer = sum(db.get(ArtifactRegistry, h.payload_artifact_id).byte_size for h in handoffs)
+    transfer = sum(db.get_one(ArtifactRegistry, h.payload_artifact_id).byte_size for h in handoffs)
     runs = db.execute(select(AgentRun.status, func.count()).where(AgentRun.project_id == project_id)
                       .group_by(AgentRun.status)).all()
     return {"by_role": by_role, "handoffs": len(handoffs),

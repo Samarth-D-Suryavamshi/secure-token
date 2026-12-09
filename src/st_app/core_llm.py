@@ -41,7 +41,7 @@ class ModelContext:
     agent_run_id: str | None = None
     context_packet_id: str | None = None
     budget: Budget | None = None
-    preflight: list[Callable[[], None]] = field(default_factory=list)
+    preflight: list[Callable[[str], None]] = field(default_factory=list)  # receives the routed locality
 
 
 def local_model_key() -> str:
@@ -78,7 +78,7 @@ async def generate(ctx: ModelContext, *, stage: str, task_class: str, prompt: st
             parsed = json.loads(text)
         except json.JSONDecodeError:
             return False
-        return Draft202012Validator(schema).is_valid(parsed) and (validator is None or validator(text))
+        return Draft202012Validator(schema or {}).is_valid(parsed) and (validator is None or validator(text))
 
     request = CallRequest(
         project_id=ctx.project_id, task_id=ctx.task_id, execution_id=ctx.execution_id,

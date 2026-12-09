@@ -31,10 +31,10 @@ TERMINAL = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
 
 def ctx(**overrides) -> GateContext:
-    base = dict(integrity=dict(INTEGRITY), tenant_match=True, claimant_authorized=True,
-                submitted_at=TERMINAL + timedelta(hours=1), deadline_at=claim_deadline(TERMINAL, POLICY),
-                duplicate=False, policy_active=True, reserve_currency="SIMCUR",
-                monthly_limit=Decimal("1000.000000"), available_reserve=Decimal("1000.000000"))
+    base = {"integrity": dict(INTEGRITY), "tenant_match": True, "claimant_authorized": True,
+                "submitted_at": TERMINAL + timedelta(hours=1), "deadline_at": claim_deadline(TERMINAL, POLICY),
+                "duplicate": False, "policy_active": True, "reserve_currency": "SIMCUR",
+                "monthly_limit": Decimal("1000.000000"), "available_reserve": Decimal("1000.000000")}
     base.update(overrides)
     return GateContext(**base)
 
@@ -226,7 +226,11 @@ def test_least_loaded_reviewer_with_stable_tie_breaks():
 
 
 def test_outbox_retry_schedule_matches_spec():
-    from src.st_app.pool.rules import (RETRY_CAP_SECONDS, is_retryable_status, retry_delay_seconds)
+    from src.st_app.pool.rules import (
+        RETRY_CAP_SECONDS,
+        is_retryable_status,
+        retry_delay_seconds,
+    )
     assert [retry_delay_seconds(n, 0.5) for n in (1, 2, 3, 4)] == [1.0, 2.0, 4.0, 8.0]  # centre of jitter
     assert retry_delay_seconds(1, 0.0) == pytest.approx(0.8) and retry_delay_seconds(1, 0.999999) == pytest.approx(1.2)
     assert retry_delay_seconds(20, 0.999) == RETRY_CAP_SECONDS  # 15-minute cap includes jitter

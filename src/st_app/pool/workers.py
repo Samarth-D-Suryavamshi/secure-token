@@ -96,7 +96,7 @@ def deliver_outbox(send: Sender = http_sender, *, now: datetime | None = None,
                 leased.append((event.event_id, url, body))
             db.commit()
         for event_id, url, body in leased:
-            status, retry_after = (None, None) if url is None else send(url, body)
+            status, retry_after = (None, None) if url is None or body is None else send(url, body)
             outcome = _record_attempt(org_id, event_id, status, retry_after, url is None, current, jitter)
             stats[outcome] += 1
     return stats
@@ -105,8 +105,8 @@ def deliver_outbox(send: Sender = http_sender, *, now: datetime | None = None,
 def _record_attempt(org_id: str, event_id: str, status: int | None, retry_after: float | None,
                     misconfigured: bool, now: datetime, jitter: Callable[[], float]) -> str:
     with tenant_scope(org_id) as db:
-        event = db.scalar(select(ProviderOutboxEvent).where(ProviderOutboxEvent.event_id == event_id)
-                          .with_for_update())
+        event = db.execute(select(ProviderOutboxEvent).where(ProviderOutboxEvent.event_id == event_id)
+                           .with_for_update()).scalar_one()
         event.attempts += 1
         delivered = status is not None and 200 <= status < 300
         if delivered:
@@ -225,7 +225,7 @@ def run_settlement() -> dict:
     return stats
 
 
-JOBS = {"outbox": deliver_outbox, "retention": run_retention, "settle": run_settlement}
+JOBS: dict[str, Callable[[], object]] = {"outbox": deliver_outbox, "retention": run_retention, "settle": run_settlement}
 
 
 def main(argv: list[str] | None = None) -> None:

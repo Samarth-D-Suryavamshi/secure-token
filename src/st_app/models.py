@@ -761,13 +761,12 @@ class WalletLedgerEntry(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-from .identity_models import *  # noqa: E402,F401,F403  (register identity tables)
-
-from .core_pool_models import *  # noqa: E402,F401,F403  (register Core-side Pool boundary tables)
-from .pool.models import *  # noqa: E402,F401,F403  (register provider tenant tables)
-from .telemetry_models import *  # noqa: E402,F401,F403  (model registry, routing policy, route decisions)
-from .context_models import *  # noqa: E402,F401,F403  (blob store, index, memory versions, retrieval)
-from .harness_models import *  # noqa: E402,F401,F403  (execution plans, plan tasks, locks, agent runs, handoffs)
-from .quality_models import *  # noqa: E402,F401,F403  (evaluation matrix, failures, corrections, benchmark)
-from .review_models import *  # noqa: E402,F401,F403  (child 06 review decisions)
-from .artifact_models import *  # noqa: E402,F401,F403  (child 07 selective artifacts)
+from .artifact_models import *
+from .context_models import *
+from .core_pool_models import *
+from .harness_models import *
+from .identity_models import *
+from .pool.models import *
+from .quality_models import *
+from .review_models import *
+from .telemetry_models import *

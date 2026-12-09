@@ -1,16 +1,12 @@
-import threading
-from datetime import UTC, datetime
-from decimal import Decimal
 from uuid import uuid4
 
 from fastapi.testclient import TestClient  # noqa: F401
-from tests.support import ActorClient
 
 from src.st_app import main
 from src.st_app.database import SessionLocal
-from src.st_app.models import Claim, RequirementSourceSnapshot, Task
+from src.st_app.models import RequirementSourceSnapshot, Task
 from src.st_app.providers import OllamaAdapter
-from src.st_app.services import core_evidence_hash
+from tests.support import ActorClient
 
 client = ActorClient(main.app)
 

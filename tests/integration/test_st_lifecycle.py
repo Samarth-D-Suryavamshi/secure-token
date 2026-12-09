@@ -1,23 +1,18 @@
 import hashlib
 import subprocess
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient  # noqa: F401
-from tests.support import ActorClient
-from sqlalchemy import select
 
 from src.st_app.database import SessionLocal
 from src.st_app.main import app
 from src.st_app.models import (
     ProjectContextItem,
-    ProjectSnapshot,
-    Requirement,
     RequirementVersion,
-    Task,
 )
-from src.st_app.services import core_evidence_hash, manifest_hash
+from src.st_app.services import manifest_hash
+from tests.support import ActorClient
 
 client = ActorClient(app)
 

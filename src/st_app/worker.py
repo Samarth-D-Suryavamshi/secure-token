@@ -17,9 +17,16 @@ import time
 from sqlalchemy import select
 
 from . import core_llm
-from .agents import agent_gateway_preflight, end_agent_run, start_agent_run
+from .agents import (
+    accept_handoff,
+    agent_gateway_preflight,
+    create_handoff,
+    end_agent_run,
+    start_agent_run,
+)
 from .context_service import ContextError, PacketRequest, build_context_packet
 from .database import SessionLocal
+from .evaluation import redact
 from .gateway import BudgetExceeded, CallRequest, GatewayError
 from .harness import (
     Cancelled,
@@ -37,10 +44,11 @@ from .harness import (
     submit_for_verification,
     transition,
 )
-from .harness_models import ExecutionPlan, PlanTask
+from .harness_models import AgentHandoff, ExecutionPlan, PlanTask, PlanTaskDependency
 from .identity_models import AgentGrant
 
-MAX_AGENT_STEPS = 4
+MAX_AGENT_STEPS = 6
+EXCERPT_CHARS = 3000
 ACTION_SCHEMA = {"type": "object", "required": ["actions", "summary", "done"],
                  "properties": {"actions": {"type": "array", "maxItems": 10, "items": {
                      "type": "object", "required": ["tool", "arguments"],
@@ -108,19 +116,25 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
         acquire_lock(db, task, path)
     db.commit()
     observations: list[dict] = []
+    summaries: list[str] = []
+    excerpts: list[str] = []  # prompt-only working memory, never persisted
+    findings = _receive_handoffs(db, task, run)
     for step in range(MAX_AGENT_STEPS):
         checkpoint(db, task, worker_id)
         db.commit()  # lease/heartbeat durable and row locks released before the external model call
+        latest = "\n".join(excerpts[-3:]) or "none"
         prompt = (f"{packet['text']}\n\n# Task\n{task.objective}\nAllowed tools: {', '.join(task.allowed_tools)}\n"
                   f"Write paths: {', '.join(task.write_paths) or 'none (read-only)'}\n"
-                  f"Previous tool results (hashes only): {json.dumps(observations[-6:])}\n"
+                  f"Findings handed off by prerequisite tasks: {json.dumps(findings) if findings else 'none'}\n"
+                  f"Previous tool results: {json.dumps(observations[-6:])}\n"
+                  f"Latest tool output (redacted, truncated):\n{latest}\n"
                   "Reply with JSON {\"actions\": [{\"tool\": str, \"arguments\": {}}], \"summary\": str, \"done\": bool}.")
         result = core_llm.GATEWAY.call(CallRequest(
             project_id=task.project_id, task_id=plan.task_id, agent_run_id=run.agent_run_id, stage="IMPLEMENTATION",
             task_class="CODE", call_role=task.role, prompt=prompt, context_packet_id=packet["context_packet_id"],
             prompt_template_version="agent-loop-v1", response_schema=ACTION_SCHEMA, validator=_valid_actions,
             max_output_tokens=2048, idempotency_key=f"{task.idempotency_key}:a{task.attempt_no}:s{step}",
-            preflight=[agent_gateway_preflight(SessionLocal, run.agent_run_id, task.plan_task_id, None)],
+            preflight=[agent_gateway_preflight(SessionLocal, run.agent_run_id, task.plan_task_id)],
             budget=TaskBudget(SessionLocal, task.plan_task_id, "IMPLEMENTATION")))
         db.refresh(task)
         decision = json.loads(result.text)
@@ -132,6 +146,7 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                                agent_run_id=run.agent_run_id, fencing_token=locks.get(path))
                 observations.append({"tool": action["tool"], "status": out["status"],
                                      "output_hash": out["audit"]["output_hash"]})
+                excerpts.append(_excerpt(action["tool"], out["output"]))
             except HarnessError as error:  # refused actions are evidence, never silently retried
                 observations.append({"tool": action["tool"], "refused": error.code})
                 if error.code in ("PERMISSION_DENIED", "LEASE_LOST", "CANCELLED"):
@@ -140,11 +155,65 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                      reason=decision.get("summary", "")[:255], evidence={"step": step, "observations": observations[-10:],
                                                                           "model_call_id": result.model_call_id})
         db.commit()
+        summaries.append(str(decision.get("summary", "")))
         if decision["done"]:
             break
+    _send_handoffs(db, task, run, summaries, observations)
     end_agent_run(db, run, "SUCCEEDED", "proposal ready for verification")
     submit_for_verification(db, task, worker_id=worker_id, summary=f"agent proposal after {len(observations)} actions")
     verify(db, task, worker_id, run.agent_run_id)
+
+
+def _excerpt(tool: str, output: dict, limit: int = EXCERPT_CHARS) -> str:
+    """What the agent sees of a tool result on its next step: secret lines redacted, size-bounded. Persisted audit
+    keeps hashes only (child 09); this text lives only in the next prompt."""
+    if isinstance(output.get("content"), str):
+        text_ = output["content"]
+    elif "stdout" in output:
+        text_ = f"exit_code={output.get('exit_code')}\n{output.get('stdout', '')}\n{output.get('stderr', '')}"
+    else:
+        text_ = json.dumps(output, default=str)
+    body = redact(text_)
+    return f"[{tool}] " + (body if len(body) <= limit else body[:limit] + "\n[TRUNCATED]")
+
+
+def _receive_handoffs(db, task: PlanTask, run) -> list[str]:
+    """Accept pending handoffs addressed to this task's role from the tasks it depends on (hash-checked by
+    accept_handoff); returns compact findings for the prompt. A stale or mismatched handoff is rejected, not used."""
+    upstream = db.scalars(select(PlanTaskDependency.depends_on_plan_task_id)
+                          .where(PlanTaskDependency.plan_task_id == task.plan_task_id)).all()
+    if not upstream:
+        return []
+    findings: list[str] = []
+    pending = db.scalars(select(AgentHandoff).where(AgentHandoff.plan_task_id.in_(upstream),
+                                                    AgentHandoff.receiver_role == task.role,
+                                                    AgentHandoff.status == "PENDING")
+                         .order_by(AgentHandoff.created_at)).all()
+    for handoff in pending:
+        outcome = accept_handoff(db, handoff, run)
+        if outcome["status"] == "ACCEPTED":
+            body = outcome["payload"]
+            findings.append(json.dumps({"from": handoff.plan_task_id, "completed_steps": body["completed_steps"][-6:],
+                                        "next_action": body["next_action"], "risks": body["risks"]})[:4000])
+    return findings
+
+
+def _send_handoffs(db, task: PlanTask, run, summaries: list[str], observations: list[dict]) -> None:
+    """Hand findings to every dependent task's role: compact refs and summaries only, never a transcript."""
+    dependents = db.scalars(select(PlanTask).join(PlanTaskDependency, PlanTaskDependency.plan_task_id ==
+                                                  PlanTask.plan_task_id)
+                            .where(PlanTaskDependency.depends_on_plan_task_id == task.plan_task_id)).all()
+    for dependent in dependents:
+        payload = {"status": "COMPLETE", "objective": task.objective[:500],
+                   "completed_steps": [s[:300] for s in summaries[-8:]], "decisions": [], "unresolved_questions": [],
+                   "evidence_refs": [o["output_hash"] for o in observations if o.get("output_hash")][-20:],
+                   "next_action": dependent.title[:200], "risks": []}
+        try:
+            create_handoff(db, run, receiver_role=dependent.role, payload=payload,
+                           idempotency_key=f"{task.plan_task_id}:a{task.attempt_no}:to:{dependent.plan_task_id}")
+        except HarnessError as error:  # handoff failure is evidence on the task, not a silent success
+            record_event(db, task, "HANDOFF_FAILED", actor_type="AGENT", actor_id=run.agent_run_id,
+                         reason=error.code, evidence={"dependent": dependent.plan_task_id})
 
 
 def _locks(db, task):
@@ -218,8 +287,8 @@ def run_once(worker_id: str, project_id: str | None = None) -> dict:
         recovered = recover_expired_leases(db, actor_id=worker_id)
         retry = db.scalars(select(PlanTask).where(PlanTask.state == "RETRY_WAIT")).all()
         from .harness import retry_from_wait
-        for task in retry:
-            retry_from_wait(db, task, actor_id=worker_id)
+        for waiting in retry:
+            retry_from_wait(db, waiting, actor_id=worker_id)
         db.commit()
         task = claim_next(db, worker_id, project_id=project_id)
         db.commit()

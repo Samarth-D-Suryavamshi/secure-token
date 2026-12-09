@@ -624,7 +624,7 @@ class SimulatedLedgerEntry(Base):
     claimant_id: Mapped[str | None] = mapped_column(String(36))
     decision_id: Mapped[str | None] = mapped_column(String(36))
     calculation_id: Mapped[str | None] = mapped_column(String(36))
-    reserve_delta: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    reserve_delta: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal(0))
     credit_delta: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)

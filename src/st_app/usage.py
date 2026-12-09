@@ -72,7 +72,8 @@ def _extract(provider: str, payload: dict | None) -> tuple[dict | None, dict]:
             return None, {}
         candidates, thoughts = usage.get("candidatesTokenCount"), usage.get("thoughtsTokenCount")
         # Gemini reports thinking tokens outside candidatesTokenCount; inclusive output adds them.
-        output = None if candidates is None else _int(candidates) + (_int(thoughts) or 0)
+        candidate_tokens = _int(candidates)
+        output = None if candidate_tokens is None else candidate_tokens + (_int(thoughts) or 0)
         return usage, {
             "schema": "gemini.generateContent.usageMetadata",
             "input": usage.get("promptTokenCount"),

@@ -121,7 +121,7 @@ def add_memory(project_id: str, body: MemoryIn, principal: Principal = Depends(r
 @router.post("/api/v1/memories/{memory_id}/revisions")
 def revise(memory_id: str, body: MemoryRevision, principal: Principal = Depends(require_project_role(*WRITERS)),
            db: Session = Depends(get_db)):
-    entry = db.get(MemoryEntry, memory_id)
+    entry = db.get_one(MemoryEntry, memory_id)
     if entry.memory_kind == "DECISION" and principal.project_role not in ("OWNER", "ADMIN"):
         raise HTTPException(403, "FORBIDDEN: only OWNER/ADMIN revise project decisions")
     try:
@@ -132,7 +132,7 @@ def revise(memory_id: str, body: MemoryRevision, principal: Principal = Depends(
         db.rollback()
         _fail(error)
     db.commit()
-    return memory_view(db, db.get(MemoryEntry, memory_id))
+    return memory_view(db, db.get_one(MemoryEntry, memory_id))
 
 
 @router.post("/api/v1/projects/{project_id}/memories/resolve-conflict")
@@ -182,7 +182,7 @@ def revise_my_memory(private_memory_id: str, body: MemoryRevision, principal: Pr
         db.rollback()
         _fail(error)
     db.commit()
-    return memory_view(db, db.get(MemoryEntry, private_memory_id))
+    return memory_view(db, db.get_one(MemoryEntry, private_memory_id))
 
 
 # ------------------------------------------------------------------ context packets
@@ -193,7 +193,7 @@ def _may_read_body(principal: Principal, task: Task) -> bool:
 @router.post("/api/v1/tasks/{task_id}/context-packets", status_code=201)
 def create_packet(task_id: str, body: PacketIn, principal: Principal = Depends(require_project_role(*WRITERS)),
                   db: Session = Depends(get_db)):
-    task = db.get(Task, task_id)
+    task = db.get_one(Task, task_id)  # route guard already resolved task_id to a project the caller belongs to
     if not _may_read_body(principal, task):
         raise HTTPException(403, "FORBIDDEN: only the task owner or a project OWNER/ADMIN builds packets")
     try:
@@ -225,8 +225,8 @@ def get_packet(task_id: str, context_packet_id: str, principal: Principal = Depe
     packet = db.get(ContextPacket, context_packet_id)
     if packet is None or packet.task_id != task_id:
         raise HTTPException(404, "NOT_FOUND")
-    task = db.get(Task, task_id)
-    run = db.get(RetrievalRun, packet.retrieval_run_id)
+    task = db.get_one(Task, task_id)  # route guard already resolved task_id to a project the caller belongs to
+    run = db.get_one(RetrievalRun, packet.retrieval_run_id)
     items = db.scalars(select(RetrievalItem).where(RetrievalItem.retrieval_run_id == run.retrieval_run_id)
                        .order_by(RetrievalItem.ordinal)).all()
     view = {"context_packet_id": packet.context_packet_id, "manifest": packet.manifest,

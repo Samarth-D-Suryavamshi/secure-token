@@ -22,8 +22,10 @@ import shutil
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from sqlalchemy import func, select, text, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from .gateway import BudgetExceeded
@@ -137,7 +139,7 @@ def transition(db: Session, task: PlanTask, to_state: str, *, actor_type: str, a
     result = db.execute(update(PlanTask).where(PlanTask.plan_task_id == task.plan_task_id,
                                                PlanTask.row_version == version, PlanTask.state == current)
                         .values(**values).execution_options(synchronize_session=False))
-    if result.rowcount != 1:
+    if _rowcount(result) != 1:
         db.expire(task)
         raise HarnessError("CONFLICT", "task changed concurrently; reload and retry",
                            details={"state": task.state, "row_version": task.row_version})
@@ -164,22 +166,27 @@ def record_event(db: Session, task: PlanTask, event_type: str, *, actor_type: st
     db.flush()
 
 
+def _rowcount(result) -> int:
+    """Rows affected by a bulk UPDATE (always a CursorResult for DML)."""
+    return cast(CursorResult, result).rowcount
+
+
 def _dependents(db: Session, task_id: str) -> list[PlanTask]:
-    return db.scalars(select(PlanTask).join(PlanTaskDependency, PlanTaskDependency.plan_task_id == PlanTask.plan_task_id)
-                      .where(PlanTaskDependency.depends_on_plan_task_id == task_id)).all()
+    return list(db.scalars(select(PlanTask).join(PlanTaskDependency, PlanTaskDependency.plan_task_id == PlanTask.plan_task_id)
+                      .where(PlanTaskDependency.depends_on_plan_task_id == task_id)).all())
 
 
 def _dependencies(db: Session, task_id: str) -> list[PlanTask]:
-    return db.scalars(select(PlanTask).join(PlanTaskDependency,
+    return list(db.scalars(select(PlanTask).join(PlanTaskDependency,
                                             PlanTaskDependency.depends_on_plan_task_id == PlanTask.plan_task_id)
-                      .where(PlanTaskDependency.plan_task_id == task_id)).all()
+                      .where(PlanTaskDependency.plan_task_id == task_id)).all())
 
 
 def _release_dependents(db: Session, task: PlanTask, actor_id: str) -> None:
     for child in _dependents(db, task.plan_task_id):
         if child.state in ("PLANNED", "WAITING_DEPENDENCY") and all(
                 d.state == "SUCCEEDED" for d in _dependencies(db, child.plan_task_id)):
-            plan = db.get(ExecutionPlan, child.plan_id)
+            plan = db.get_one(ExecutionPlan, child.plan_id)
             if plan.status == "ACTIVE":
                 transition(db, child, "READY", actor_type="SYSTEM", actor_id="coordinator",
                            reason="dependencies succeeded")
@@ -196,7 +203,7 @@ def _block_descendants(db: Session, task: PlanTask, actor_id: str) -> None:
 def _maybe_close_plan(db: Session, plan_id: str) -> None:
     states = db.scalars(select(PlanTask.state).where(PlanTask.plan_id == plan_id)).all()
     if states and all(s in TERMINAL_STATES for s in states):
-        plan = db.get(ExecutionPlan, plan_id)
+        plan = db.get_one(ExecutionPlan, plan_id)
         if plan.status == "ACTIVE":
             plan.status = "COMPLETED" if all(s in ("SUCCEEDED", "SKIPPED", "SUPERSEDED") for s in states) else "FAILED"
             plan.completed_at = utcnow()
@@ -366,7 +373,8 @@ def create_plan(db: Session, task_id: str, specs: list[TaskSpec], *, created_by_
     if errors:
         raise HarnessError("DAG_INVALID", "task DAG failed validation", status=422, details={"errors": errors})
     for spec in specs:
-        if spec.owner_type == "USER" and active_membership(db, task.project_id, spec.owner_id) is None:
+        if spec.owner_type == "USER" and (spec.owner_id is None
+                                          or active_membership(db, task.project_id, spec.owner_id) is None):
             raise HarnessError("OWNER_NOT_MEMBER", f"owner of {spec.task_key} is not an active member", status=422)
     plan = ExecutionPlan(project_id=task.project_id, task_id=task_id, requirement_version_id=version.requirement_version_id,
                          requirement_hash=version.requirement_hash, pre_snapshot_id=snapshot.project_snapshot_id,
@@ -419,7 +427,7 @@ def baseline_problem(db: Session, plan: ExecutionPlan) -> str | None:
         return "STALE_BASELINE_REQUIREMENT"
     if snapshot is None or snapshot.project_snapshot_id != plan.pre_snapshot_id or snapshot.snapshot_hash != plan.snapshot_hash:
         return "STALE_BASELINE_SNAPSHOT"
-    project = db.get(Project, plan.project_id)
+    project = db.get_one(Project, plan.project_id)
     if not project.is_authorized:
         return "PROJECT_NOT_AUTHORIZED"
     if active_membership(db, plan.project_id, plan.created_by_user_id) is None:
@@ -450,14 +458,14 @@ def claim_next(db: Session, worker_id: str, *, project_id: str | None = None) ->
         if any(d.state != "SUCCEEDED" for d in _dependencies(db, task.plan_task_id)):
             transition(db, task, "WAITING_DEPENDENCY", actor_type="SYSTEM", actor_id=worker_id, reason="dependency not done")
             continue
-        plan = db.get(ExecutionPlan, task.plan_id)
+        plan = db.get_one(ExecutionPlan, task.plan_id)
         problem = baseline_problem(db, plan)
         if problem:
             _block_stale(db, task, problem, worker_id)
             continue
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"claim:{task.project_id}"})
         active = db.scalar(select(func.count()).select_from(PlanTask).where(
-            PlanTask.project_id == task.project_id, PlanTask.state.in_(ACTIVE_STATES)))
+            PlanTask.project_id == task.project_id, PlanTask.state.in_(ACTIVE_STATES))) or 0
         if active >= plan.max_concurrency:
             continue
         now = utcnow()
@@ -476,7 +484,7 @@ def heartbeat(db: Session, task: PlanTask, worker_id: str) -> PlanTask:
         PlanTask.plan_task_id == task.plan_task_id, PlanTask.lease_owner == worker_id,
         PlanTask.state.in_(ACTIVE_STATES), PlanTask.lease_expires_at > now)
         .values(heartbeat_at=now, lease_expires_at=now + LEASE).execution_options(synchronize_session=False))
-    if result.rowcount != 1:
+    if _rowcount(result) != 1:
         raise LeaseLost()
     db.refresh(task)
     return task
@@ -488,7 +496,7 @@ def checkpoint(db: Session, task: PlanTask, worker_id: str) -> None:
     if task.cancel_requested_at is not None:
         raise Cancelled()
     heartbeat(db, task, worker_id)
-    problem = baseline_problem(db, db.get(ExecutionPlan, task.plan_id))
+    problem = baseline_problem(db, db.get_one(ExecutionPlan, task.plan_id))
     if problem:
         raise HarnessError(problem, "pinned requirement/snapshot/authorization changed; stopping before mutation")
 
@@ -500,7 +508,7 @@ def recover_expired_leases(db: Session, *, actor_id: str = "coordinator") -> lis
     for task in expired:
         transition(db, task, "RECOVERY_REQUIRED", actor_type="SYSTEM", actor_id=actor_id,
                    reason="lease expired without heartbeat",
-                   evidence={"lease_owner": task.lease_owner, "lease_expired_at": task.lease_expires_at.isoformat()})
+                   evidence={"lease_owner": task.lease_owner, "lease_expired_at": task.lease_expires_at.isoformat() if task.lease_expires_at else None})
     from .agents import time_out_expired_runs  # agent runs follow the same lease rules
 
     time_out_expired_runs(db)
@@ -518,8 +526,9 @@ def reconcile_recovery(db: Session, task: PlanTask, *, actor_type: str, actor_id
     last = db.scalar(select(TaskEvent).where(TaskEvent.plan_task_id == task.plan_task_id)
                      .order_by(TaskEvent.occurred_at.desc()).limit(1))
     evidence = {"last_event": last.event_type if last else None, "tool_operations": len(calls),
-                "completed_operation_hashes": sorted({c.evidence.get("input_hash") for c in calls
-                                                      if c.evidence.get("status") == "SUCCESS"}),
+                "completed_operation_hashes": sorted({str(c.evidence["input_hash"]) for c in calls
+                                                      if c.evidence.get("status") == "SUCCESS"
+                                                      and c.evidence.get("input_hash") is not None}),
                 "workspace_drift": workspace_changes(workspace) if workspace else []}
     if decision == "RESUME":
         if task.attempt_no > task.retry_cap:
@@ -602,7 +611,7 @@ def charge_tool_call(db: Session, task: PlanTask) -> None:
                                                PlanTask.tool_calls_used < PlanTask.tool_call_budget)
                         .values(tool_calls_used=PlanTask.tool_calls_used + 1)
                         .execution_options(synchronize_session=False))
-    if result.rowcount != 1:
+    if _rowcount(result) != 1:
         raise BudgetExceeded("tool call budget exhausted")
     db.refresh(task)
 
@@ -630,7 +639,7 @@ def create_successor(db: Session, task: PlanTask, *, actor_id: str, actor_role: 
     successor.task_key = f"{task.task_key}~{task.row_version}"[:64]
     successor.idempotency_key = f"{task.idempotency_key}:successor:{task.row_version}"
     successor.supersedes_plan_task_id = task.plan_task_id
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     if plan.status == "FAILED":  # the plan closed when its last task failed; an authorized successor resumes it
         plan.status, plan.completed_at, plan.row_version = "ACTIVE", None, plan.row_version + 1
     db.add(successor)
@@ -683,9 +692,9 @@ def _manifest(root: Path) -> dict[str, str]:
 def create_workspace(db: Session, task: PlanTask) -> TaskWorkspace:
     """Isolated copy of the project tree; the base manifest pins every file hash for the merge check."""
     if task.workspace_id:
-        return db.get(TaskWorkspace, task.workspace_id)
-    plan = db.get(ExecutionPlan, task.plan_id)
-    project = db.get(Project, task.project_id)
+        return db.get_one(TaskWorkspace, task.workspace_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
+    project = db.get_one(Project, task.project_id)
     source = Path(project.repository_path).resolve()
     storage_key = _hash(f"{task.plan_task_id}:{os.urandom(8).hex()}")[:40]
     target = workspace_root() / storage_key
@@ -786,7 +795,7 @@ def run_tool(db: Session, task: PlanTask, *, worker_id: str, tool_name: str, arg
         verify_fence(db, task, arguments.get("path", ""), fencing_token)
     charge_tool_call(db, task)
     workspace = create_workspace(db, task)
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     db.commit()  # state, budget and lease are durable before the external operation
     result = execute_tool(db, plan.task_id, plan.created_by_user_id, tool_name, arguments,
                           execution_id=None, workspace_root=workspace_path(workspace))
@@ -800,7 +809,7 @@ def run_tool(db: Session, task: PlanTask, *, worker_id: str, tool_name: str, arg
 # ===================================================================== verification, review, merge
 def submit_for_verification(db: Session, task: PlanTask, *, worker_id: str, summary: str) -> PlanTask:
     return transition(db, task, "VERIFYING", actor_type="WORKER", actor_id=worker_id, reason=summary[:255],
-                       evidence={"changes": workspace_changes(db.get(TaskWorkspace, task.workspace_id))
+                       evidence={"changes": workspace_changes(db.get_one(TaskWorkspace, task.workspace_id))
                                  if task.workspace_id else []})
 
 
@@ -846,7 +855,7 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
         transition(db, task, state, actor_type=reviewer_type, actor_id=reviewer_id, reason="review rejected",
                    evidence={"review": review}, failure_code="REVIEW_REJECTED")
         return {"status": state}
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     problem = baseline_problem(db, plan)
     if problem:
         _block_stale(db, task, problem, reviewer_id)
@@ -858,9 +867,9 @@ def review_and_merge(db: Session, task: PlanTask, *, reviewer_type: str, reviewe
         transition(db, task, "SUCCEEDED", actor_type=reviewer_type, actor_id=reviewer_id, reason="review approved",
                    evidence={"verification": verification or {"read_only": True}, "review": review})
         return {"status": "SUCCEEDED", "merged_files": []}
-    workspace = db.get(TaskWorkspace, task.workspace_id)
+    workspace = db.get_one(TaskWorkspace, task.workspace_id)
     changes = workspace_changes(workspace)
-    project_root = Path(db.get(Project, plan.project_id).repository_path).resolve()
+    project_root = Path(db.get_one(Project, plan.project_id).repository_path).resolve()
     conflicts = []
     for change in changes:
         path = change["path"]

@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
+from src.st_app.models import utcnow
 from src.st_app.pool.db import system_scope, tenant_scope
 from src.st_app.pool.models import (
     TENANT_TABLES,
@@ -13,7 +14,6 @@ from src.st_app.pool.models import (
     ProviderOrganization,
     SimulatedLedgerEntry,
 )
-from src.st_app.models import utcnow
 
 
 def _org(name: str) -> str:

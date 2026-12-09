@@ -73,8 +73,11 @@ def audit(db: Session, actor: ProviderActor | None, action: str, entity_type: st
           policy_hash: str | None = None, evidence_hash: str | None = None, request_id: str | None = None,
           metadata: dict | None = None) -> None:
     """Structured audit. Callers pass identifiers and hashes only — never payloads or tokens."""
+    resolved_org = org_id or (actor.provider_org_id if actor is not None else None)
+    if resolved_org is None:
+        raise ValueError("audit events need a provider org (explicit or from the actor)")
     db.add(ProviderAuditEvent(
-        provider_org_id=org_id or actor.provider_org_id, actor_type=actor.actor_type if actor else "SYSTEM",
+        provider_org_id=resolved_org, actor_type=actor.actor_type if actor else "SYSTEM",
         actor_id=actor.user_id if actor else None, action=action, entity_type=entity_type, entity_id=entity_id,
         result_code=result_code, state_version=state_version, policy_hash=policy_hash,
         evidence_hash=evidence_hash, request_id=request_id, metadata_json=metadata or {},
@@ -148,8 +151,8 @@ def create_user(db: Session, actor: ProviderActor, email: str, display_name: str
                                   service_token_hash=sha256_hex(token)))
     else:
         violation = password_policy_violation(password or "")
-        if violation:
-            raise PoolError(422, "INVALID_INPUT", violation)
+        if violation or password is None:
+            raise PoolError(422, "INVALID_INPUT", violation or "A password is required")
         db.add(ProviderCredential(provider_org_id=actor.provider_org_id, provider_user_id=user.provider_user_id,
                                   password_hash=hash_password(password)))
     for role in roles:
@@ -209,11 +212,12 @@ def login(email: str, password: str) -> IssuedProviderSession:
         row = lookup.execute(select(ProviderUser, ProviderCredential).join(
             ProviderCredential, ProviderCredential.provider_user_id == ProviderUser.provider_user_id).where(
             ProviderUser.email == email)).first()
-    if row is None or row[1].password_hash is None:
+    stored_hash = row[1].password_hash if row is not None else None
+    if row is None or stored_hash is None:
         verify_password(_DUMMY_HASH, password)  # equalise timing for unknown accounts
         raise PoolError(401, "AUTHENTICATION_FAILED", "Invalid email or password")
-    user, credential = row
-    if user.status != "ACTIVE" or not verify_password(credential.password_hash, password):
+    user = row[0]
+    if user.status != "ACTIVE" or not verify_password(stored_hash, password):
         raise PoolError(401, "AUTHENTICATION_FAILED", "Invalid email or password")
     token, csrf = new_token(), new_token()
     now = utcnow()

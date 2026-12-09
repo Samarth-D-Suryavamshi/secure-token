@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import NoReturn
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -67,7 +68,7 @@ SYSTEM_ACTOR_ID = "pool-policy-engine"
 
 def _parse_time(value: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value))
     except ValueError as exc:
         raise PoolError(422, "SCHEMA_INVALID", "Invalid timestamp") from exc
     if parsed.tzinfo is None:
@@ -125,7 +126,7 @@ def _validate_policy_config(config: dict) -> dict:
             _parse_time(rate["effective_from"])
     except PoolError:
         raise
-    except Exception as exc:  # noqa: BLE001 - any structural problem is a validation error
+    except Exception as exc:
         raise PoolError(422, "INVALID_INPUT", "Policy configuration is not valid") from exc
     if config.get("partial_settlement"):
         raise PoolError(422, "INVALID_INPUT", "Partial settlement is not permitted")
@@ -382,8 +383,9 @@ def reserve_summary(db: Session, actor: ProviderActor, client_ref: str) -> dict:
     for reserve in reserves:
         derived = db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.reserve_delta), 0)).where(
             SimulatedLedgerEntry.reserve_id == reserve.reserve_id))
-        out.append({**reserve_view(reserve), "derived_balance": str(Decimal(derived)),
-                    "drift": str(Decimal(derived) - reserve.balance)})
+        derived_total = Decimal(derived if derived is not None else 0)
+        out.append({**reserve_view(reserve), "derived_balance": str(derived_total),
+                    "drift": str(derived_total - reserve.balance)})
     return {"client_ref": client_ref, "cycles": out, "simulated": True}
 
 
@@ -400,7 +402,7 @@ def verify_export(db: Session, actor: ProviderActor, envelope: dict, *, now: dat
     payload = envelope.get("payload")
     signature = envelope.get("signature") or ""
 
-    def reject(code: str, status: int = 422) -> dict:
+    def reject(code: str, status: int = 422) -> NoReturn:
         audit(db, actor, "export.verify", "evidence_export", str(manifest.get("export_id"))[:64], code)
         db.commit()
         raise PoolError(status, code)
@@ -589,7 +591,7 @@ def submit_claim(db: Session, actor: ProviderActor, *, export_id: str, claim_tok
                       lambda: _submit_claim(db, actor, export_id, claim_token, idempotency_key, now or utcnow()))
 
 
-def _submit_claim(db: Session, actor: ProviderActor, export_id: str, claim_token: str, key: str,
+def _submit_claim(db: Session, actor: ProviderActor, export_id: str, claim_token: str, key: str | None,
                   now: datetime) -> dict:
     export = db.get(EvidenceExport, export_id)
     # The one-time claim token proves the claimant is the Core user who consented: anything else is 404.
@@ -818,7 +820,7 @@ def _reroute(db: Session, claim: PoolClaim, excluded: frozenset[str]) -> tuple[r
     policy_version = db.get(ProviderPolicyVersion, claim.policy_version_id) if claim.policy_version_id else None
     if policy_version is None:
         raise PoolError(409, "POLICY_NOT_ACTIVE")
-    export = db.get(EvidenceExport, claim.export_id)
+    export = db.get_one(EvidenceExport, claim.export_id)
     payload = _export_payload(db, claim.export_id)
     ctx, _ = _gate_context(db, claim, payload, policy_version.config_json, submitted_at=claim.submitted_at,
                            deadline_at=claim.deadline_at, duplicate=False, export=export,
@@ -826,7 +828,8 @@ def _reroute(db: Session, claim: PoolClaim, excluded: frozenset[str]) -> tuple[r
     return rules.route_claim(payload, ctx, policy_version.config_json, excluded_call_refs=excluded), policy_version
 
 
-def _approvable(routing: rules.Routing) -> None:
+def _approvable(routing: rules.Routing) -> rules.Calculation:
+    """Raise unless the routing can be approved; return its (present, usable) calculation."""
     blockers = rules.approval_blockers(routing.gates)
     if routing.state == "REJECTED":
         blockers.append(routing.reason_code)
@@ -835,8 +838,9 @@ def _approvable(routing: rules.Routing) -> None:
         blockers.append("CALCULATION_UNAVAILABLE")
     elif calc.eligible_tokens <= 0:
         blockers.append("NO_ELIGIBLE_TOKENS")
-    if blockers:
+    if blockers or calc is None:
         raise PoolError(409, "HARD_GATE_FAILED", "Cannot approve: " + ", ".join(sorted(set(blockers))))
+    return calc
 
 
 def decide(db: Session, actor: ProviderActor, claim_id: str, *, outcome: str, rationale: str,
@@ -887,6 +891,8 @@ def decide(db: Session, actor: ProviderActor, claim_id: str, *, outcome: str, ra
               "SENIOR_ESCALATION" if senior_pick else "SENIOR_ESCALATION_UNASSIGNED", state_version=claim.state_version)
         db.commit()
         return {**claim_view(db, actor, claim), "quorum": "CONFLICT"}
+    if final is None:
+        raise PoolError(500, "INTERNAL_ERROR", "Quorum reached without an outcome")
     final_outcome = final.split(":", 1)[0]
     _finalize_claim(db, actor, claim, final_outcome, rationale.strip(), evidence_refs, excluded, routing)
     audit(db, actor, "claim.decide", "pool_claim", claim_id, claim.status, state_version=claim.state_version,
@@ -901,9 +907,9 @@ def _finalize_claim(db: Session, actor: ProviderActor, claim: PoolClaim, outcome
     if outcome in ("APPROVE", "PARTIAL_APPROVE"):
         if routing is None:
             routing, _ = _reroute(db, claim, frozenset(excluded))
-        _approvable(routing)
-        policy_version = db.get(ProviderPolicyVersion, claim.policy_version_id)
-        calculation = _record_calculation(db, claim, routing.calculation, policy_version, actor.user_id,
+        approved_calc = _approvable(routing)
+        policy_version = db.get_one(ProviderPolicyVersion, claim.policy_version_id)
+        calculation = _record_calculation(db, claim, approved_calc, policy_version, actor.user_id,
                                           supersedes=claim.current_calculation_id)
         _record_decision(db, claim, kind="FINAL", outcome=outcome, decided_by=actor.user_id, decider_type="HUMAN",
                          role="SENIOR_REVIEWER" if "SENIOR_REVIEWER" in actor.roles else "CLAIM_REVIEWER",
@@ -986,9 +992,9 @@ def settle(db: Session, actor: ProviderActor, claim_id: str) -> dict:
     if claim.status == "SETTLEMENT_BLOCKED":
         _transition(db, claim, "SETTLEMENT_PENDING", "SERVICE", actor.user_id, "RESERVE_REVALIDATED")
     prefix = f"pool:settle:{claim.claim_id}:{claim.final_decision_id}"
-    common = dict(claim_id=claim.claim_id, decision_id=claim.final_decision_id,
-                  calculation_id=calculation.calculation_id, correlation_key=prefix, policy_hash=claim.policy_hash,
-                  evidence_hash=claim.evidence_hash, calculation_hash=calculation.calculation_hash)
+    common = {"claim_id": claim.claim_id, "decision_id": claim.final_decision_id,
+                  "calculation_id": calculation.calculation_id, "correlation_key": prefix, "policy_hash": claim.policy_hash,
+                  "evidence_hash": claim.evidence_hash, "calculation_hash": calculation.calculation_hash}
     _post(db, actor.user_id, reserve, account="RESERVE", entry_type="SETTLEMENT_DEBIT",       # lock 3: ledger
           reserve_delta=-calculation.reserve_debit, idempotency_key=f"{prefix}:reserve-debit", **common)
     _post(db, actor.user_id, reserve, account="CLAIMANT_CREDIT", entry_type="SETTLEMENT_CREDIT",
@@ -1005,7 +1011,7 @@ def settle(db: Session, actor: ProviderActor, claim_id: str) -> dict:
         db.commit()
     except IntegrityError:
         db.rollback()  # the ledger idempotency key already exists: a concurrent settle won
-        return claim_view(db, actor, db.get(PoolClaim, claim_id))
+        return claim_view(db, actor, db.get_one(PoolClaim, claim_id))
     return claim_view(db, actor, claim)
 
 
@@ -1045,7 +1051,8 @@ def submit_appeal(db: Session, actor: ProviderActor, claim_id: str, *, grounds: 
                       lambda: _submit_appeal(db, actor, claim_id, grounds, idempotency_key, now or utcnow()))
 
 
-def _submit_appeal(db: Session, actor: ProviderActor, claim_id: str, grounds: str, key: str, now: datetime) -> dict:
+def _submit_appeal(db: Session, actor: ProviderActor, claim_id: str, grounds: str, key: str | None,
+                   now: datetime) -> dict:
     claim = _own_claim(db, actor, claim_id, lock=True)
     if db.scalar(select(PoolClaimAppeal.appeal_id).where(PoolClaimAppeal.claim_id == claim_id)):
         raise PoolError(409, "DUPLICATE_CLAIM", "An appeal already exists for this claim")
@@ -1053,7 +1060,9 @@ def _submit_appeal(db: Session, actor: ProviderActor, claim_id: str, grounds: st
         raise PoolError(409, "INVALID_STATE", "Claim has no appealable decision")
     if not grounds or not grounds.strip():
         raise PoolError(422, "INVALID_INPUT", "Grounds are required")
-    policy = db.get(ProviderPolicyVersion, claim.policy_version_id).config_json
+    if claim.decision_notified_at is None:
+        raise PoolError(409, "INVALID_STATE", "The decision has not been notified yet")
+    policy = db.get_one(ProviderPolicyVersion, claim.policy_version_id).config_json
     deadline = rules.appeal_deadline(_as_utc(claim.decision_notified_at), policy)
     if not rules.within_window(now, deadline):
         raise PoolError(409, "APPEAL_WINDOW_CLOSED")
@@ -1093,7 +1102,8 @@ def vote_appeal(db: Session, actor: ProviderActor, appeal_id: str, *, outcome: s
     if appeal is None:
         raise PoolError(404, "NOT_FOUND")
     claim = _claim_for_update(db, appeal.claim_id)          # claim lock first (lock order)
-    appeal = db.scalar(select(PoolClaimAppeal).where(PoolClaimAppeal.appeal_id == appeal_id).with_for_update())
+    appeal = db.execute(select(PoolClaimAppeal).where(PoolClaimAppeal.appeal_id == appeal_id)
+                        .with_for_update()).scalar_one()
     if actor.user_id in _deciders(db, claim.claim_id):
         raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "Original decision makers cannot decide the appeal")
     role = _require_assignment(db, actor, claim, appeal_id)
@@ -1130,6 +1140,8 @@ def vote_appeal(db: Session, actor: ProviderActor, appeal_id: str, *, outcome: s
         audit(db, actor, "appeal.vote", "pool_claim_appeal", appeal_id, "SENIOR_ESCALATION")
         db.commit()
         return {**appeal_view(db, appeal), "quorum": "CONFLICT"}
+    if final is None:
+        raise PoolError(500, "INTERNAL_ERROR", "Quorum reached without an outcome")
     final_outcome = final.split(":", 1)[0]
     db.add(AppealDecision(provider_org_id=appeal.provider_org_id, appeal_id=appeal_id, decision_kind="FINAL",
                           outcome=final_outcome, decided_by=actor.user_id, role_snapshot=role,
@@ -1153,17 +1165,17 @@ def _resolve_appeal(db: Session, actor: ProviderActor, claim: PoolClaim, appeal:
                      "DISMISSED_DUPLICATE": "DISMISSED_DUPLICATE"}[outcome]
     appeal.state_version += 1
     if outcome in ("CHANGED", "PARTIALLY_CHANGED"):
-        original = db.get(PoolClaimDecision, appeal.original_decision_id)
-        originally_paid = claim.status == "APPEAL_REVIEW" and db.scalar(select(func.count()).select_from(
+        original = db.get_one(PoolClaimDecision, appeal.original_decision_id)
+        originally_paid = claim.status == "APPEAL_REVIEW" and (db.scalar(select(func.count()).select_from(
             SimulatedLedgerEntry).where(SimulatedLedgerEntry.claim_id == claim.claim_id,
-                                        SimulatedLedgerEntry.entry_type == "SETTLEMENT_DEBIT")) > 0
+                                        SimulatedLedgerEntry.entry_type == "SETTLEMENT_DEBIT")) or 0) > 0
         old_debit, old_credits = _paid_totals(db, claim.claim_id)
         if outcome == "CHANGED" and original.outcome in ("APPROVE", "PARTIAL_APPROVE") and originally_paid:
             new_debit, new_credits, calculation, new_outcome = Decimal(0), 0, None, "REJECT"
         else:
             routing, policy_version = _reroute(db, claim, frozenset(excluded))
-            _approvable(routing)
-            calculation = _record_calculation(db, claim, routing.calculation, policy_version, actor.user_id,
+            approved_calc = _approvable(routing)
+            calculation = _record_calculation(db, claim, approved_calc, policy_version, actor.user_id,
                                               supersedes=claim.current_calculation_id)
             new_debit, new_credits = calculation.reserve_debit, calculation.credit_quantity
             new_outcome = "PARTIAL_APPROVE" if excluded else "APPROVE"
@@ -1179,7 +1191,7 @@ def _paid_totals(db: Session, claim_id: str) -> tuple[Decimal, int]:
         SimulatedLedgerEntry.claim_id == claim_id, SimulatedLedgerEntry.account == "RESERVE"))
     credits = db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.credit_delta), 0)).where(
         SimulatedLedgerEntry.claim_id == claim_id, SimulatedLedgerEntry.account == "CLAIMANT_CREDIT"))
-    return -Decimal(debit), int(credits)
+    return -Decimal(debit if debit is not None else 0), int(credits or 0)
 
 
 def _adjust(db: Session, actor: ProviderActor, claim: PoolClaim, appeal: PoolClaimAppeal,
@@ -1194,10 +1206,10 @@ def _adjust(db: Session, actor: ProviderActor, claim: PoolClaim, appeal: PoolCla
     if debit_delta > 0 and reserve.balance < debit_delta:
         raise PoolError(409, "RESERVE_INSUFFICIENT", "Reserve cannot fund the changed appeal outcome")
     prefix = f"pool:appeal:{appeal.appeal_id}:{decision.decision_id}"
-    common = dict(claim_id=claim.claim_id, decision_id=decision.decision_id,
-                  calculation_id=calculation.calculation_id if calculation else None, correlation_key=prefix,
-                  policy_hash=claim.policy_hash, evidence_hash=claim.evidence_hash,
-                  calculation_hash=calculation.calculation_hash if calculation else None)
+    common = {"claim_id": claim.claim_id, "decision_id": decision.decision_id,
+                  "calculation_id": calculation.calculation_id if calculation else None, "correlation_key": prefix,
+                  "policy_hash": claim.policy_hash, "evidence_hash": claim.evidence_hash,
+                  "calculation_hash": calculation.calculation_hash if calculation else None}
     reversal = debit_delta < 0
     _post(db, "SYSTEM_LEDGER", reserve, account="RESERVE",
           entry_type="COMPENSATING_REVERSAL" if reversal else "ADJUSTMENT_DEBIT", reserve_delta=-debit_delta,
@@ -1331,16 +1343,16 @@ def list_audit(db: Session, actor: ProviderActor, *, limit: int = 100) -> list[d
 def reconcile(db: Session, actor: ProviderActor) -> dict:
     """Ledger reconciliation: projections must equal the sum of their append-only entries."""
     actor.require("SYSTEM_LEDGER", "POOL_AUDITOR", "POOL_ADMIN", "PROVIDER_ORG_OWNER")
-    drift = []
+    drift: list[dict[str, object]] = []
     for reserve in db.scalars(select(PoolReserve)).all():
         derived = Decimal(db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.reserve_delta), 0)).where(
-            SimulatedLedgerEntry.reserve_id == reserve.reserve_id, SimulatedLedgerEntry.account == "RESERVE")))
+            SimulatedLedgerEntry.reserve_id == reserve.reserve_id, SimulatedLedgerEntry.account == "RESERVE")) or 0)
         if derived != reserve.balance:
             drift.append({"reserve_id": reserve.reserve_id, "projected": str(reserve.balance), "ledger": str(derived)})
     for account in db.scalars(select(ClaimantCreditAccount)).all():
-        derived = int(db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.credit_delta), 0)).where(
+        credits = int(db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.credit_delta), 0)).where(
             SimulatedLedgerEntry.claimant_id == account.claimant_id,
-            SimulatedLedgerEntry.account == "CLAIMANT_CREDIT")))
-        if derived != account.credit_balance:
-            drift.append({"claimant_id": account.claimant_id, "projected": account.credit_balance, "ledger": derived})
+            SimulatedLedgerEntry.account == "CLAIMANT_CREDIT")) or 0)
+        if credits != account.credit_balance:
+            drift.append({"claimant_id": account.claimant_id, "projected": account.credit_balance, "ledger": credits})
     return {"balanced": not drift, "drift": drift}

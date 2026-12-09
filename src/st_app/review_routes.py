@@ -46,7 +46,7 @@ def _fail(error: HarnessError):
 def review_packet(task_id: str, plan_task_id: str, principal: Principal = Depends(require_project_role(*READERS)),
                   db: Session = Depends(get_db)):
     row = db.get(PlanTask, plan_task_id)
-    if row is None or db.get(ExecutionPlan, row.plan_id).task_id != task_id:
+    if row is None or db.get_one(ExecutionPlan, row.plan_id).task_id != task_id:
         raise HTTPException(404, "NOT_FOUND")
     return plan_task_review_packet(db, row)
 
@@ -71,7 +71,7 @@ def record_decision(task_id: str, body: DecisionIn,
                     principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "MEMBER")),
                     db: Session = Depends(get_db)):
     try:
-        row = decide(db, task_id=task_id, actor_user_id=principal.user_id, actor_role=principal.project_role,
+        row = decide(db, task_id=task_id, actor_user_id=principal.user_id, actor_role=principal.role,
                      **body.model_dump())
     except HarnessError as error:
         db.rollback()

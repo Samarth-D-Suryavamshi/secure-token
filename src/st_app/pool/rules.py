@@ -132,7 +132,7 @@ class Calculation:
 
 
 def _parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return datetime.fromisoformat(value)
 
 
 def find_rate(rate_card: dict, provider: str, model: str, category: str, at: datetime) -> dict | None:
@@ -513,7 +513,7 @@ def pick_reviewer(candidates: list[dict], max_open: int) -> dict | None:
         return (candidate["open_assignments"], last.replace(tzinfo=None) if last else floor,
                 candidate["reviewer_id"])
 
-    return sorted(eligible, key=key)[0]
+    return min(eligible, key=key)
 
 
 # ------------------------------------------------------------------ outbox retry (§E, FINALIZED v1.0)

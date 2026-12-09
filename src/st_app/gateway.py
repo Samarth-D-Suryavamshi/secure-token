@@ -83,7 +83,8 @@ class CallRequest:
     response_schema: dict | None = None
     temperature: float | None = None
     validator: Callable[[str], bool] | None = None
-    preflight: list[Callable[[], None]] = field(default_factory=list)
+    # each hook receives the routed locality (CENTRAL/LOCAL) so grants can enforce allowed model classes
+    preflight: list[Callable[[str], None]] = field(default_factory=list)
     budget: Budget | None = None
 
 
@@ -166,7 +167,7 @@ class ProviderGateway:
                 raise GatewayError(exc.decision.decision_status, exc.decision.rationale,
                                    route_decision_id=exc.decision.route_decision_id) from None
             db.commit()
-            model = db.get(ModelRegistry, decision.selected_model_registry_id)
+            model = db.get_one(ModelRegistry, decision.selected_model_registry_id)
             db.expunge(decision)
             db.expunge(model)
             return decision, model
@@ -195,7 +196,7 @@ class ProviderGateway:
                 provider: str, est_in: int, max_out: int, started: float) -> dict:
         usage = normalize(provider, payload, estimated_input=est_in, estimated_output=max_out)
         with self._session_factory() as db:
-            call = db.get(ModelCall, call_id)
+            call = db.get_one(ModelCall, call_id)
             call.status = status
             call.error_class = error_class
             call.completed_at = utcnow()
@@ -217,7 +218,7 @@ class ProviderGateway:
         attempt_no, transient_retries, repairs, parent = 0, 0, 0, None
         while True:
             for check in req.preflight:  # grant revocation, cancellation, stale baseline: before EVERY call
-                check()
+                check(model.locality)
             reservation = None
             if req.budget is not None:
                 reservation = req.budget.reserve(model.locality, est_in + req.max_output_tokens)

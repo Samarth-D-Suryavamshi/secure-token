@@ -76,7 +76,7 @@ def approve_snapshot(task_id: str, snapshot_id: str, body: ApproveIn,
                      principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
     snapshot = _snapshot(db, task_id, snapshot_id)
     try:
-        approve(db, snapshot, user_id=principal.user_id, role=principal.project_role, expected_root_hash=body.root_hash)
+        approve(db, snapshot, user_id=principal.user_id, role=principal.role, expected_root_hash=body.root_hash)
     except SnapshotError as error:
         _fail(db, error)
     db.commit()
@@ -88,7 +88,7 @@ def reject_snapshot(task_id: str, snapshot_id: str, body: RejectIn,
                     principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
     snapshot = _snapshot(db, task_id, snapshot_id)
     try:
-        reject(db, snapshot, user_id=principal.user_id, role=principal.project_role, reason=body.reason)
+        reject(db, snapshot, user_id=principal.user_id, role=principal.role, reason=body.reason)
     except SnapshotError as error:
         _fail(db, error)
     db.commit()

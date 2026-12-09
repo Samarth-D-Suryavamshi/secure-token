@@ -248,8 +248,8 @@ def _usage_aggregate(db: Session, project_id: str, user_id: str | None = None) -
         usage[execution_class or "UNKNOWN"] = {
             "calls": calls,
             # NULL stays NULL when nothing was reported (DEC-003): never coerce to zero.
-            "input_tokens": int(input_tokens) if reported else None,
-            "output_tokens": int(output_tokens) if reported else None,
+            "input_tokens": int(input_tokens or 0) if reported else None,
+            "output_tokens": int(output_tokens or 0) if reported else None,
             "calls_with_reported_usage": reported,
         }
     return usage
@@ -257,8 +257,8 @@ def _usage_aggregate(db: Session, project_id: str, user_id: str | None = None) -
 
 @router.get("/projects/{project_id}/dashboard")
 def dashboard(project_id: str, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    role = principal.project_role
-    project = db.get(Project, project_id)
+    role = principal.role
+    project = db.get_one(Project, project_id)
     task_rows = db.execute(select(Task.state, func.count()).where(Task.project_id == project_id)
                            .group_by(Task.state)).all()
     data: dict = {
@@ -291,13 +291,13 @@ def dashboard(project_id: str, principal: Principal = Depends(current_principal)
 
 @router.get("/projects/{project_id}/members")
 def members(project_id: str, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    return svc.list_members(db, project_id, principal.project_role)
+    return svc.list_members(db, project_id, principal.role)
 
 
 @router.post("/projects/{project_id}/invitations", status_code=201)
 def invite(project_id: str, payload: InvitationIn, request: Request,
            principal: Principal = Depends(require_project_role("OWNER", "ADMIN")), db: Session = Depends(get_db)):
-    invitation, raw = svc.create_invitation(db, _resolved(request), project_id, principal.project_role,
+    invitation, raw = svc.create_invitation(db, _resolved(request), project_id, principal.role,
                                             payload.email, payload.role)
     db.commit()
     # Demo has no mail delivery: the one-time token is shown once to the inviter, never stored raw.
@@ -310,14 +310,14 @@ def invitations(project_id: str, principal: Principal = Depends(current_principa
     return [
         {"invitation_id": i.invitation_id, "email": i.email_normalized, "role": i.role, "status": i.status,
          "created_at": i.created_at, "expires_at": i.expires_at, "accepted_at": i.accepted_at}
-        for i in svc.list_invitations(db, project_id, principal.project_role)
+        for i in svc.list_invitations(db, project_id, principal.role)
     ]
 
 
 @router.post("/projects/{project_id}/invitations/{invitation_id}/revoke")
 def revoke_invitation(project_id: str, invitation_id: str, request: Request,
                       principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    svc.revoke_invitation(db, _resolved(request), project_id, principal.project_role, invitation_id)
+    svc.revoke_invitation(db, _resolved(request), project_id, principal.role, invitation_id)
     db.commit()
     return {"status": "REVOKED"}
 
@@ -325,7 +325,7 @@ def revoke_invitation(project_id: str, invitation_id: str, request: Request,
 @router.patch("/projects/{project_id}/members/{membership_id}")
 def change_role(project_id: str, membership_id: str, payload: RoleChangeIn, request: Request,
                 principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    membership = svc.change_member_role(db, _resolved(request), project_id, principal.project_role,
+    membership = svc.change_member_role(db, _resolved(request), project_id, principal.role,
                                         membership_id, payload.role, payload.row_version)
     db.commit()
     return {"membership_id": membership.membership_id, "role": membership.role,
@@ -335,7 +335,7 @@ def change_role(project_id: str, membership_id: str, payload: RoleChangeIn, requ
 @router.delete("/projects/{project_id}/members/{membership_id}")
 def remove_member(project_id: str, membership_id: str, request: Request,
                   principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    svc.remove_member(db, _resolved(request), project_id, principal.project_role, membership_id)
+    svc.remove_member(db, _resolved(request), project_id, principal.role, membership_id)
     db.commit()
     return {"status": "REMOVED"}
 
@@ -343,7 +343,7 @@ def remove_member(project_id: str, membership_id: str, request: Request,
 @router.post("/projects/{project_id}/ownership-transfer")
 def transfer_ownership(project_id: str, payload: OwnershipTransferIn, request: Request,
                        principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    svc.transfer_ownership(db, _resolved(request), project_id, principal.project_role, payload.membership_id)
+    svc.transfer_ownership(db, _resolved(request), project_id, principal.role, payload.membership_id)
     db.commit()
     return {"status": "OWNERSHIP_TRANSFERRED"}
 
@@ -363,7 +363,7 @@ def create_agent(project_id: str, payload: AgentIn, request: Request,
                  principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     if payload.agent_type not in AGENT_TYPES:
         raise svc.IdentityError(422, "INVALID_AGENT_TYPE")
-    agent = svc.create_agent(db, _resolved(request), project_id, principal.project_role,
+    agent = svc.create_agent(db, _resolved(request), project_id, principal.role,
                              payload.agent_name, payload.agent_type)
     db.commit()
     return {"agent_id": agent.agent_id, "agent_name": agent.agent_name, "agent_type": agent.agent_type}
@@ -390,7 +390,7 @@ def list_grants(project_id: str, principal: Principal = Depends(require_project_
 def create_grant(project_id: str, payload: AgentGrantIn, request: Request,
                  principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     grant = svc.create_agent_grant(
-        db, _resolved(request), project_id, principal.project_role, agent_id=payload.agent_id,
+        db, _resolved(request), project_id, principal.role, agent_id=payload.agent_id,
         task_id=payload.task_id, allowed_tools=payload.allowed_tools, allowed_paths=payload.allowed_paths,
         model_classes=payload.model_classes, central_token_cap=payload.central_token_cap,
         local_token_cap=payload.local_token_cap, max_calls=payload.max_calls,
@@ -402,7 +402,7 @@ def create_grant(project_id: str, payload: AgentGrantIn, request: Request,
 @router.post("/projects/{project_id}/agent-grants/{grant_id}/revoke")
 def revoke_grant(project_id: str, grant_id: str, request: Request,
                  principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    grant = svc.revoke_agent_grant(db, _resolved(request), project_id, principal.project_role, grant_id)
+    grant = svc.revoke_agent_grant(db, _resolved(request), project_id, principal.role, grant_id)
     db.commit()
     return _grant_out(grant)
 

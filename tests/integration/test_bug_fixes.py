@@ -1,15 +1,14 @@
 import subprocess
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient  # noqa: F401
-from tests.support import ActorClient
 
 from src.st_app.database import SessionLocal
 from src.st_app.main import app
-from src.st_app.models import AcceptanceCriterion, Task, WorkflowExecution
+from src.st_app.models import AcceptanceCriterion, WorkflowExecution
 from src.st_app.sandbox import run_sandbox
-from src.st_app.services import core_evidence_hash, snapshot_directory
+from src.st_app.services import snapshot_directory
+from tests.support import ActorClient
 
 client = ActorClient(app)
 

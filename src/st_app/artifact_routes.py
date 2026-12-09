@@ -81,12 +81,12 @@ def change_item(task_id: str, manifest_id: str, body: ItemChange,
             art.request_artifact(db, manifest_id, body.artifact_type, reason=body.reason)
         else:
             art.waive_artifact(db, manifest_id, body.artifact_type, user_id=principal.user_id,
-                               role=principal.project_role, reason=body.reason)
+                               role=principal.role, reason=body.reason)
     except HarnessError as error:
         db.rollback()
         _fail(db, error)
     db.commit()
-    return art.manifest_view(db, db.get(ArtifactDecisionManifest, manifest_id))
+    return art.manifest_view(db, db.get_one(ArtifactDecisionManifest, manifest_id))
 
 
 @router.post("/api/v1/tasks/{task_id}/artifact-manifests/{manifest_id}/accept")
@@ -94,7 +94,7 @@ def accept_manifest(task_id: str, manifest_id: str, body: HashIn,
                     principal: Principal = Depends(require_project_role(*WRITERS)), db: Session = Depends(get_db)):
     manifest = _manifest(db, task_id, manifest_id)
     try:
-        art.accept_manifest(db, manifest_id, user_id=principal.user_id, role=principal.project_role,
+        art.accept_manifest(db, manifest_id, user_id=principal.user_id, role=principal.role,
                             manifest_hash=body.hash)
     except HarnessError as error:
         _fail(db, error)
@@ -138,7 +138,7 @@ def accept_artifact(task_id: str, artifact_id: str, body: HashIn,
                     principal: Principal = Depends(require_project_role(*WRITERS)), db: Session = Depends(get_db)):
     artifact = _artifact(db, task_id, artifact_id)
     try:
-        art.accept_artifact(db, artifact, user_id=principal.user_id, role=principal.project_role,
+        art.accept_artifact(db, artifact, user_id=principal.user_id, role=principal.role,
                             content_hash=body.hash)
     except HarnessError as error:
         _fail(db, error)

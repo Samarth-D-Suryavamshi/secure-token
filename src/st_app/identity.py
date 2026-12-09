@@ -9,8 +9,10 @@ import ipaddress
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import cast
 
 from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -272,7 +274,7 @@ def resolve_session(db: Session, raw_token: str | None, *, touch: bool = True) -
 
 
 def verify_csrf(session: AuthSession, csrf_token: str | None) -> bool:
-    return bool(csrf_token) and sha256_hex(csrf_token) == session.csrf_token_hash
+    return csrf_token is not None and csrf_token != "" and sha256_hex(csrf_token) == session.csrf_token_hash
 
 
 def logout(db: Session, session: AuthSession, ctx: ClientContext) -> None:
@@ -285,7 +287,7 @@ def revoke_all_sessions(db: Session, user_id: str, reason: str, except_session_i
     stmt = update(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
     if except_session_id:
         stmt = stmt.where(AuthSession.session_id != except_session_id)
-    result = db.execute(stmt.values(revoked_at=utcnow(), revoke_reason=reason))
+    result = cast(CursorResult, db.execute(stmt.values(revoked_at=utcnow(), revoke_reason=reason)))
     return result.rowcount or 0
 
 
@@ -312,9 +314,9 @@ def change_password(db: Session, resolved: ResolvedSession, current: str, new: s
 def reauthenticate(db: Session, resolved: ResolvedSession, password: str, totp: str | None) -> None:
     credential = db.scalar(select(AuthCredential).where(AuthCredential.user_id == resolved.user.user_id))
     ok = credential is not None and verify_password(credential.password_hash, password)
-    if ok and credential.totp_enabled_at is not None:
+    if ok and credential is not None and credential.totp_enabled_at is not None:
         secret = decrypt_secret(credential.totp_secret_encrypted or "")
-        ok = bool(secret) and verify_totp(secret, totp)
+        ok = secret is not None and secret != "" and totp is not None and verify_totp(secret, totp)  # a missing code never passes
     if not ok:
         security_event(db, "REAUTHENTICATION", outcome="DENY", actor_id=resolved.user.user_id)
         db.commit()
@@ -335,7 +337,7 @@ def begin_totp_enrollment(db: Session, user: UserAccount) -> dict:
 def confirm_totp_enrollment(db: Session, user: UserAccount, code: str) -> None:
     credential = db.scalar(select(AuthCredential).where(AuthCredential.user_id == user.user_id))
     pending = decrypt_secret(credential.totp_pending_secret_encrypted or "") if credential else None
-    if not pending or not verify_totp(pending, code):
+    if credential is None or not pending or not verify_totp(pending, code):
         raise IdentityError(422, "TOTP_CODE_INVALID")
     credential.totp_secret_encrypted = credential.totp_pending_secret_encrypted
     credential.totp_pending_secret_encrypted = None
@@ -399,7 +401,7 @@ def list_members(db: Session, project_id: str, viewer_role: str) -> list[dict]:
     ).order_by(ProjectMembership.joined_at)).all()
     members = []
     for membership, user in rows:
-        item = {"display_name": user.display_name, "role": membership.role}
+        item: dict[str, object] = {"display_name": user.display_name, "role": membership.role}
         if viewer_role in ("OWNER", "ADMIN"):  # MEMBER sees names/roles only
             item.update({"membership_id": membership.membership_id, "user_id": user.user_id,
                          "email": user.email, "joined_at": membership.joined_at,

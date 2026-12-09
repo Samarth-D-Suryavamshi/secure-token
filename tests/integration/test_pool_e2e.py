@@ -207,7 +207,7 @@ def test_export_requires_both_consents_and_withdrawal_revokes(world):
         from src.st_app.core_pool_models import ExportConsent
         old = db.scalars(select(ExportConsent).where(ExportConsent.task_id == tid,
                                                      ExportConsent.consenter_capacity == "CLAIMANT")).all()
-    first = [c for c in old if c.consent_id != consents["consent_id"]][0]
+    first = next(c for c in old if c.consent_id != consents["consent_id"])
     result = owner.post(f"/api/v1/projects/{pid}/pool-consents/{first.consent_id}/withdraw").json()
     assert exported["export_id"] in result["revoked_exports"]
     claimant, csrf = _provider_login(world["tenant"], "claimant")

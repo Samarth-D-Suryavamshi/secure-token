@@ -16,7 +16,12 @@ from src.st_app.crypto_primitives import (
     utcnow,
 )
 from src.st_app.pool import service
-from src.st_app.pool.auth import ProviderActor, active_roles, bootstrap_organization, create_user
+from src.st_app.pool.auth import (
+    ProviderActor,
+    active_roles,
+    bootstrap_organization,
+    create_user,
+)
 from src.st_app.pool.db import tenant_scope
 from src.st_app.pool.fixtures import SYNTHETIC_RATE_CARD, eligible_payload
 from src.st_app.pool.rules import default_policy_config
@@ -71,7 +76,7 @@ class Tenant:
         return {"manifest": manifest, "payload": body, "signature": signature}, token
 
 
-def make_tenant(label: str = "A", *, monthly_limit: Decimal = Decimal("1000"), funding: Decimal | None = None,
+def make_tenant(label: str = "A", *, monthly_limit: Decimal = Decimal(1000), funding: Decimal | None = None,
                 with_policy: bool = True, with_reserve: bool = True, rate_card: dict | None = None) -> Tenant:
     suffix = uuid4().hex[:8]
     org_id, owner_id = bootstrap_organization(f"Provider {label} (synthetic)", f"owner-{suffix}@provider.test",

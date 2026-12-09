@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -155,7 +156,7 @@ def read_artifact_bytes(db: Session, artifact_id: str, *, actor_type: str, actor
     artifact = db.get(ArtifactRegistry, artifact_id)
     if artifact is None or (actor_type == "USER" and not authorized and not can_read_artifact(db, artifact, actor_id)):
         raise ContextError("NOT_FOUND", "artifact not found")
-    blob = db.get(ArtifactBlob, artifact.blob_id)
+    blob = db.get_one(ArtifactBlob, artifact.blob_id)
     if blob.payload_purged_at is not None:
         raise ContextError("UNAVAILABLE", "artifact payload purged")
     data = _blob_path(blob.storage_key).read_bytes()
@@ -254,7 +255,7 @@ def index_repository(db: Session, project_id: str, *, actor_type: str, actor_id:
         RepositoryIndexFile.project_id == project_id, RepositoryIndexFile.index_version == INDEX_VERSION,
         RepositoryIndexFile.superseded_at.is_(None)))}
     seen: set[str] = set()
-    summary = {"indexed": 0, "reused": 0, "excluded": 0, "superseded": 0, "chunks_created": 0, "exclusions": {}}
+    summary: dict[str, Any] = {"indexed": 0, "reused": 0, "excluded": 0, "superseded": 0, "chunks_created": 0, "exclusions": {}}
     now = utcnow()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS and not (Path(dirpath) / d).is_symlink())
@@ -344,7 +345,7 @@ def create_memory(db: Session, *, actor_type: str, actor_id: str, content: str, 
             rival.selection_status = "CONFLICTING"
             rival.conflict_status = "CONFLICTING"
             rival.conflict_reason = f"subject '{subject_key}' has disagreeing entries"
-        if disagreeing:
+        if disagreeing and project_id is not None:
             invalidate_cache(db, project_id, "MEMORY_CONFLICT")
     elif project_id:
         invalidate_cache(db, project_id, "MEMORY_CHANGED")
@@ -541,7 +542,7 @@ def build_context_packet(db: Session, req: PacketRequest) -> dict:
                                   requirement.requirement_version_id, criterion.criterion_code, body,
                                   estimate_tokens(body), "APPROVED_REQUIREMENT"))
     for memory in memories:
-        version = versions.get(memory.current_version_id)
+        version = versions.get(memory.current_version_id) if memory.current_version_id else None
         if version is None:  # legacy row without a version: no hash provenance, cannot be cited
             continue
         candidate = Candidate(MEMORY_SECTION.get(memory.memory_kind, "DECISION"), "MEMORY", memory.memory_id, version.content_hash, str(version.version_no),
@@ -583,7 +584,7 @@ def build_context_packet(db: Session, req: PacketRequest) -> dict:
     if cached is not None:
         if cached.expires_at > now and cached.source_hash_set == source_hash_set:
             cached.hit_count += 1
-            packet = db.get(ContextPacket, cached.context_packet_id)
+            packet = db.get_one(ContextPacket, cached.context_packet_id)
             run = RetrievalRun(project_id=project_id, task_id=task.task_id, actor_type=req.actor_type,
                                actor_id=req.actor_id, stage=req.stage, locality=req.locality,
                                requirement_version_id=requirement.requirement_version_id,

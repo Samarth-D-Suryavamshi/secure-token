@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import statistics
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -73,7 +74,7 @@ def score_judgement(judgement: dict, allowed_refs: set[str]) -> dict:
     refs = judgement.get("evidence_refs")
     scores = judgement.get("scores") or {}
     try:
-        confidence = float(judgement.get("confidence"))
+        confidence = float(judgement["confidence"])
         composite = sum(RUBRIC[k] * float(scores[k]) for k in RUBRIC)
     except (KeyError, TypeError, ValueError):
         return {"advisory": "INVALID", "reason": "missing rubric scores or confidence"}
@@ -132,10 +133,10 @@ def _criteria_for(db: Session, task: PlanTask, plan: ExecutionPlan) -> list[Acce
 def evaluate_plan_task(db: Session, task: PlanTask, *, actor_type: str, actor_id: str, triggered_by: str = "TASK_COMPLETION",
                        semantic: dict[str, dict] | None = None, human: dict[str, dict] | None = None,
                        complaint: str | None = None) -> PlanEvaluation:
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     if baseline_problem(db, plan):
         raise QualityError("STALE_BASELINE", "requirement/snapshot changed; evaluation refused against a stale baseline")
-    version = db.get(RequirementVersion, plan.requirement_version_id)
+    version = db.get_one(RequirementVersion, plan.requirement_version_id)
     workspace = db.get(TaskWorkspace, task.workspace_id) if task.workspace_id else None
     changes = workspace_changes(workspace) if workspace and workspace.status == "ACTIVE" else (
         db.scalar(select(MergeRecord.changed_files).where(MergeRecord.plan_task_id == task.plan_task_id)
@@ -145,18 +146,21 @@ def evaluate_plan_task(db: Session, task: PlanTask, *, actor_type: str, actor_id
     results: list[CriterionResult] = []
     for criterion in _criteria_for(db, task, plan):
         gated = criterion.criticality in GATED
-        family, evaluator, status, refs, rationale, confidence, advisory = "DETERMINISTIC", "NONE", "NOT_ASSESSED", [], \
-            "no evidence", None, None
+        family, evaluator, status = "DETERMINISTIC", "NONE", "NOT_ASSESSED"
+        refs: list[str] = []
+        rationale: str = "no evidence"
+        confidence: Any = None
+        advisory: dict | None = None
         if verification and criterion.criterion_code in covered and verification.get("operation_id"):
             refs = [f"tool_operation:{verification['operation_id']}"]
             status = "PASS" if verification.get("exit_code") == 0 else "FAIL"
             evaluator, rationale = "DETERMINISTIC", f"{verification.get('command')} exited {verification.get('exit_code')}"
-        elif (semantic or {}).get(criterion.criterion_code):
+        elif semantic is not None and semantic.get(criterion.criterion_code):
             family, evaluator = "SEMANTIC", "SEMANTIC"
             advisory = semantic[criterion.criterion_code]
-            refs = advisory.get("evidence_refs") or []
+            refs = [str(ref) for ref in advisory.get("evidence_refs") or []]
             confidence = advisory.get("confidence")
-            rationale = advisory.get("rationale") or advisory.get("reason")
+            rationale = str(advisory.get("rationale") or advisory.get("reason") or "")
             verdict = advisory.get("advisory")
             if verdict == "PASS":
                 status = "NOT_ASSESSED" if gated else "PASS"  # semantic can never pass a gated criterion
@@ -201,7 +205,7 @@ def evaluate_plan_task(db: Session, task: PlanTask, *, actor_type: str, actor_id
         overall = "PASS"
     if complaint:
         gate.append("USER_COMPLAINT_RECORDED_NOT_EVIDENCE")
-    dimensions = {
+    dimensions: dict[str, Any] = {
         "ac_pass_rate": {"pass": sum(r.status == "PASS" for r in results), "total": len(results)},
         "mandatory_critical": {"pass": sum(r.status == "PASS" for r in results if r.criticality in GATED),
                                "total": sum(r.criticality in GATED for r in results)},
@@ -238,7 +242,7 @@ def evaluate_plan_task(db: Session, task: PlanTask, *, actor_type: str, actor_id
 def lineage_root(db: Session, task: PlanTask) -> str:
     current = task
     while current.supersedes_plan_task_id:
-        current = db.get(PlanTask, current.supersedes_plan_task_id)
+        current = db.get_one(PlanTask, current.supersedes_plan_task_id)
     return current.plan_task_id
 
 
@@ -326,13 +330,13 @@ def _changes(db: Session, task: PlanTask) -> list[dict]:
 
 # ===================================================================== bounded correction
 def propose_correction(db: Session, failure: FailureEvent, *, proposed_fix: str) -> CorrectionPlan | FailureEvent:
-    task = db.get(PlanTask, failure.plan_task_id)
-    plan = db.get(ExecutionPlan, task.plan_id)
+    task = db.get_one(PlanTask, failure.plan_task_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     root = failure.lineage_root_id
     prior = db.scalar(select(func.count()).select_from(CorrectionPlan).where(CorrectionPlan.lineage_root_id == root,
-                                                                             CorrectionPlan.status != "REJECTED"))
+                                                                             CorrectionPlan.status != "REJECTED")) or 0
     same = db.scalar(select(func.count()).select_from(FailureEvent).where(FailureEvent.lineage_root_id == root,
-                                                                          FailureEvent.signature == failure.signature))
+                                                                          FailureEvent.signature == failure.signature)) or 0
     stop = None
     if failure.category in STOP_CATEGORIES:
         stop = "SECURITY_OR_INTEGRITY_BOUNDARY"
@@ -385,8 +389,8 @@ def approve_correction(db: Session, correction: CorrectionPlan, *, user_id: str,
 
 def schedule_correction(db: Session, correction: CorrectionPlan, *, actor_id: str, actor_role: str) -> CorrectionPlan:
     """The successor inherits only the *remaining* budget: corrections count toward the original task."""
-    failure = db.get(FailureEvent, correction.failure_id)
-    task = db.get(PlanTask, failure.plan_task_id)
+    failure = db.get_one(FailureEvent, correction.failure_id)
+    task = db.get_one(PlanTask, failure.plan_task_id)
     if task.state not in ("FAILED", "BLOCKED", "BUDGET_EXHAUSTED"):
         raise QualityError("INVALID_STATE", f"task is {task.state}; nothing to correct")
     successor = create_successor(db, task, actor_id=actor_id, actor_role=actor_role, budget=correction.budget)
@@ -404,7 +408,7 @@ def close_correction(db: Session, successor: PlanTask, evaluation: PlanEvaluatio
     if correction is None:
         return
     correction.status = "SUCCEEDED" if evaluation.overall_status == "PASS" else "FAILED"
-    failure = db.get(FailureEvent, correction.failure_id)
+    failure = db.get_one(FailureEvent, correction.failure_id)
     if evaluation.overall_status == "PASS":
         failure.status, failure.resolved_at = "RESOLVED", utcnow()
     db.flush()
@@ -503,7 +507,7 @@ def _strategy_stats(rows: list[tuple[BenchmarkResult, BenchmarkCase]]) -> dict:
 
 
 def benchmark_report(db: Session, suite_id: str) -> dict:
-    suite = db.get(BenchmarkSuite, suite_id)
+    suite = db.get_one(BenchmarkSuite, suite_id)
     rows = db.execute(select(BenchmarkResult, BenchmarkCase, BenchmarkRun)
                       .join(BenchmarkCase, BenchmarkCase.case_id == BenchmarkResult.case_id)
                       .join(BenchmarkRun, BenchmarkRun.run_id == BenchmarkResult.run_id)
@@ -572,8 +576,9 @@ def quality_report(db: Session, project_id: str) -> dict:
         "file_conflict_rate": metric("file_conflict_rate", "conflicting merges / merge attempts",
                                      sum(m.status == "CONFLICT" for m in merges), len(merges)),
         "evaluator_disagreements": len(disagreements),
-        "false_pass_on_critical": sum(1 for r in disagreements if r.criticality in GATED
-                                      and r.semantic_advisory.get("advisory") == "PASS" and r.status == "FAIL"),
+        "false_pass_on_critical": len([r for r in disagreements if r.criticality in GATED
+                                       and (r.semantic_advisory or {}).get("advisory") == "PASS"
+                                       and r.status == "FAIL"]),
         "evaluations": {s: sum(e.overall_status == s for e in evaluations) for s in ("PASS", "FAIL", "REVIEW",
                                                                                     "INCONCLUSIVE")},
         "failures_by_category": dict(db.execute(select(FailureEvent.category, func.count()).where(

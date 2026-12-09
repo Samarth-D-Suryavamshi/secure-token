@@ -3,12 +3,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient  # noqa: F401
-from tests.support import ActorClient
 from sqlalchemy.orm import sessionmaker
 
 from src.st_app.database import Base, get_db
 from src.st_app.main import app
 from src.st_app.models import Requirement, RequirementVersion, WorkflowExecution
+from tests.support import ActorClient
 
 
 @pytest.fixture

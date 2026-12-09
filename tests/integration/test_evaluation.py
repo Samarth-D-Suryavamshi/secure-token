@@ -3,7 +3,6 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient  # noqa: F401
-from tests.support import ActorClient
 
 from src.st_app import main
 from src.st_app.database import SessionLocal
@@ -19,6 +18,7 @@ from src.st_app.models import (
 )
 from src.st_app.providers import OllamaAdapter
 from src.st_app.services import hard_gate
+from tests.support import ActorClient
 
 client = ActorClient(main.app)
 

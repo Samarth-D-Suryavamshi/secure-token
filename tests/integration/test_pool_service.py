@@ -40,12 +40,12 @@ def test_complete_eligible_claim_auto_approves_and_settles_exactly_once(tenant_a
     assert again["state_version"] == settled["state_version"]  # idempotent: no second posting
     entries = _ledger(tenant_a, claim["claim_id"])
     detail = tenant_a.run(service.get_claim, "admin", claim["claim_id"])
-    final = [d for d in detail["decisions"] if d["kind"] == "FINAL"][0]
+    final = next(d for d in detail["decisions"] if d["kind"] == "FINAL")
     assert final["decider_type"] == "POLICY_ENGINE"
     prefix = f"pool:settle:{claim['claim_id']}:{final['decision_id']}"
     assert [e.idempotency_key for e in entries] == [f"{prefix}:claimant-credit", f"{prefix}:reserve-debit"]
     assert {e.account: (e.reserve_delta, e.credit_delta) for e in entries} == {
-        "RESERVE": (Decimal("-0.180000"), 0), "CLAIMANT_CREDIT": (Decimal("0"), 48_000)}
+        "RESERVE": (Decimal("-0.180000"), 0), "CLAIMANT_CREDIT": (Decimal(0), 48_000)}
     assert all(e.is_simulated for e in entries)
     assert tenant_a.run(service.reconcile, "auditor")["balanced"]
 
@@ -257,7 +257,7 @@ def test_reserve_ratio_above_ten_percent_needs_two_people_and_conflict_escalates
 
 
 def test_insufficient_reserve_blocks_without_partial_settlement_then_recovers():
-    tenant = make_tenant("Blocked", monthly_limit=Decimal("10"), funding=Decimal("0.1"))
+    tenant = make_tenant("Blocked", monthly_limit=Decimal(10), funding=Decimal("0.1"))
     claim = file_claim(tenant)
     assert claim["status"] == "MANUAL_REVIEW"  # reserve gate FAIL: never auto
     view = tenant.run(service.get_claim, "admin", claim["claim_id"])
@@ -267,7 +267,7 @@ def test_insufficient_reserve_blocks_without_partial_settlement_then_recovers():
     blocked = tenant.run(service.settle, "ledger", claim["claim_id"])
     assert blocked["status"] == "SETTLEMENT_BLOCKED"
     assert _ledger(tenant, claim["claim_id"]) == []  # nothing posted, no partial amount
-    tenant.run(service.replenish_reserve, "ledger", tenant.reserve_id, Decimal("5"), "top-up-1")
+    tenant.run(service.replenish_reserve, "ledger", tenant.reserve_id, Decimal(5), "top-up-1")
     assert tenant.run(service.settle, "ledger", claim["claim_id"])["status"] == "SETTLED"
     assert tenant.run(service.reconcile, "ledger")["balanced"]
 
@@ -407,10 +407,9 @@ def test_reconciliation_detects_ledger_drift_and_negative_reserve_is_impossible(
         db.commit()
     report = tenant.run(service.reconcile, "auditor")
     assert not report["balanced"] and report["drift"][0]["reserve_id"] == tenant.reserve_id
-    with tenant_scope(tenant.org_id) as db:
-        with pytest.raises(IntegrityError, match="ck_pool_reserve_non_negative"):
-            db.execute(text("UPDATE pool_reserve SET balance = -0.000001 WHERE reserve_id = :r"),
-                       {"r": tenant.reserve_id})
+    with tenant_scope(tenant.org_id) as db, pytest.raises(IntegrityError, match="ck_pool_reserve_non_negative"):
+        db.execute(text("UPDATE pool_reserve SET balance = -0.000001 WHERE reserve_id = :r"),
+                   {"r": tenant.reserve_id})
 
 
 def test_two_person_review_keeps_an_independent_senior_for_escalation():

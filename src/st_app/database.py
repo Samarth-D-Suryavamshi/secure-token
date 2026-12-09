@@ -17,8 +17,9 @@ database_url = make_url(DATABASE_URL)
 if database_url.drivername != "postgresql+psycopg":
     raise RuntimeError("DATABASE_URL must use PostgreSQL with the psycopg driver.")
 
+_url_options = database_url.query.get("options", "")
 connection_options = [
-    database_url.query.get("options", ""),
+    _url_options if isinstance(_url_options, str) else " ".join(_url_options),
     f"-c statement_timeout={int(os.getenv('DATABASE_STATEMENT_TIMEOUT_MS', '30000'))}",
 ]
 engine = create_engine(

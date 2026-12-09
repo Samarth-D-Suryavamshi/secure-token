@@ -51,7 +51,6 @@ from .models import (
     FailureInvestigation,
     ModelCall,
     ProjectSnapshot,
-    Requirement,
     RequirementVersion,
     Task,
     TokenUsageSnapshot,
@@ -215,7 +214,7 @@ def withdraw_consent(db: Session, principal: Principal, project_id: str, consent
           project_id=project_id)
     db.commit()
     for export in exports:  # provider notified after commit; revocation blocks new processing only
-        integration = db.get(CorePoolIntegration, export.integration_id)
+        integration = db.get_one(CorePoolIntegration, export.integration_id)
         send("POST", f"{integration.provider_base_url}/api/provider/v1/exports/{export.export_id}/revoke", {},
              _service_headers(integration, f"revoke-{export.export_id}"))
     return {**consent_view(consent), "revoked_exports": [e.export_id for e in exports]}
@@ -388,7 +387,7 @@ def deliver_export(db: Session, principal: Principal, project_id: str, export_id
         raise _error(404, "NOT_FOUND")
     if export.status not in ("SIGNED", "DELIVERED"):
         raise _error(409, "EXPORT_NOT_DELIVERABLE")
-    integration = db.get(CorePoolIntegration, export.integration_id)
+    integration = db.get_one(CorePoolIntegration, export.integration_id)
     envelope = {"manifest": export.payload_json["manifest"], "payload": export.payload_json["payload"],
                 "signature": export.signature}
     db.commit()  # no transaction is held across the network call

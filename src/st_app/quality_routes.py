@@ -74,7 +74,7 @@ def _evaluation_view(db: Session, e: PlanEvaluation) -> dict:
 
 def _plan_task(db: Session, task_id: str, plan_task_id: str) -> PlanTask:
     row = db.get(PlanTask, plan_task_id)
-    if row is None or db.get(ExecutionPlan, row.plan_id).task_id != task_id:
+    if row is None or db.get_one(ExecutionPlan, row.plan_id).task_id != task_id:
         raise HTTPException(404, "NOT_FOUND")
     return row
 
@@ -133,10 +133,10 @@ def approve(task_id: str, correction_id: str, principal: Principal = Depends(req
             db: Session = Depends(get_db)):
     correction = db.get(CorrectionPlan, correction_id)
     failure = db.get(FailureEvent, correction.failure_id) if correction else None
-    if failure is None or db.get(ExecutionPlan, failure.plan_id).task_id != task_id:
+    if correction is None or failure is None or db.get_one(ExecutionPlan, failure.plan_id).task_id != task_id:
         raise HTTPException(404, "NOT_FOUND")
     try:
-        approve_correction(db, correction, user_id=principal.user_id, role=principal.project_role)
+        approve_correction(db, correction, user_id=principal.user_id, role=principal.role)
     except HarnessError as error:
         db.rollback()
         _fail(error)

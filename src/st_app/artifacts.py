@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -174,7 +175,7 @@ def propose_manifest(db: Session, task_id: str, *, user_id: str) -> ArtifactDeci
     for old in db.scalars(select(ArtifactDecisionManifest).where(ArtifactDecisionManifest.task_id == task_id,
                                                                  ArtifactDecisionManifest.status != "SUPERSEDED")).all():
         old.status = "SUPERSEDED"
-    task = db.get(Task, task_id)
+    task = db.get_one(Task, task_id)
     features = extract_features(db, version)
     manifest = ArtifactDecisionManifest(project_id=task.project_id, task_id=task_id,
                                         requirement_version_id=version.requirement_version_id,
@@ -204,6 +205,8 @@ def request_artifact(db: Session, manifest_id: str, artifact_type: str, *, reaso
         raise HarnessError("INVALID_ARTIFACT", artifact_type, status=422)
     item = db.scalar(select(ArtifactDecisionItem).where(ArtifactDecisionItem.manifest_id == manifest_id,
                                                         ArtifactDecisionItem.artifact_type == artifact_type))
+    if item is None:
+        raise HarnessError("NOT_FOUND", f"{artifact_type} has no decision row", status=404)
     if item.decision == "GENERATE":
         return item
     item.decision, item.source, item.reason_code = "GENERATE", "USER", "USER_REQUESTED"
@@ -250,13 +253,13 @@ def accept_manifest(db: Session, manifest_id: str, *, user_id: str, role: str, m
 
 
 # ------------------------------------------------------------------ generation
-def _source_inputs(db: Session, artifact_type: str, version: RequirementVersion) -> tuple[dict, list[str]]:
+def _source_inputs(db: Session, artifact_type: str, version: RequirementVersion) -> tuple[dict[str, Any], list[str]]:
     """The exact contract fields an artifact type is built from (drives scoped staleness)."""
     spec = version.formal_spec_json or {}
     criteria = [{"code": c.criterion_code, "description": c.description, "criticality": c.criticality}
                 for c in _criteria(db, version)]
     base = {"description": version.description}
-    pick = {
+    table: dict[str, dict[str, Any]] = {
         "PRD": {**base, "functional_requirements": spec.get("functional_requirements"), "actors": spec.get("actors"),
                 "scope": spec.get("scope"), "non_goals": spec.get("non_goals"), "criteria": criteria},
         "UX_JOURNEY": {**base, "actors": spec.get("actors"), "workflows": spec.get("workflows")},
@@ -270,7 +273,8 @@ def _source_inputs(db: Session, artifact_type: str, version: RequirementVersion)
         "TEST_PLAN": {"criteria": criteria},
         "RUNBOOK": {**base, "operations": spec.get("operations")},
         "DOCUMENT_BRIEF": {**base},
-    }[artifact_type]
+    }
+    pick = table[artifact_type]
     return pick, [c["code"] for c in criteria if artifact_type in ("PRD", "SECURITY_DECISION", "API_CONTRACT",
                                                                    "TEST_PLAN")]
 
@@ -318,7 +322,7 @@ def generate_artifact(db: Session, item: ArtifactDecisionItem, *, user_id: str, 
                       supersedes: GeneratedArtifact | None = None) -> GeneratedArtifact:
     from .snapshots import current_pre_snapshot
 
-    manifest = db.get(ArtifactDecisionManifest, item.manifest_id)
+    manifest = db.get_one(ArtifactDecisionManifest, item.manifest_id)
     if manifest.status != "ACCEPTED":
         raise HarnessError("MANIFEST_NOT_ACCEPTED", "generate only after the selection manifest is accepted")
     if item.decision != "GENERATE":
@@ -337,7 +341,7 @@ def generate_artifact(db: Session, item: ArtifactDecisionItem, *, user_id: str, 
         raise HarnessError("STALE_ARTIFACT", "a live artifact is stale; regenerate it explicitly")
     inputs, refs = _source_inputs(db, item.artifact_type, version)
     snapshot = current_pre_snapshot(db, manifest.task_id)
-    requirement = db.get(Requirement, version.requirement_id)
+    requirement = db.get_one(Requirement, version.requirement_id)
     unresolved_findings = [f.description for f in db.scalars(select(RequirementFinding).where(
         RequirementFinding.requirement_version_id == version.requirement_version_id,
         RequirementFinding.resolved.is_(False))).all()]

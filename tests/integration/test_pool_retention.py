@@ -21,9 +21,8 @@ def test_purge_waits_for_90_days_after_closure_and_keeps_tombstone():
     tenant = make_tenant("Retention")
     claim = file_claim(tenant, payload_for(tenant, **{"failure.category": "USER_CANCELLED"}))  # closed at once
     evidence = _evidence(tenant, claim["export_id"])
-    with tenant_scope(tenant.org_id) as db:
-        with pytest.raises(PoolError) as exc:
-            workers.purge_evidence(db, tenant.actor("admin"), evidence.evidence_id)
+    with tenant_scope(tenant.org_id) as db, pytest.raises(PoolError) as exc:
+        workers.purge_evidence(db, tenant.actor("admin"), evidence.evidence_id)
     assert exc.value.code == "RETENTION_NOT_DUE"
     workers.run_retention(now=utcnow() + timedelta(days=89))
     assert _evidence(tenant, claim["export_id"]).retention_state == "RETAINED"

@@ -84,7 +84,8 @@ class RunTestsArgs(ToolArguments):
     timeout_seconds: int = Field(default=300, ge=1, le=900)
 
 
-ARGUMENT_TYPES = {
+# Values differ per tool; dispatch below reads the tool-specific fields (pydantic validates them at runtime).
+ARGUMENT_TYPES: dict[str, Any] = {
     "read_file": ReadFileArgs,
     "list_directory": ListDirectoryArgs,
     "search_code": SearchCodeArgs,

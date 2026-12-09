@@ -69,7 +69,7 @@ def _task_reader(principal: Principal, task: Task) -> None:
 @router.get("/api/v1/tasks/{task_id}/usage")
 def task_usage(task_id: str, principal: Principal = Depends(require_project_role(*ALL_ROLES)),
                db: Session = Depends(get_db)):
-    task = db.get(Task, task_id)
+    task = db.get_one(Task, task_id)
     _task_reader(principal, task)
     report = usage_report(db, task.project_id, task_ids={task_id})
     rows = db.execute(select(ModelCall, TokenUsageSnapshot)
@@ -82,7 +82,7 @@ def task_usage(task_id: str, principal: Principal = Depends(require_project_role
 @router.get("/api/v1/tasks/{task_id}/route-decisions")
 def task_route_decisions(task_id: str, principal: Principal = Depends(require_project_role(*ALL_ROLES)),
                          db: Session = Depends(get_db)):
-    task = db.get(Task, task_id)
+    task = db.get_one(Task, task_id)  # route guard already resolved task_id to a project the caller belongs to
     _task_reader(principal, task)
     rows = db.scalars(select(RouteDecision).where(RouteDecision.task_id == task_id)
                       .order_by(RouteDecision.created_at)).all()

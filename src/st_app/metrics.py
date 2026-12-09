@@ -63,7 +63,7 @@ def usage_report(db: Session, project_id: str, *, task_ids: set[str] | None = No
     accepted = [t for t in attempted if t.final_outcome == "PASS"]
     accepted_ids = {t.task_id for t in accepted}
 
-    totals = {"CENTRAL": defaultdict(int), "LOCAL": defaultdict(int)}
+    totals: dict[str, defaultdict[str, int]] = {"CENTRAL": defaultdict(int), "LOCAL": defaultdict(int)}
     by_stage: dict = defaultdict(lambda: defaultdict(int))
     by_model: dict = defaultdict(lambda: defaultdict(int))
     by_agent: dict = defaultdict(lambda: defaultdict(int))
@@ -87,10 +87,13 @@ def usage_report(db: Session, project_id: str, *, task_ids: set[str] | None = No
             if usage is not None and usage.estimated_input_tokens is not None:
                 bucket["estimated_input_tokens"] += usage.estimated_input_tokens
             continue
-        consumed = usage.input_tokens + usage.output_tokens
+        if usage is None:  # unreachable: known implies a usage row; keeps the type narrow
+            continue
+        input_tokens, output_tokens = usage.input_tokens or 0, usage.output_tokens or 0
+        consumed = input_tokens + output_tokens
         bucket["reported_calls"] += 1
-        bucket["input_tokens"] += usage.input_tokens
-        bucket["output_tokens"] += usage.output_tokens
+        bucket["input_tokens"] += input_tokens
+        bucket["output_tokens"] += output_tokens
         bucket["cached_input_tokens"] += usage.cached_input_tokens or 0
         bucket["reasoning_tokens"] += usage.reasoning_tokens or 0
         bucket["total_tokens"] += consumed
@@ -116,7 +119,7 @@ def usage_report(db: Session, project_id: str, *, task_ids: set[str] | None = No
                           .order_by(EvaluationRun.created_at)).all()
         latest = {}
         for run in runs:
-            latest[db.get(WorkflowExecution, run.execution_id).task_id] = run.evaluation_run_id
+            latest[db.get_one(WorkflowExecution, run.execution_id).task_id] = run.evaluation_run_id
         accepted_acs = sum(1 for _ in db.scalars(select(CriterionEvaluation).where(
             CriterionEvaluation.evaluation_run_id.in_(latest.values()),
             CriterionEvaluation.result_status == "PASS")).all())

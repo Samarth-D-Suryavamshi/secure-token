@@ -15,30 +15,20 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from importlib import import_module
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from pydantic import ValidationError
-
-from .database import get_db, verify_migrations
-from .evaluation import evaluate_execution
-from .insurance import MODEL as INSURANCE_LLM_MODEL
-from .insurance import apply_advisory_gates, evaluate_with_ollama
-from .context_routes import router as context_router
-from .snapshots import manifest_hash as snapshot_manifest_hash
-from .harness_routes import router as harness_router
-from .quality_routes import router as quality_router
-from .snapshot_routes import router as snapshot_router
-from .review_routes import router as review_router
 from .artifact_routes import router as artifact_router
-from .telemetry_routes import router as telemetry_router
+from .context_routes import router as context_router
 from .core_llm import (
     ModelContext,
     generate_project_documents_with_ollama,
@@ -47,11 +37,30 @@ from .core_llm import (
     task_evaluator,
     understand_requirement_with_ollama,
 )
+from .database import get_db, verify_migrations
+from .evaluation import evaluate_execution
+from .harness_routes import router as harness_router
+from .insurance import MODEL as INSURANCE_LLM_MODEL
+from .insurance import apply_advisory_gates, evaluate_with_ollama
+from .quality_routes import router as quality_router
+from .review_routes import router as review_router
+from .snapshot_routes import router as snapshot_router
+from .snapshots import manifest_hash as snapshot_manifest_hash
+from .telemetry_routes import router as telemetry_router
 
 
 async def evaluate_task_with_ollama(requirement, manifest, tool_evidence, *, ctx: ModelContext):
     """Advisory, metered task evaluator (replaceable in tests)."""
     return await task_evaluator(ctx)(requirement, manifest, tool_evidence)
+from .authz import (
+    Principal,
+    current_principal,
+    enforce_core_access,
+    visible_project_ids,
+)
+from .core_pool import router as core_pool_router
+from .identity import IdentityError, add_owner_membership
+from .identity_routes import router as identity_router
 from .models import (
     AcceptanceCriterion,
     Calculation,
@@ -99,6 +108,8 @@ from .models import (
     WalletLedgerEntry,
     WorkflowExecution,
 )
+from .pool.auth import PoolError
+from .pool.routes import router as pool_router
 from .repo_analysis import RepoAnalysisError, analyze_repository
 from .review_service import ReviewGenerationError, generate_qwen_review
 from .schemas import (
@@ -155,12 +166,6 @@ from .services import (
     snapshot_directory,
 )
 from .tools import TOOL_REGISTRY, execute_tool
-from .authz import Principal, current_principal, enforce_core_access, visible_project_ids
-from .identity import IdentityError, add_owner_membership
-from .identity_routes import router as identity_router
-from .pool.auth import PoolError
-from .pool.routes import router as pool_router
-from .core_pool import router as core_pool_router
 
 
 @asynccontextmanager
@@ -176,6 +181,12 @@ app = FastAPI(
 @app.exception_handler(HTTPException)
 async def http_exception_handler(_request: Request, exc: HTTPException):
     return JSONResponse({"detail": f"Error:{exc.detail}"}, status_code=exc.status_code)
+
+
+@app.exception_handler(NoResultFound)
+async def not_found_handler(_request: Request, _exc: NoResultFound):
+    # Session.get_one() on an id that does not exist (or is not visible under RLS): never a 500
+    return JSONResponse({"detail": "Error:NOT_FOUND", "code": "NOT_FOUND"}, status_code=404)
 
 
 @app.exception_handler(IdentityError)
@@ -526,7 +537,7 @@ def _repository_analysis_context(project: Project, source: RequirementSourceSnap
                         continue
                     document_xml = ET.fromstring(archive.read(document_info))
                 content = " ".join(node.text or "" for node in document_xml.iter() if node.tag.endswith("}t"))
-            except Exception:
+            except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError, OSError):
                 skip(relative, "document could not be parsed")
                 continue
         elif suffix == ".pdf":
@@ -534,10 +545,14 @@ def _repository_analysis_context(project: Project, source: RequirementSourceSnap
                 # pypdf is an optional runtime dependency; import it dynamically so
                 # type checking does not require the optional package to be installed.
                 pdf_module = import_module("pypdf")
+            except ImportError:
+                skip(relative, "PDF parser unavailable")
+                continue
+            try:
                 reader = pdf_module.PdfReader(io.BytesIO(content_bytes))
                 content = "\n".join(page.extract_text() or "" for page in reader.pages[:12])
-            except Exception:
-                skip(relative, "PDF parser unavailable or document could not be parsed")
+            except (pdf_module.errors.PyPdfError, ValueError, KeyError, TypeError, OSError):
+                skip(relative, "document could not be parsed")
                 continue
         elif suffix in {".png", ".jpg", ".jpeg", ".webp", ".svg"}:
             if image_count >= 8:
@@ -652,14 +667,15 @@ async def _web_recommendation_sources(raw_input: str) -> tuple[list[dict[str, st
         return [], "NOT_CONFIGURED"
     # Send a short keyword phrase only; never send the raw task or repository content.
     safe_text = re.sub(r"(?i)(?:api[_ -]?key|password|secret|private[_ -]?key|access[_ -]?token|bearer)\s*[:= ]+\S+", " ", raw_input)
-    safe_text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Za-z]:\\[^\s]+|https?://\S+|(?<!\w)/(?:[^\s/]+/)+[^\s]*|\b[0-9a-f]{8}-[0-9a-f-]{27,}\b|\b[a-f0-9]{32,}\b", " ", safe_text, flags=re.I)
+    safe_text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Za-z]:\\[^\s]+|https?://\S+|(?<!\w)/(?:[^\s/]+/)+[^\s]*|\b[0-9a-f]{8}-[0-9a-f-]{27,}\b|\b[a-f0-9]{32,}\b", " ", safe_text, flags=re.IGNORECASE)
     terms = re.findall(r"[A-Za-z][A-Za-z0-9+#.-]{2,}", safe_text.lower())
     stop = {"the", "and", "for", "with", "from", "that", "this", "should", "must", "build", "create", "user", "users", "project"}
     phrase = " ".join(list(dict.fromkeys(term for term in terms if term not in stop))[:18])[:160]
     if not phrase:
         return [], "NO_SEARCH_TERMS"
+    import httpx
+
     try:
-        import httpx
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post("https://api.tavily.com/search", json={
                 "api_key": api_key, "query": phrase, "search_depth": "basic", "max_results": 5,
@@ -671,7 +687,7 @@ async def _web_recommendation_sources(raw_input: str) -> tuple[list[dict[str, st
                   "published_date": str(row.get("published_date") or "")}
                  for i, row in enumerate(results, 1)
                  if isinstance(row.get("url"), str) and urlsplit(row["url"]).scheme == "https"], "AVAILABLE")
-    except Exception:
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
         return [], "FAILED"
 
 
@@ -740,7 +756,7 @@ async def create_requirements_review_revision(review_id: str, payload: Requireme
     parent = db.get(RequirementsReview, review_id)
     if not parent:
         raise HTTPException(404, "requirements review not found")
-    task = db.get(Task, parent.task_id)
+    task = db.get_one(Task, parent.task_id)
     project = db.get(Project, task.project_id) if task else None
     if not project or project.owner_user_id != payload.actor_user_id:
         raise HTTPException(403, "actor does not own this task")
@@ -785,7 +801,7 @@ def accept_requirements_review(review_id: str, payload: RequirementsAcceptanceRe
     review = db.get(RequirementsReview, review_id)
     if not review:
         raise HTTPException(404, "requirements review not found")
-    task = db.get(Task, review.task_id)
+    task = db.get_one(Task, review.task_id)
     project = db.get(Project, task.project_id) if task else None
     if not project or task.user_id != payload.accepted_by or project.owner_user_id != payload.accepted_by:
         raise HTTPException(403, "actor does not own this task")
@@ -843,7 +859,7 @@ async def generate_accepted_project_documents(review_id: str, actor_user_id: str
     review = db.get(RequirementsReview, review_id)
     if not review or review.state != "ACCEPTED":
         raise HTTPException(409, "accept the requirements review before generating project documents")
-    task = db.get(Task, review.task_id)
+    task = db.get_one(Task, review.task_id)
     project = db.get(Project, task.project_id) if task else None
     if not project or project.owner_user_id != actor_user_id:
         raise HTTPException(403, "actor does not own this task")
@@ -1101,9 +1117,9 @@ def add_clarification_question(
     actor = db.get(UserAccount, payload.actor_user_id)
     if not actor:
         raise HTTPException(404, "clarifying user not found")
-    requirement = db.get(Requirement, version.requirement_id)
-    task = db.get(Task, requirement.task_id)
-    project = db.get(Project, task.project_id)
+    requirement = db.get_one(Requirement, version.requirement_id)
+    task = db.get_one(Task, requirement.task_id)
+    project = db.get_one(Project, task.project_id)
     if project.owner_user_id != payload.actor_user_id:
         raise HTTPException(403, "clarifying user does not own the task project")
     if version.approval_state == "APPROVED":
@@ -1146,7 +1162,7 @@ def answer_clarification_question(
     user = db.get(UserAccount, payload.answered_by)
     if not user:
         raise HTTPException(404, "answering user not found")
-    version = db.get(RequirementVersion, question.requirement_version_id)
+    version = db.get_one(RequirementVersion, question.requirement_version_id)
     require_version_owner(db, version, payload.answered_by, "answering user")
     if version.approval_state == "APPROVED":
         raise HTTPException(409, "approved requirement versions are immutable")
@@ -1266,9 +1282,9 @@ def create_successor_version(
         raise HTTPException(404, "actor user not found")
     if source.approval_state not in {"APPROVED", "REJECTED", "PENDING"}:
         raise HTTPException(409, "invalid source approval state")
-    requirement = db.get(Requirement, source.requirement_id)
-    task = db.get(Task, requirement.task_id)
-    project = db.get(Project, task.project_id)
+    requirement = db.get_one(Requirement, source.requirement_id)
+    task = db.get_one(Task, requirement.task_id)
+    project = db.get_one(Project, task.project_id)
     if project.owner_user_id != payload.actor_user_id:
         raise HTTPException(403, "actor does not own the task project")
     previous_versions = db.scalars(
@@ -1326,9 +1342,9 @@ def approve_requirement(version_id: str, payload: ApprovalRequest, db: Session =
     approver = db.get(UserAccount, payload.approved_by)
     if not approver:
         raise HTTPException(404, "approving user not found")
-    requirement = db.get(Requirement, version.requirement_id)
-    task = db.get(Task, requirement.task_id)
-    project = db.get(Project, task.project_id)
+    requirement = db.get_one(Requirement, version.requirement_id)
+    task = db.get_one(Task, requirement.task_id)
+    project = db.get_one(Project, task.project_id)
     if project.owner_user_id != payload.approved_by:
         raise HTTPException(403, "approver does not own the task project")
     if version.readiness_state != "R2":
@@ -1340,8 +1356,8 @@ def approve_requirement(version_id: str, payload: ApprovalRequest, db: Session =
     version.approval_state = "APPROVED"
     version.approved_by_user_id = payload.approved_by
     version.approved_at = datetime.now(UTC)
-    requirement = db.get(Requirement, version.requirement_id)
-    task = db.get(Task, requirement.task_id)
+    requirement = db.get_one(Requirement, version.requirement_id)
+    task = db.get_one(Task, requirement.task_id)
     task.state = "READY_FOR_EXECUTION"
     db.commit()
     db.refresh(version)
@@ -1450,7 +1466,7 @@ def _automatic_task_evaluation(db: Session, task_id: str, pre_snapshot_id: str) 
     try:
         # A savepoint keeps the snapshot and manifest if evaluation itself fails.
         with db.begin_nested():
-            ctx = ModelContext(project_id=db.get(Task, task_id).project_id, task_id=task_id,
+            ctx = ModelContext(project_id=db.get_one(Task, task_id).project_id, task_id=task_id,
                                execution_id=execution.execution_id)
             return evaluate_execution(db, execution,
                                       model_evaluator=functools.partial(evaluate_task_with_ollama, ctx=ctx))
@@ -1658,7 +1674,7 @@ def reconstruct_task_context(task_id: str, db: Session = Depends(get_db)):
     if not task:
         raise HTTPException(404, "task not found")
     assert task is not None
-    project = db.get(Project, task.project_id)
+    project = db.get_one(Project, task.project_id)
     snapshots = db.scalars(
         select(ProjectSnapshot).where(ProjectSnapshot.task_id == task_id).order_by(ProjectSnapshot.captured_at.asc())
     ).all()
@@ -1726,7 +1742,7 @@ def evaluate(payload: EvaluationRequest, db: Session = Depends(get_db)):
             raise HTTPException(404, "criterion not found")
         if criterion.requirement_version_id != requirement_version.requirement_version_id:
             raise HTTPException(409, "criterion does not belong to the approved requirement version")
-    result = evaluate_execution(db, execution, submitted=payload.results)
+    result = evaluate_execution(db, execution, submitted=dict(payload.results))
     db.commit()
     return result
 
@@ -1770,7 +1786,7 @@ def create_claim(payload: ClaimCreate, response: Response, db: Session = Depends
         task_time = task_time.replace(tzinfo=UTC)
     if datetime.now(UTC) > task_time + timedelta(hours=claim_window_hours):
         raise HTTPException(409, "the policy claim window has expired")
-    project = db.get(Project, task.project_id)
+    project = db.get_one(Project, task.project_id)
     if project.owner_user_id != payload.user_id:
         raise HTTPException(403, "claimant does not own the task project")
     requirement = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
@@ -1942,7 +1958,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
     # Re-running the advisory would overwrite a reviewer or settlement decision.
     if claim.status in {"APPROVED_PENDING_SETTLEMENT", "REJECTED", "APPEAL_PENDING", "SETTLED"}:
         raise HTTPException(409, "a decided or settled claim cannot be re-evaluated")
-    task = db.get(Task, claim.task_id)
+    task = db.get_one(Task, claim.task_id)
     evidence_req = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
     evidence_version = None
     if evidence_req:
@@ -1959,7 +1975,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
         raise HTTPException(409, "claim evidence no longer matches the Core task record")
     req = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
     approved_req = None
-    criteria = []
+    criteria: list[AcceptanceCriterion] = []
     if req:
         approved_req = db.scalars(select(RequirementVersion).where(
             RequirementVersion.requirement_id == req.requirement_id,
@@ -1967,9 +1983,9 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
             RequirementVersion.readiness_state == "R2",
         ).order_by(RequirementVersion.version_no.desc())).first()
         if approved_req:
-            criteria = db.scalars(select(AcceptanceCriterion).where(
+            criteria = list(db.scalars(select(AcceptanceCriterion).where(
                 AcceptanceCriterion.requirement_version_id == approved_req.requirement_version_id
-            )).all()
+            )).all())
     executions = db.scalars(select(WorkflowExecution).where(WorkflowExecution.task_id == task.task_id)).all()
     execution_ids = [item.execution_id for item in executions]
     calls = db.scalars(select(ModelCall).where(ModelCall.execution_id.in_(execution_ids))).all() if execution_ids else []
@@ -1980,7 +1996,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
         ClaimInteraction.claim_id == claim.claim_id,
         ClaimInteraction.action == "CLAIM_SUBMITTED",
     ).order_by(ClaimInteraction.occurred_at.asc())).first()
-    usage_counts = {}
+    usage_counts: dict[str, int] = {}
     for usage in usages:
         usage_counts[usage.model_call_id] = usage_counts.get(usage.model_call_id, 0) + 1
     verified = [u for u in usages if usage_counts[u.model_call_id] == 1
@@ -2022,7 +2038,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
     usage_verified = False
     attributed_usage = []
     result = None
-    llm_usage = {}
+    llm_usage: dict[str, Any] = {}
     error_message = None
     try:
         result, llm_usage = await evaluate_with_ollama(
@@ -2068,7 +2084,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
         if status in {"APPROVED_PENDING_SETTLEMENT", "REJECTED"}:
             status, reason = "MANUAL_REVIEW", "Core output artifact content is not available for independent review."
         # A reserve calculation needs active, simulated, server-maintained model prices.
-        calculated_lines = []
+        calculated_lines: list[tuple[Any, ...]] = []
         total = Decimal(0)
         schedules_used = set()
         can_calculate = (
@@ -2105,7 +2121,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
                     status, reason = "MANUAL_REVIEW", f"No active simulated price is configured for {model_call.provider_id}/{model_call.model_id}."
                     calculated_lines = []
                     break
-                factor = Decimal("0.5") if claim.reason == "PARTIAL_FAILURE" else Decimal("1")
+                factor = Decimal("0.5") if claim.reason == "PARTIAL_FAILURE" else Decimal(1)
                 eligible_input = int(Decimal(usage.input_tokens or 0) * factor)
                 eligible_output = int(Decimal(usage.output_tokens or 0) * factor)
                 amount = ((Decimal(eligible_input + eligible_output) * rate.rate_per_million / Decimal(1_000_000))
@@ -2116,7 +2132,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
         if can_calculate and calculated_lines and total > 0:
             policy = db.scalars(select(PolicyVersion).where(PolicyVersion.policy_name == claim.policy_id)
                                 .order_by(PolicyVersion.version_no.desc())).first()
-            expected_factor = str(Decimal("0.5") if claim.reason == "PARTIAL_FAILURE" else Decimal("1"))
+            expected_factor = str(Decimal("0.5") if claim.reason == "PARTIAL_FAILURE" else Decimal(1))
             expected_appeal_hours = int(os.getenv("INSURANCE_APPEAL_WINDOW_HOURS", "72"))
             if policy and (policy.config_json.get("coverage_limit") != str(claim.coverage_limit)
                            or policy.config_json.get("deductible") != str(claim.deductible)
@@ -2128,7 +2144,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
                 policy = PolicyVersion(policy_name=claim.policy_id, version_no=1,
                                        config_json={"coverage_limit": str(claim.coverage_limit),
                                                     "deductible": str(claim.deductible),
-                                                    "compensation_factor": str(Decimal("0.5") if claim.reason == "PARTIAL_FAILURE" else Decimal("1")),
+                                                    "compensation_factor": str(Decimal("0.5") if claim.reason == "PARTIAL_FAILURE" else Decimal(1)),
                                                     "appeal_window_hours": int(os.getenv("INSURANCE_APPEAL_WINDOW_HOURS", "72")),
                                                     "source": "simulated_prototype_policy"}, is_simulated=True)
                 if versions:
@@ -2170,7 +2186,7 @@ async def evaluate_claim(claim_id: str, db: Session = Depends(get_db)):
             confidence=result.get("confidence"),
             output_json=result,
         )
-    except Exception as exc:
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:  # schema/evidence, gateway, transport
         llm_usage = getattr(exc, "usage", llm_usage)
         error_message = f"Insurance evaluator unavailable or invalid: {type(exc).__name__}: {exc}"
         claim.status = "MANUAL_REVIEW"
@@ -2310,94 +2326,10 @@ def list_insurance_policies(db: Session = Depends(get_db)):
 
 @app.post("/api/insurance/seed", response_model=InsuranceSeedOut)
 def seed_insurance_data(payload: InsuranceSeedRequest, db: Session = Depends(get_db)):
-    """Seed a complete insurance-ready dataset: user, authorized project, task,
-    approved R2 requirement version, PRE snapshot, insurance pool, default policy.
-    Returns the evidence hash required to submit a claim for the seeded task."""
-    user = db.scalar(select(UserAccount).where(UserAccount.display_name == payload.display_name))
-    if not user:
-        user = UserAccount(display_name=payload.display_name, role="USER")
-        db.add(user)
-        db.flush()
-
-    project = db.scalar(select(Project).where(Project.name == payload.project_name,
-                                              Project.owner_user_id == user.user_id))
-    if not project:
-        project = Project(owner_user_id=user.user_id, name=payload.project_name,
-                          repository_path="/workspace/seeded-insurance-repo", is_authorized=True)
-        db.add(project)
-        db.flush()
-
-    task = db.scalar(select(Task).where(Task.project_id == project.project_id,
-                                        Task.user_id == user.user_id,
-                                        Task.raw_request == payload.raw_request))
-    if not task:
-        task = Task(project_id=project.project_id, user_id=user.user_id,
-                    raw_request=payload.raw_request, state="CREATED")
-        db.add(task)
-        db.flush()
-
-    requirement = db.scalar(select(Requirement).where(Requirement.task_id == task.task_id))
-    if not requirement:
-        requirement = Requirement(task_id=task.task_id, title="Seeded Insurance Requirement",
-                                  description=payload.raw_request, formal_spec_json={})
-        db.add(requirement)
-        db.flush()
-
-    req_hash = canonical_requirement_hash({"title": requirement.title, "description": requirement.description,
-                                           "formal_spec": requirement.formal_spec_json})
-    req_version = db.scalars(select(RequirementVersion).where(
-        RequirementVersion.requirement_id == requirement.requirement_id,
-        RequirementVersion.version_no == 1,
-    )).first()
-    if not req_version:
-        req_version = RequirementVersion(
-            requirement_id=requirement.requirement_id, version_no=1,
-            readiness_state="R2", approval_state="APPROVED",
-            description=requirement.description, formal_spec_json=requirement.formal_spec_json,
-            requirement_hash=req_hash, approved_at=datetime.now(UTC), approved_by_user_id=user.user_id,
-        )
-        db.add(req_version)
-        db.flush()
-
-    snapshot = db.scalars(select(ProjectSnapshot).where(
-        ProjectSnapshot.task_id == task.task_id,
-        ProjectSnapshot.snapshot_kind == "PRE",
-    )).first()
-    if not snapshot:
-        snapshot = ProjectSnapshot(
-            task_id=task.task_id, snapshot_kind="PRE",
-            snapshot_hash=sha256_bytes(b"seeded-insurance-pre-snapshot"),
-            manifest_json={"seeded": True},
-        )
-        db.add(snapshot)
-        db.flush()
-
-    evidence_hash = core_evidence_hash(task, req_version, snapshot)
-
-    ensure_default_policy(db)
-    pool = db.scalar(select(InsurancePool))
-    if not pool:
-        pool = InsurancePool(name="Mock ST Pool", balance=Decimal(100000), is_simulated=True)
-        db.add(pool)
-        db.flush()
-        db.add(PoolLedgerEntry(
-            pool_id=pool.pool_id, claim_id=None, entry_type="FUNDING",
-            amount=Decimal(100000), idempotency_key="seed-mock-st-pool-v1", is_simulated=True,
-        ))
-
-    wallet = db.scalar(select(Wallet).where(Wallet.user_id == user.user_id))
-    if not wallet:
-        wallet = Wallet(user_id=user.user_id, balance=Decimal(0), is_simulated=True)
-        db.add(wallet)
-
-    db.commit()
-    return InsuranceSeedOut(
-        user_id=user.user_id, project_id=project.project_id, task_id=task.task_id,
-        requirement_id=requirement.requirement_id,
-        requirement_version_id=req_version.requirement_version_id,
-        snapshot_id=snapshot.project_snapshot_id, evidence_hash=evidence_hash,
-        claim_ready=True,
-    )
+    """Retired with the legacy in-Core claim engine (D-POOL-07): authz middleware answers 410 first.
+    The former body built an unapproved requirement from fields Requirement does not have and could never
+    succeed; seeding now goes through the provider bootstrap (`python -m src.st_app.bootstrap`)."""
+    raise HTTPException(410, "RETIRED: use the provider Pool API and bootstrap seeding")
 
 
 @app.get("/api/tasks/{task_id}/evidence-hash")
@@ -2519,7 +2451,7 @@ def require_verified_claim_calculation(db: Session, claim: Claim) -> Calculation
 def list_insurance_pricing(db: Session = Depends(get_db)):
     rates = db.scalars(select(PricingRate).order_by(PricingRate.rate_id)).all()
     return [{"rate_id": rate.rate_id, "schedule_id": rate.schedule_id,
-             "schedule_name": (db.get(PricingSchedule, rate.schedule_id).schedule_name
+             "schedule_name": (db.get_one(PricingSchedule, rate.schedule_id).schedule_name
                                if db.get(PricingSchedule, rate.schedule_id) else None),
              "provider_id": rate.provider_id, "model_id": rate.model_id,
              "rate_per_million": str(rate.rate_per_million), "simulated": rate.is_simulated}
@@ -2607,7 +2539,7 @@ def decide_investigation(investigation_id: str, payload: InvestigationDecision,
         return {"investigation_id": investigation_id, "status": "OPEN", "reason": payload.reason}
     if payload.decision == "APPROVE":
         require_verified_claim_calculation(db, claim)
-        task = db.get(Task, claim.task_id)
+        task = db.get_one(Task, claim.task_id)
         requirement = db.scalars(select(Requirement).where(Requirement.task_id == task.task_id)).first()
         if requirement is None:
             raise HTTPException(409, "claim has no linked requirement record")

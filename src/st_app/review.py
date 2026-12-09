@@ -49,7 +49,7 @@ def _canonical(value) -> str:
 def plan_task_hash(db: Session, task: PlanTask) -> str:
     if not task.workspace_id:
         return _canonical({"plan_task_id": task.plan_task_id, "row_version": task.row_version, "read_only": True})
-    changes = workspace_changes(db.get(TaskWorkspace, task.workspace_id))
+    changes = workspace_changes(db.get_one(TaskWorkspace, task.workspace_id))
     return _canonical([{k: c[k] for k in ("path", "before", "after")} for c in changes])
 
 
@@ -58,7 +58,7 @@ def resolve_object(db: Session, task_id: str, object_type: str, object_id: str) 
     if object_type == "REQUIREMENT":
         version = db.get(RequirementVersion, object_id)
         requirement = db.get(Requirement, version.requirement_id) if version else None
-        if requirement is None or requirement.task_id != task_id:
+        if version is None or requirement is None or requirement.task_id != task_id:
             raise HarnessError("NOT_FOUND", "requirement version not found", status=404)
         return _project_of(db, task_id), version.requirement_hash or _canonical(object_id)
     if object_type == "SNAPSHOT":
@@ -68,7 +68,7 @@ def resolve_object(db: Session, task_id: str, object_type: str, object_id: str) 
         return _project_of(db, task_id), snapshot.snapshot_hash
     if object_type == "PLAN_TASK":
         task = db.get(PlanTask, object_id)
-        if task is None or db.get(ExecutionPlan, task.plan_id).task_id != task_id:
+        if task is None or db.get_one(ExecutionPlan, task.plan_id).task_id != task_id:
             raise HarnessError("NOT_FOUND", "plan task not found", status=404)
         return task.project_id, plan_task_hash(db, task)
     if object_type == "ARTIFACT_DECISION":
@@ -85,7 +85,7 @@ def resolve_object(db: Session, task_id: str, object_type: str, object_id: str) 
 def _project_of(db: Session, task_id: str) -> str:
     from .models import Task
 
-    return db.get(Task, task_id).project_id
+    return db.get_one(Task, task_id).project_id
 
 
 def decisions_for(db: Session, object_type: str, object_id: str) -> list[ReviewDecision]:
@@ -125,7 +125,7 @@ def decide(db: Session, *, task_id: str, object_type: str, object_id: str, objec
     if object_hash != current:
         raise HarnessError("HASH_MISMATCH", "the displayed version is no longer current; refresh and review again")
     if (object_type == "PLAN_TASK" and decision in ("ACCEPT", "WAIVE")
-            and actor_user_id in task_authors(db, db.get(PlanTask, object_id))):
+            and actor_user_id in task_authors(db, db.get_one(PlanTask, object_id))):
         raise HarnessError("SELF_REVIEW_FORBIDDEN", "authors cannot accept or waive their own work", status=403)
     if decision == "WAIVE":
         if actor_role not in ("OWNER", "ADMIN"):
@@ -146,7 +146,7 @@ def decide(db: Session, *, task_id: str, object_type: str, object_id: str, objec
         raise HarnessError("STALE_REVIEW_STATE", f"another decision was recorded first (sequence {len(rows)})")
     outcome: dict = {}
     if object_type == "PLAN_TASK" and decision in ("ACCEPT", "REJECT"):  # same transaction: all or nothing
-        outcome = review_and_merge(db, db.get(PlanTask, object_id), reviewer_type="USER", reviewer_id=actor_user_id,
+        outcome = review_and_merge(db, db.get_one(PlanTask, object_id), reviewer_type="USER", reviewer_id=actor_user_id,
                                    approve=decision == "ACCEPT", notes=reason, reviewer_role=actor_role)
     row = ReviewDecision(project_id=project_id, task_id=task_id, object_type=object_type, object_id=object_id,
                          object_hash=current, sequence_no=len(rows) + 1, decision=decision, item_code=item_code,
@@ -165,8 +165,8 @@ def decide(db: Session, *, task_id: str, object_type: str, object_id: str, objec
 def _is_gated_criterion(db: Session, plan_task_id: str, item_code: str) -> bool:
     from .models import AcceptanceCriterion
 
-    task = db.get(PlanTask, plan_task_id)
-    plan = db.get(ExecutionPlan, task.plan_id)
+    task = db.get_one(PlanTask, plan_task_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     criticality = db.scalar(select(AcceptanceCriterion.criticality).where(
         AcceptanceCriterion.requirement_version_id == plan.requirement_version_id,
         AcceptanceCriterion.criterion_code == item_code))
@@ -204,14 +204,14 @@ def plan_task_review_packet(db: Session, task: PlanTask) -> dict:
     """What changed, why, evidence, mapping to actor/task/requirement/AC (or UNMAPPED), usage and decisions."""
     from .harness import latest_verification
 
-    plan = db.get(ExecutionPlan, task.plan_id)
+    plan = db.get_one(ExecutionPlan, task.plan_id)
     current = plan_task_hash(db, task)
     changes = []
     if task.workspace_id:
-        workspace = db.get(TaskWorkspace, task.workspace_id)
+        workspace = db.get_one(TaskWorkspace, task.workspace_id)
         from .harness import workspace_path
 
-        project_root = Path(db.get(Project, plan.project_id).repository_path).resolve()
+        project_root = Path(db.get_one(Project, plan.project_id).repository_path).resolve()
         source_root = workspace_path(workspace)
         agents = sorted(set(db.scalars(select(AgentRun.agent_id).where(AgentRun.plan_task_id == task.plan_task_id))))
         for change in workspace_changes(workspace):

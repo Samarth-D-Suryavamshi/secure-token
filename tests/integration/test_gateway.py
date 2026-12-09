@@ -237,7 +237,7 @@ def test_budget_is_reserved_before_the_call_and_refusal_makes_no_call(world):
 def test_preflight_runs_before_every_attempt(world):
     state = {"revoked": False}
 
-    def grant_check():
+    def grant_check(_locality: str) -> None:
         if state["revoked"]:
             raise GatewayError("PERMISSION_DENIED", "agent grant revoked")
 

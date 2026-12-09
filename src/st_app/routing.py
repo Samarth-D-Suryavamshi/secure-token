@@ -143,7 +143,7 @@ def route(db: Session, req: RouteRequest, *, fallback_from: RouteDecision | None
     status_ok = "SELECTED"
     if fallback_from is not None:
         hops = 0
-        cursor = fallback_from
+        cursor: RouteDecision | None = fallback_from
         while cursor is not None:
             if cursor.selected_model_registry_id:
                 excluded.add(cursor.selected_model_registry_id)
