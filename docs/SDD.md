@@ -385,6 +385,11 @@ erDiagram
 | Event handler fails | Exception in dispatch | Backoff 2^n s (≤ 1 h), DEAD after 10 attempts; the business change is never lost | `test_notifications.py` |
 | No Docker | Probe | Commands refused unless the unsafe opt-in is set (refused in production) | `test_sandbox.py`, `test_deployment_guard.py` |
 | User stop | Cancel check before every call | `CANCELLED`; open agent runs are closed | `test_stop_and_reevaluate.py` |
+| User signs out | Logout | Plans the user started are cancelled (database flag, all workers); teammates' plans continue | `test_round1_controls.py` |
+| Second "Generate" while one runs | In-process guard per task | 409; no duplicate model spend | `test_documents_and_downloads.py`, `e2e/adversarial.spec.ts` |
+| No model reachable for documents | Every writer failed | Template marked "Template draft: no model was reachable" | `test_documents_and_downloads.py` |
+| Handoff without PRE snapshot | Snapshot lookup | Captured automatically, then approval as usual | `test_round1_controls.py` |
+| SMTP misconfigured / demo address | Startup check / address pattern | One warning (also in Settings); demo mail goes to the outbox | `test_email_settings.py` |
 
 ## 9. Concurrency model
 

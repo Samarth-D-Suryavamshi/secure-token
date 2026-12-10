@@ -115,6 +115,9 @@ About 30 faults reported from manual testing were fixed on `fix/manual-test-roun
   email change.
 - **Found by the new adversarial browser suite and fixed:** duplicate concurrent document generation; sign-out
   stopping a teammate's plan on your task.
+- **Found in manual testing and fixed:** Gemini replies failed to save their token usage (37-character label in a
+  32-character column); widened by migration `e8a2c4f6b913`, the current head.
+- **Results:** 423 integration, 248 unit, 97 Vitest and 20 Playwright tests pass; lint, types and build are clean.
 - **Still open:** the browser Back button leaves the single-page app (no URL routing); the generation guard is per
   process; real email needs your Gmail App Password; real documents need a reachable model.
 
