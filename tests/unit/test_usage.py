@@ -13,6 +13,12 @@ def test_openai_subsets_are_not_added_to_inclusive_totals():
     assert u["usage_status"] == "REPORTED" and u["reconciliation_status"] == "MATCHED"
 
 
+def test_deepseek_prefix_cache_hits_are_reported_as_cached_input():
+    u = normalize("deepseek", {"usage": {"prompt_tokens": 1000, "completion_tokens": 40, "total_tokens": 1040,
+                                         "prompt_cache_hit_tokens": 900, "prompt_cache_miss_tokens": 100}})
+    assert (u["input_tokens"], u["cached_input_tokens"], u["total_tokens"]) == (1000, 900, 1040)
+
+
 def test_anthropic_inclusive_input_sums_uncached_and_cache_reads_and_writes():
     u = normalize("anthropic", {"usage": {"input_tokens": 10, "cache_read_input_tokens": 70,
                                           "cache_creation_input_tokens": 20, "output_tokens": 5}})

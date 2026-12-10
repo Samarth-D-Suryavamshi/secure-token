@@ -119,14 +119,21 @@ class OllamaAdapter(ProviderAdapter):
               max_output_tokens: int | None = None, response_schema: dict | None = None,
               temperature: float | None = None) -> dict[str, Any]:
         base_url = os.getenv("OLLAMA_BASE_URL", os.getenv("LOCAL_PROVIDER_BASE_URL", "http://127.0.0.1:11434"))
+        # Structured calls discard hidden reasoning anyway, and on thinking models (qwen3) it can consume the whole
+        # output budget and truncate the JSON. Opt back in with OLLAMA_THINK=true; the reasoning then gets its own
+        # OLLAMA_THINK_TOKENS on top of the answer's budget, so the answer is never cut off.
+        thinking = bool(response_schema) and os.getenv("OLLAMA_THINK", "").strip().lower() == "true"
+        num_predict = max_output_tokens
+        if thinking and max_output_tokens:
+            num_predict = max_output_tokens + int(os.getenv("OLLAMA_THINK_TOKENS", "4096"))
         response = httpx.post(
             f"{base_url.rstrip('/')}/api/generate",
             json={"model": model, "prompt": prompt, "stream": False,
                   **({"format": response_schema} if response_schema else {}),
-                  # Structured calls discard hidden reasoning anyway, and on thinking models (qwen3) it can consume the
-                  # whole output budget and truncate the JSON. Opt back in with OLLAMA_THINK=true.
-                  **({"think": False} if response_schema and os.getenv("OLLAMA_THINK", "").lower() != "true" else {}),
-                  "options": {k: v for k, v in (("num_predict", max_output_tokens), ("temperature", temperature))
+                  **({"think": False} if response_schema and not thinking else {}),
+                  # Keep the model loaded between an agent's steps, so its prompt prefix stays in the KV cache.
+                  "keep_alive": os.getenv("OLLAMA_KEEP_ALIVE", "30m"),
+                  "options": {k: v for k, v in (("num_predict", num_predict), ("temperature", temperature))
                               if v is not None}},
             timeout=timeout_seconds,
         )

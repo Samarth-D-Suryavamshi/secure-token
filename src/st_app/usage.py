@@ -45,7 +45,9 @@ def _extract(provider: str, payload: dict | None) -> tuple[dict | None, dict]:
             "schema": "openai.chat.completions.usage",
             "input": usage.get("prompt_tokens"),            # inclusive of cached prompt tokens
             "output": usage.get("completion_tokens"),       # inclusive of reasoning tokens
-            "cached": details_in.get("cached_tokens"),
+            # DeepSeek reports its automatic prefix cache as prompt_cache_hit_tokens (a subset of prompt_tokens)
+            "cached": details_in.get("cached_tokens") if details_in.get("cached_tokens") is not None
+            else usage.get("prompt_cache_hit_tokens"),
             "reasoning": details_out.get("reasoning_tokens"),
             "total": usage.get("total_tokens"),
             "request_id": payload.get("id"),
