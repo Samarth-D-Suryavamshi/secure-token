@@ -4,7 +4,8 @@
 - commands may run without a sandbox (``ST_ALLOW_UNSANDBOXED=true``);
 - at-rest secrets would use a generated local key file (``ST_DATA_ENCRYPTION_KEY`` unset);
 - session cookies would be sent over plain HTTP (``ST_COOKIE_SECURE`` not ``true``);
-- a seeded demo account (published password) is still active.
+- a seeded demo account (published password) is still active;
+- project services may run as plain host processes (``ST_ALLOW_LOCAL_SERVICES=true``).
 """
 from __future__ import annotations
 
@@ -39,6 +40,8 @@ def configuration_problems() -> list[str]:
         problems.append(f"{UNSANDBOXED_OPT_IN}=true lets agent commands run with the server's file access")
     if not (os.getenv("ST_DATA_ENCRYPTION_KEY") or "").strip():
         problems.append("ST_DATA_ENCRYPTION_KEY is not set")
+    if os.getenv("ST_ALLOW_LOCAL_SERVICES", "").strip().lower() == "true":
+        problems.append("ST_ALLOW_LOCAL_SERVICES=true runs project services on the host without isolation")
     if os.getenv("ST_COOKIE_SECURE", "").strip().lower() != "true":
         problems.append("ST_COOKIE_SECURE must be true (HTTPS only)")
     return problems

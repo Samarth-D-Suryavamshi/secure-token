@@ -33,6 +33,7 @@ def test_safe_production_config_passes(monkeypatch):
     ({"ST_ALLOW_UNSANDBOXED": "true"}, "ST_ALLOW_UNSANDBOXED"),
     ({"ST_DATA_ENCRYPTION_KEY": None}, "ST_DATA_ENCRYPTION_KEY"),
     ({"ST_COOKIE_SECURE": "false"}, "ST_COOKIE_SECURE"),
+    ({"ST_ALLOW_LOCAL_SERVICES": "true"}, "ST_ALLOW_LOCAL_SERVICES"),
 ])
 def test_unsafe_production_config_refuses_to_start(monkeypatch, override, fragment):
     _env(monkeypatch, **override)
