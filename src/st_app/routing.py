@@ -114,9 +114,11 @@ def _gate(model: ModelRegistry, req: RouteRequest, policy: dict, now: datetime,
             if not prof.get("quality_gate_passed"):
                 return "LOCAL_NOT_BENCHMARKED"
             if best_central:
-                if prof.get("mandatory_pass_rate", 0) < policy["local_min_relative_pass_rate"] * best_central["mandatory_pass_rate"]:
+                # Rounded: a model exactly at a policy boundary passes (0.93 - 0.88 is 0.05000000000000004 in floats).
+                floor = round(policy["local_min_relative_pass_rate"] * best_central["mandatory_pass_rate"], 6)
+                if round(prof.get("mandatory_pass_rate", 0), 6) < floor:
                     return "LOCAL_BELOW_RELATIVE_PASS_RATE"
-                if best_central["semantic_score"] - prof.get("semantic_score", 0) > policy["local_max_semantic_gap"]:
+                if round(best_central["semantic_score"] - prof.get("semantic_score", 0), 6) > policy["local_max_semantic_gap"]:
                     return "LOCAL_SEMANTIC_GAP"
     elif (req.pinned_model_key != model.model_key and model.model_key not in req.preferred_model_keys
           and not _profile(model, req.task_class).get("quality_gate_passed")):
@@ -133,6 +135,7 @@ def _gate(model: ModelRegistry, req: RouteRequest, policy: dict, now: datetime,
 # F context fit  1 - (context + output tokens) / context window
 # P preference   0.05 * (n - i) / n for the i-th of n operator-preferred models, else 0
 WEIGHTS = {"Q": 0.40, "E": 0.25, "L": 0.20, "A": 0.10, "F": 0.05}
+BENCHMARK_PRIOR_SAMPLES = 10
 PREFERENCE_BONUS = 0.05
 
 
@@ -185,7 +188,9 @@ def record_outcome(db: Session, model_call_id: str, passed: bool) -> None:
     profiles = dict(model.benchmark_profile or {})
     prof = dict(profiles.get(decision.task_class) or {})
     window = 50
-    samples = min(int(prof.get("samples", 0)) + 1, window)
+    # A benchmarked profile counts as BENCHMARK_PRIOR_SAMPLES observations, so one flaky call cannot erase it.
+    prior_samples = int(prof.get("samples", BENCHMARK_PRIOR_SAMPLES if prof.get("quality_gate_passed") else 0))
+    samples = min(prior_samples + 1, window)
     prior = float(prof.get("mandatory_pass_rate", 0.5))
     prof["mandatory_pass_rate"] = round(prior + ((1.0 if passed else 0.0) - prior) / samples, 4)
     if call.latency_ms:
