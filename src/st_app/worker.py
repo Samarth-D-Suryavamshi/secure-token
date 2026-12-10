@@ -431,6 +431,16 @@ def _locks(db, task):
                                                  ResourceLock.released_at.is_(None))).all()
 
 
+def _close_open_runs(db, task: PlanTask, status: str, reason: str) -> None:
+    """After a failed step, end the agent runs it left open. The rollback undoes only uncommitted work; a run
+    committed before the model call stayed RUNNING and held one of the project's agent slots until its lease
+    expired, so retries (and other tasks) hit AGENT_CONCURRENCY_CAP instead of seeing the real error."""
+    open_runs = db.scalars(select(AgentRun).where(AgentRun.plan_task_id == task.plan_task_id,
+                                                  AgentRun.status.in_(("RUNNING", "WAITING")))).all()
+    for run in open_runs:
+        end_agent_run(db, run, status, reason[:255])
+
+
 def execute(db, task: PlanTask, worker_id: str) -> PlanTask:
     transition(db, task, "RUNNING", actor_type="WORKER", actor_id=worker_id, reason="executing")
     db.commit()
@@ -452,16 +462,19 @@ def execute(db, task: PlanTask, worker_id: str) -> PlanTask:
     except Cancelled:
         db.rollback()
         db.refresh(task)
+        _close_open_runs(db, task, "CANCELLED", "stopped")
         finish_cancel(db, task, worker_id, {"state_at_checkpoint": task.state})
     except BudgetExceeded as error:
         db.rollback()
         db.refresh(task)
+        _close_open_runs(db, task, "FAILED", f"BUDGET_EXHAUSTED: {error}")
         if task.state in ("RUNNING", "VERIFYING"):
             exhaust_budget(db, task, worker_id, str(error))
     except (GatewayError, HarnessError) as error:
         db.rollback()
         db.refresh(task)
         code = getattr(error, "error_class", None) or getattr(error, "code", "WORKER_ERROR")
+        _close_open_runs(db, task, "FAILED", f"{code}: {error}")
         if code == "CANCELLED" and task.cancel_requested_at is not None and task.state in ("RUNNING", "VERIFYING"):
             finish_cancel(db, task, worker_id, {"state_at_checkpoint": task.state, "stopped_mid_call": True})
             db.commit()
