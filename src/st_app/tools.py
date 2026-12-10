@@ -372,10 +372,23 @@ def may_use_task_tools(db: Session, project_id: str, task_user_id: str, user_id:
     return membership.role in ("OWNER", "ADMIN") or (membership.role == "MEMBER" and task_user_id == user_id)
 
 
+SECRET_FILE = re.compile(r"(^\.env(\..*)?$|\.pem$|\.key$|^id_(rsa|ed25519|ecdsa)$|\.p12$|\.pfx$|"
+                         r"^credentials(\.json)?$|^\.netrc$|^\.npmrc$|^\.pypirc$)", re.IGNORECASE)
+
+
+def refuse_secret_file(path: Path) -> None:
+    """Secrets never leave through a read tool: .env files, private keys, credential stores."""
+    if SECRET_FILE.search(path.name) and not path.name.endswith((".example", ".sample", ".template")):
+        raise ToolError(f"{path.name} holds secrets and cannot be read through a tool")
+
+
 def run_read_tool(root: Path, tool_name: str, parsed: Any) -> dict:
     """The read-only tools, against any folder already resolved and authorized by the caller."""
     if tool_name == "read_file":
         path, content = validate_existing_file(root, parsed.path, parsed.max_bytes)
+        refuse_secret_file(path)
+        if any(part in EXCLUDED_PARTS for part in path.relative_to(root).parts):
+            raise ToolError("Path is in an excluded directory")
         return {"path": path.relative_to(root).as_posix(), "size": len(content), "sha256": sha256_bytes(content),
                 "content": content.decode("utf-8", errors="replace")}
     if tool_name == "list_directory":

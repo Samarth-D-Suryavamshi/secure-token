@@ -39,6 +39,13 @@ export function NotificationBell() {
     return () => window.clearTimeout(handle);
   }, [load, tick]);
 
+  // The top-bar Refresh reloads the bell too.
+  useEffect(() => {
+    const onRefresh = () => void load();
+    window.addEventListener("st:refresh", onRefresh);
+    return () => window.removeEventListener("st:refresh", onRefresh);
+  }, [load]);
+
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent) => {
@@ -66,10 +73,7 @@ export function NotificationBell() {
         {badge && <span className="badge accent" data-testid="notification-badge">{badge}</span>}
       </button>
       {open && (
-        <div role="dialog" aria-label="Notifications" className="notification-panel"
-             style={{ position: "absolute", right: 0, top: "100%", zIndex: 50, width: 360, maxHeight: 420,
-                      overflowY: "auto", background: "var(--surface, #fff)", border: "1px solid var(--border, #ddd)",
-                      borderRadius: 8, padding: 8, boxShadow: "0 8px 24px rgba(0,0,0,.15)" }}>
+        <div role="dialog" aria-label="Notifications" className="notification-panel">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
             <strong>Notifications</strong>
             {data.unread > 0 && (
@@ -81,10 +85,10 @@ export function NotificationBell() {
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {data.items.map((n) => (
               <li key={n.notification_id} style={{ padding: "6px 4px", opacity: n.read_at ? 0.6 : 1,
-                                                    borderTop: "1px solid var(--border, #eee)" }}>
+                                                    borderTop: "1px solid var(--border-subtle)" }}>
                 <div style={{ fontWeight: n.read_at ? 400 : 600 }}>{n.title}</div>
-                {n.body && <div style={{ fontSize: 12 }}>{n.body}</div>}
-                <div style={{ fontSize: 11, display: "flex", gap: 8, alignItems: "center" }}>
+                {n.body && <div className="notification-body">{n.body}</div>}
+                <div className="notification-meta">
                   <span>{new Date(n.created_at).toLocaleString()}</span>
                   {!n.read_at && (
                     <button type="button" className="btn-secondary" onClick={() => void markRead(n.notification_id)}>

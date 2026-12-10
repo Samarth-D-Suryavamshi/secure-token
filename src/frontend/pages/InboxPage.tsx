@@ -22,7 +22,7 @@ const KINDS = [
 
 /** Reports, appeals and access requests travelling up the chain: viewers, members and reviewers to the admins;
  *  admins to the owner. Handlers see what is waiting for them; everyone sees what they raised. */
-export function InboxPage({ role, activeProject, onNotify, onSelectTask, session }: ConsoleProps) {
+export function InboxPage({ role, activeProject, onNotify, onSelectTask, onNavigate, session }: ConsoleProps) {
   const userId = session.account.user_id;
   const [rows, setRows] = useState<Escalation[] | null>(null);
   const [filter, setFilter] = useState("OPEN");
@@ -173,7 +173,7 @@ export function InboxPage({ role, activeProject, onNotify, onSelectTask, session
           )}
           <div className="btn-row">
             {selected.task_id && <button type="button" className="btn-secondary"
-                                         onClick={() => onSelectTask(selected.task_id as string)}>Open the task</button>}
+                                         onClick={() => { onSelectTask(selected.task_id as string); onNavigate("workspace"); }}>Open the task</button>}
             {selected.can_act && isOpen(selected) && (
               <>
                 {selected.state === "OPEN" && <button type="button" className="btn-secondary" onClick={() => void act(selected, "ACKNOWLEDGE")}>Acknowledge</button>}

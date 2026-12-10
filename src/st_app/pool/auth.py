@@ -23,6 +23,8 @@ from ..crypto_primitives import (
 )
 from .db import auth_lookup_scope, tenant_scope
 from .models import (
+    HUMAN_ROLES,
+    OWNER_DUTIES,
     PROVIDER_ROLES,
     SERVICE_ROLES,
     ProviderAuditEvent,
@@ -37,8 +39,8 @@ from .models import (
 IDLE_TIMEOUT = timedelta(minutes=30)
 ABSOLUTE_TIMEOUT = timedelta(hours=12)
 # Roles that may grant roles. A grantor can never grant a role to themselves (separation of duties).
-GRANTING_ROLES = {"PROVIDER_ORG_OWNER", "POOL_ADMIN"}
-OWNER_ONLY_GRANTS = {"PROVIDER_ORG_OWNER", "POOL_ADMIN", "SYSTEM_LEDGER", "INTEGRATION_SERVICE"}
+GRANTING_ROLES = {"PROVIDER_ORG_OWNER"}
+OWNER_ONLY_GRANTS = {"PROVIDER_ORG_OWNER", "SYSTEM_LEDGER", "INTEGRATION_SERVICE"}
 _DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password")
 
 
@@ -89,7 +91,10 @@ def active_roles(db: Session, org_id: str, user_id: str) -> set[str]:
     grants = db.scalars(select(ProviderRoleGrant).where(
         ProviderRoleGrant.provider_org_id == org_id, ProviderRoleGrant.provider_user_id == user_id,
         ProviderRoleGrant.revoked_at.is_(None))).all()
-    return {g.role for g in grants if g.valid_from <= now and (g.expires_at is None or g.expires_at > now)}
+    roles = {g.role for g in grants if g.valid_from <= now and (g.expires_at is None or g.expires_at > now)}
+    if "PROVIDER_ORG_OWNER" in roles:
+        roles |= set(OWNER_DUTIES)  # the owner holds every pool duty
+    return roles
 
 
 def bootstrap_organization(name: str, owner_email: str, owner_name: str, owner_password: str, *,
@@ -137,7 +142,7 @@ def create_user(db: Session, actor: ProviderActor, email: str, display_name: str
     actor.require(*GRANTING_ROLES)
     roles = sorted(set(roles))
     if not roles or any(role not in PROVIDER_ROLES for role in roles):
-        raise PoolError(422, "INVALID_INPUT", "Unknown provider role")
+        raise PoolError(422, "INVALID_INPUT", "Unknown provider role: people are OWNER or CLAIMANT")
     if set(roles) & OWNER_ONLY_GRANTS and not actor.has("PROVIDER_ORG_OWNER"):
         raise PoolError(403, "FORBIDDEN", "Only the provider owner may grant administrative or service roles")
     is_service = bool(set(roles) & set(SERVICE_ROLES))
@@ -167,8 +172,8 @@ def create_user(db: Session, actor: ProviderActor, email: str, display_name: str
 
 def grant_role(db: Session, actor: ProviderActor, user_id: str, role: str) -> None:
     actor.require(*GRANTING_ROLES)
-    if role not in PROVIDER_ROLES or role in SERVICE_ROLES:
-        raise PoolError(422, "INVALID_INPUT", "Role cannot be granted here")
+    if role not in HUMAN_ROLES:
+        raise PoolError(422, "INVALID_INPUT", "People are granted PROVIDER_ORG_OWNER or CLAIMANT")
     if user_id == actor.user_id:
         raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "Actors cannot grant roles to themselves")
     if role in OWNER_ONLY_GRANTS and not actor.has("PROVIDER_ORG_OWNER"):

@@ -1,7 +1,9 @@
 import { ActiveDrawer, RoutingDecision } from "../types";
 import { Session } from "./AuthGate";
 import { CloseIcon, SettingsIcon } from "./Icons";
+import { EmailSettings } from "./EmailSettings";
 import { MfaEnrollment } from "./MfaEnrollment";
+import { ModelStatus } from "./ModelStatus";
 
 type TopBarDrawersProps = {
   drawer: ActiveDrawer;
@@ -14,6 +16,7 @@ type TopBarDrawersProps = {
   onSignOut: () => Promise<void>;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
+  projectId?: string | null;
 };
 
 export function TopBarDrawers({
@@ -27,6 +30,7 @@ export function TopBarDrawers({
   onSignOut,
   onRefresh,
   onNotify,
+  projectId,
 }: TopBarDrawersProps) {
   if (drawer === "none") return null;
 
@@ -51,6 +55,7 @@ export function TopBarDrawers({
                   {session.account.totp_enabled ? <span className="badge ok">MFA on</span> : <span className="badge warn">MFA off</span>}
                 </div>
                 <p className="muted-text">{session.account.display_name} · {session.account.email}</p>
+                <EmailSettings email={session.account.email} onNotify={onNotify} />
                 {!session.account.totp_enabled && (
                   <>
                     <p className="muted-text">Owners and admins need two-factor authentication to change roles, agents and grants.</p>
@@ -63,47 +68,32 @@ export function TopBarDrawers({
               </div>
 
               <div className="drawer-section">
-                <h3>Routing policy</h3>
-                <p className="muted-text">
-                  Experimental routing parameters remain configurable and are not scientifically validated.
+                <h3>How models are chosen</h3>
+                <p className="field-hint">
+                  <strong>fixed</strong>: each kind of work uses its best-ranked free model, falling back to the next.
+                  {" "}<strong>cost_transfer</strong>: prefers the cheapest model that meets the quality bar.
+                  {" "}<strong>LOCAL</strong> keeps everything on this machine (Ollama); <strong>CENTRAL</strong> allows cloud models.
                 </p>
                 <div className="field-row">
-                  <select
-                    className="field"
-                    aria-label="Routing policy"
-                    value={routingPolicy}
-                    onChange={(event) => onChangeRoutingConfig(event.target.value as "fixed" | "cost_transfer", executionClass)}
-                  >
+                  <select className="field" aria-label="Routing policy" value={routingPolicy}
+                          onChange={(event) => onChangeRoutingConfig(event.target.value as "fixed" | "cost_transfer", executionClass)}>
                     <option value="fixed">fixed</option>
                     <option value="cost_transfer">cost_transfer</option>
                   </select>
-                  <select
-                    className="field"
-                    aria-label="Execution class"
-                    value={executionClass}
-                    onChange={(event) => onChangeRoutingConfig(routingPolicy, event.target.value as "CENTRAL" | "LOCAL")}
-                  >
+                  <select className="field" aria-label="Execution class" value={executionClass}
+                          onChange={(event) => onChangeRoutingConfig(routingPolicy, event.target.value as "CENTRAL" | "LOCAL")}>
                     <option value="CENTRAL">CENTRAL</option>
                     <option value="LOCAL">LOCAL</option>
                   </select>
                 </div>
-                <button type="button" className="btn-secondary" onClick={() => void onDecideRoute(routingPolicy, executionClass)}>
-                  Test route decision
+                <button type="button" className="btn-secondary"
+                        onClick={() => void onDecideRoute(routingPolicy, executionClass).then((d) => onNotify(
+                          d ? `Next request would use ${d.provider_id} / ${d.model_id}` : "No model passes the routing rules right now", !d))}>
+                  Show which model would be used
                 </button>
               </div>
 
-              <div className="drawer-section">
-                <h3>Environment configuration</h3>
-                <p className="muted-text">
-                  Configure provider credentials only through host environment variables.
-                </p>
-                <pre className="code-block">
-                  DATABASE_URL{"\n"}
-                  SANDBOX_TIMEOUT_SECONDS{"\n"}
-                  CORRECTION_BUDGET_TOTAL{"\n"}
-                  OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY
-                </pre>
-              </div>
+              {projectId && <ModelStatus projectId={projectId} onNotify={onNotify} />}
           </>
         </div>
       </div>

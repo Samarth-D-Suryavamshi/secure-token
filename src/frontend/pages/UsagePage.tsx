@@ -21,6 +21,8 @@ type CallUsage = { status: string; input_tokens: number | null; output_tokens: n
 type Call = { model_call_id: string; task_id?: string | null; stage: string; status: string; model_key?: string; provider_id?: string;
   model_id?: string; provider?: string; model?: string; attempt_no: number; latency_ms: number | null; started_at: string; usage: CallUsage };
 type Dimension = "task" | "stage" | "model";
+/** A drill-down: a table row (task, stage, model) or a tile filter (locality, status). */
+type OpenKind = Dimension | "locality" | "status";
 type Row = { key: string; calls: number; tokens: number };
 
 const sum = (a?: Bucket, b?: Bucket, key = "") => (a?.[key] ?? 0) + (b?.[key] ?? 0);
@@ -32,7 +34,7 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
   const [quality, setQuality] = useState<Quality | null>(null);
   const [dimension, setDimension] = useState<Dimension>("task");
   // The open row: a task, a stage or a provider/model. Its calls load beneath the table.
-  const [openRow, setOpenRow] = useState<{ dimension: Dimension; key: string } | null>(null);
+  const [openRow, setOpenRow] = useState<{ dimension: OpenKind; key: string } | null>(null);
   const [openKpi, setOpenKpi] = useState<string | null>(null);
   const [loadedCalls, setLoadedCalls] = useState<{ id: string; calls: Call[] } | null>(null);
   const openId = openRow ? `${openRow.dimension}:${openRow.key}` : null;
@@ -60,6 +62,8 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
       .catch(() => { if (!cancelled) setLoadedCalls({ id: openId, calls: [] }); });
     return () => { cancelled = true; };
   }, [openRow, openId, projectId, tick]);
+  const toggleTile = (kind: "locality" | "status", key: string) => setOpenRow((current) =>
+    current && current.dimension === kind ? null : { dimension: kind, key });
   const toggleRow = (key: string) => setOpenRow((current) =>
     current && current.dimension === dimension && current.key === key ? null : { dimension, key });
 
@@ -95,14 +99,16 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
                       onClick={() => setDimension("model")} active={dimension === "model"} />
             <StatCard label="Local models" value={formatNumber(l?.total_tokens ?? 0)}
                       hint={`${l?.reported_calls ?? 0} of ${l?.calls ?? 0} calls reported`}
-                      onClick={() => setDimension("model")} />
+                      onClick={role === "VIEWER" ? undefined : () => toggleTile("locality", "LOCAL")}
+                      active={openRow?.dimension === "locality"} />
             <StatCard label="Usage coverage"
                       value={coverage?.value == null ? "n/a" : `${Math.round(coverage.value * 100)}%`}
                       hint={`${coverage?.reported_calls ?? 0}/${coverage?.all_calls ?? 0} calls${coverage?.certified ? " - certified" : ""}`}
                       onClick={() => setDimension("stage")} active={dimension === "stage"} />
             <StatCard label="Failed or timed-out calls" value={formatNumber(failed)}
                       hint={Object.entries(usage.call_status_counts ?? {}).map(([s, n]) => `${s.toLowerCase()} ${n}`).join(" · ")}
-                      onClick={() => setDimension("stage")} />
+                      onClick={role === "VIEWER" ? undefined : () => toggleTile("status", "failed")}
+                      active={openRow?.dimension === "status"} />
           </div>
           {unreported > 0 && (
             <p className="usage-note" role="note">
@@ -139,11 +145,12 @@ export function UsagePage({ role, activeProject, tasks }: ConsoleProps) {
           )}
 
           {openRow && (
-            <Section title={`Model calls - ${openRow.dimension === "task" ? (taskName[openRow.key] ?? openRow.key.slice(0, 8)) : openRow.key}`}
+            <Section title={`Model calls - ${openRow.dimension === "task" ? (taskName[openRow.key] ?? openRow.key.slice(0, 8))
+                     : openRow.dimension === "locality" ? "local models" : openRow.dimension === "status" ? "failed or timed out" : openRow.key}`}
                      label="Model calls"
                      actions={<button type="button" className="btn-secondary" onClick={() => setOpenRow(null)}>Close</button>}>
               {calls === null ? <p className="muted-text">Loading calls...</p> : (
-                <DataTable<Call> rows={calls} rowKey={(r) => r.model_call_id} label="Calls" empty="No calls for this task."
+                <DataTable<Call> rows={calls} rowKey={(r) => r.model_call_id} label="Calls" empty="No calls here."
                                  columns={[
                                    { key: "when", header: "Started", render: (r) => formatDate(r.started_at) },
                                    { key: "stage", header: "Stage", primary: true, render: (r) => r.stage },

@@ -73,6 +73,16 @@ PLANNING_WORDS = re.compile(r"\b(plan|roadmap|spec|prd|design doc|architecture|s
                             re.IGNORECASE)
 
 
+GREETING = re.compile(r"^\s*(h(i+|ey+|ello+|owdy)|yo|good (morning|afternoon|evening))\b[\s,!.]*", re.IGNORECASE)
+QUESTION_START = re.compile(r"(how|what|why|where|when|which|who|is|are|does|do|did|can|could|would|will|should|"
+                            r"may|have|has)\b", re.IGNORECASE)
+# "provide me the constraints", "get me the readme", "summarise the docs": asks to be told something, not for work.
+TELL_ME = re.compile(r"(provide|give|get|show|tell|list|describe|summari[sz]e|read|explain)\b(\s+(me|us))?\b",
+                     re.IGNORECASE)
+SMALL_TALK_TAIL = re.compile(r"\b(how('?s| is| are) (your|ur|you)|how are (you|u)|what'?s up|you there|"
+                             r"nice to meet)\b", re.IGNORECASE)
+
+
 def is_conversational(text: str) -> bool:
     """Casual messages and questions get a normal chat reply, not a spec: greetings, thanks, progress questions,
     and questions that ask for no work ("how does X work?"). Anything asking to plan, build, fix, change or
@@ -80,8 +90,11 @@ def is_conversational(text: str) -> bool:
     stripped = text.strip()
     if not stripped:
         return True
-    if SMALL_TALK.match(stripped) or STATUS_QUESTION.search(stripped):
+    if SMALL_TALK.match(stripped) or STATUS_QUESTION.search(stripped) or SMALL_TALK_TAIL.search(stripped):
         return True
+    body = GREETING.sub("", stripped, count=1).strip() or stripped  # "hey can u read ..." is the question after "hey"
+    if not ACTION_VERBS.search(body) and (QUESTION_START.match(body) or TELL_ME.match(body)):
+        return True  # a question or "tell me" with or without "?", and no request for work
     if PLANNING_WORDS.search(stripped) and ACTION_VERBS.search(stripped):
         return False
     if re.match(r"(how|what|why|where|when|which|who|is|are|does|do|can|could|should)\b", stripped, re.IGNORECASE) \

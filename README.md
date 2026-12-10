@@ -11,9 +11,13 @@ provider can adjudicate claims about failed tasks using signed evidence.
 diagrams) and [`docs/STATUS.md`](docs/STATUS.md) (what is done and what is not). The full reading order is in
 [`docs/README.md`](docs/README.md).
 
-**Honest status (2026-12-10):**
+**Honest status (2026-12-11):**
 - **Built and tested:** the workflow end to end, roles and MFA, the agent harness, specialist routing across
-  free models with failover, notifications, the simulated Pool, and 50 concurrent users.
+  free models with failover, model-written documents with PDF/Markdown download, notifications, the simulated Pool
+  (owner and claimant roles), and 50 concurrent users. 423 integration, 248 unit, 97 frontend and 20 browser tests
+  pass, including an adversarial suite that tries to break the workflow.
+- **Needs your settings:** real email (a Gmail App Password in `.env`) and a reachable model key for model-written
+  documents.
 - **Not yet proven:** the token-saving claim. The benchmark exists but has never had a working model key (see
   [`docs/TOKEN_BENCHMARK.md`](docs/TOKEN_BENCHMARK.md)).
 - **Not built:** database-level isolation for Core tables, and the items in

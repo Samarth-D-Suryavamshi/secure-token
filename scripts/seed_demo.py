@@ -8,6 +8,7 @@ always correct. The existing project owner (you) is kept as-is and is never give
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -30,7 +31,11 @@ from st_app.pool.auth import ProviderActor, bootstrap_organization, create_user
 from st_app.pool.db import auth_lookup_scope, tenant_scope
 from st_app.pool.models import ProviderCredential, ProviderRoleGrant, ProviderUser
 
-DOMAIN = "demo.securetoken.local"
+# Demo addresses cannot receive mail. To get real mail, either set ST_DEMO_EMAIL_DOMAIN to a domain you receive
+# mail for, or ST_DEMO_EMAIL_INBOX=you@gmail.com: every demo account becomes you+<name>@gmail.com, which Gmail
+# delivers to your one inbox. (Changing either creates new demo accounts on the next seed.)
+DOMAIN = os.getenv("ST_DEMO_EMAIL_DOMAIN", "").strip() or "demo.securetoken.local"
+INBOX = os.getenv("ST_DEMO_EMAIL_INBOX", "").strip()
 
 
 def _people(prefix: str, name: str, role: str, count: int, first_names: list[str]) -> list[tuple[str, str, str, str]]:
@@ -53,21 +58,19 @@ CORE_USERS = [  # (email local part, display name, default role, password)
 ]
 PROVIDER_ORG = "Demo Insurance Pool"
 PROVIDER_OWNER = ("pool-owner", "Pat Pool-Owner", "Demo-PoolOwner-Pass-2026")
-# 24 more provider accounts (25 with the owner) covering every human provider role.
+# Two human roles in the pool: co-owners run it (policies, claims, appeals, reserves, people), claimants file claims.
 PROVIDER_USERS = [  # (local part, display name, roles, password)
     *[(local, name, [role], password) for local, name, role, password in [
-        *_people("pool-admin", "Pool-Admin", "POOL_ADMIN", 3, ["Alex", "Bailey", "Corey"]),
-        *_people("policy-author", "Policy-Author", "POLICY_AUTHOR", 2, ["Parker", "Rowan"]),
-        *_people("policy-approver", "Policy-Approver", "POLICY_APPROVER", 2, ["Quinn", "Sage"]),
-        *_people("reviewer", "Reviewer", "CLAIM_REVIEWER", 6, ["Robin", "Skyler", "Tatum", "Umber", "Vesper", "Wynn"]),
-        *_people("senior-reviewer", "Senior-Reviewer", "SENIOR_REVIEWER", 3, ["Sam", "Toby", "Uri"]),
-        *_people("auditor", "Auditor", "POOL_AUDITOR", 2, ["Ash", "Brook"]),
+        *_people("co-owner", "Co-Owner", "PROVIDER_ORG_OWNER", 2, ["Alex", "Bailey"]),
         *_people("claimant", "Claimant", "CLAIMANT", 6, ["Casey", "Drew", "Emery", "Finley", "Gray", "Harper"]),
     ]],
 ]
 
 
 def _email(local: str) -> str:
+    if "@" in INBOX:
+        user, _, host = INBOX.partition("@")
+        return f"{user}+{local}@{host}".lower()
     return f"{local}@{DOMAIN}"
 
 
@@ -228,7 +231,7 @@ custom agent that follows written instructions (Agents page).
 
 ### Insurance claims
 
-Filed through the real flow: signed export, the claimant files, a reviewer decides, the ledger settles, and the
+Filed through the real flow: signed export, the claimant files, an owner decides, the ledger settles, and the
 signed status callbacks (including each client's pool balance) come back to Secure Token.
 
 | Project | Task | Status | Approved credits | Settled |
@@ -241,8 +244,9 @@ signed status callbacks (including each client's pool balance) come back to Secu
 - As **Morgan Member**, start several requests in a row in the workspace: each becomes a task card with its own
   progress bar; open a card to continue in that task's thread.
 - As **Robin Reviewer**, open Review queue, then a task thread, answer its question and approve.
-- In the provider portal, **Alex Pool-Admin** sees the pool balance per client and can add funds and manage people;
-  **Robin Reviewer** works the review queue; **Casey Claimant** sees the claims from the claimant side.
+- In the provider portal there are two roles. **Pat Pool-Owner** (or co-owner **Alex Co-Owner**) runs the pool:
+  policies, the claim queue, appeals, reserves, integrations and people. **Casey Claimant** files claims, follows
+  them, appeals, and sees the pool dashboard and the ledger rows of their own claims.
 """
 
 
@@ -254,8 +258,8 @@ def main() -> None:
         from seed_demo_data import seed
 
         demo = seed({r["key"]: r["email"] for r in core}, {r["key"]: r["password"] for r in core},
-                    {"owner": _email(PROVIDER_OWNER[0]), "admin": _email("pool-admin"),
-                     "author": _email("policy-author"), "approver": _email("policy-approver"),
+                    {"owner": _email(PROVIDER_OWNER[0]), "admin": _email("co-owner"),
+                     "author": _email("co-owner"), "approver": _email(PROVIDER_OWNER[0]),
                      "claimant": _email("claimant")}, info.get("real_owner_id"))
     path = write_doc(core, info, provider, demo)
     print(f"Seeded {len(core)} workspace and {len(provider)} provider demo users; credentials in {path}")

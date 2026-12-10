@@ -101,13 +101,19 @@ spec "Not satisfied" with a reason.
 
 ## 4. Documents (`POST /api/tasks/{id}/generate-documents`)
 
-The button follows the kind: **Generate fix spec**, **Generate change spec** or **Generate PRD · Architecture ·
-SDD**. Documents come from deterministic templates filled from the approved requirement: no model call and no
-invented decisions. Anything the requirement does not state is marked UNRESOLVED.
+Documents are made only when the kind needs them (`doc_service.DOCS_FOR_KIND`): BUILD gets PRD, Architecture and
+SDD; FIX and CHANGE get the fix or change spec; questions and research get none (409, they are answered in the
+thread). Each document is **written by a model** from the approved requirement, its acceptance criteria, the
+repository findings, the answers given and any uploaded documents (PDF, DOCX, Markdown, text). The output is
+checked: every required section must be present and every acceptance-criterion code referenced, or the next model
+is tried. If no model is reachable, the document is a template **clearly labelled "Template draft: no model was
+reachable"**. Only one generation runs per task at a time (a second click gets 409). Every document downloads as
+Markdown or PDF (`GET /api/tasks/{id}/documents/{name}/download?format=md|pdf`), and each task and project has a
+report (`/api/tasks/{id}/report`, `/api/v1/projects/{pid}/report`).
 
 ## 5. Handoff (`POST /api/tasks/{id}/handoff`)
 
-Accepting the documents locks the task row, records a `requirement_source_snapshot` (the exact input that was
+If no PRE snapshot exists yet, handoff captures one automatically. Accepting the documents locks the task row, records a `requirement_source_snapshot` (the exact input that was
 approved, reused if identical), and moves the task to the harness.
 
 ## 6. PRE snapshot approval

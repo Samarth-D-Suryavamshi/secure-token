@@ -33,11 +33,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..database import Base
 from ..models import utcnow, uuid_string
 
-PROVIDER_ROLES = (
-    "PROVIDER_ORG_OWNER", "POOL_ADMIN", "POLICY_AUTHOR", "POLICY_APPROVER", "CLAIM_REVIEWER",
-    "SENIOR_REVIEWER", "POOL_AUDITOR", "CLAIMANT", "INTEGRATION_SERVICE", "SYSTEM_LEDGER",
-)
+# Two human roles: the OWNER runs the pool (policies, claims, appeals, reserves, integrations, users) and the
+# CLAIMANT files claims, follows them and appeals. Two service roles are machines, never people.
+HUMAN_ROLES = ("PROVIDER_ORG_OWNER", "CLAIMANT")
 SERVICE_ROLES = ("INTEGRATION_SERVICE", "SYSTEM_LEDGER")
+PROVIDER_ROLES = HUMAN_ROLES + SERVICE_ROLES
+# The duties the owner holds. They are no longer granted to anyone; the service code still names them, so an
+# owner's role set is expanded to include them (auth.active_roles).
+OWNER_DUTIES = ("POOL_ADMIN", "POLICY_AUTHOR", "POLICY_APPROVER", "CLAIM_REVIEWER", "SENIOR_REVIEWER", "POOL_AUDITOR")
 CLAIM_STATES = (
     "SUBMITTED", "EVIDENCE_VALIDATING", "REJECTED", "EVIDENCE_ONLY", "MANUAL_REVIEW",
     "REVIEW_QUEUE_UNASSIGNED", "MORE_INFO_REQUESTED", "ESCALATED", "AUTO_APPROVED", "MANUALLY_APPROVED",
@@ -163,7 +166,9 @@ class ProviderRoleGrant(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         _tenant_fk(["provider_user_id"], "provider_user", ["provider_user_id"], "fk_provider_grant_user"),
-        CheckConstraint(_in("role", PROVIDER_ROLES), name="ck_provider_grant_role"),
+        # Retired roles survive only on revoked rows (history); live grants are the two human or two service roles.
+        CheckConstraint(f"{_in('role', PROVIDER_ROLES + OWNER_DUTIES)} AND "
+                        f"(revoked_at IS NOT NULL OR {_in('role', PROVIDER_ROLES)})", name="ck_provider_grant_role"),
         Index("ix_provider_grant_user_active", "provider_org_id", "provider_user_id", "role"),
     )
 
@@ -285,7 +290,6 @@ class ProviderPolicyVersion(Base):
         _tenant_fk(["policy_id"], "provider_policy", ["policy_id"], "fk_policy_version_policy"),
         UniqueConstraint("policy_id", "version_no", name="uq_policy_version_no"),
         CheckConstraint(_in("state", POLICY_STATES), name="ck_policy_version_state"),
-        CheckConstraint("approver_id IS NULL OR approver_id <> author_id", name="ck_policy_author_not_approver"),
         CheckConstraint("state IN ('DRAFT') OR policy_hash IS NOT NULL", name="ck_policy_hash_after_submit"),
         Index("uq_policy_single_active", "provider_org_id", unique=True,
               postgresql_where=text("state = 'ACTIVE'")),

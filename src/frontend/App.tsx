@@ -1,3 +1,4 @@
+import { AGENT_ROLES, parseToolCommand } from "./components/composerUtils";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { newRun, wasStopped, type Run } from "./runs";
@@ -111,8 +112,11 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const [childPending, setChildPending] = useState<string | null>(null);
   const [childPoke, setChildPoke] = useState(0);
   const [showActivity, setShowActivity] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  // Which task is being analysed right now (the indicator belongs to that task's thread only), and the last
+  // analysis failure per task.
+  const [analyzingTaskId, setAnalyzingTaskId] = useState<string | null>(null);
+  const [analysisErrors, setAnalysisErrors] = useState<Record<string, string>>({});
+  const [pageRefresh, setPageRefresh] = useState(0);
   const [chatLog, setChatLog] = useState<ChatMessage[]>([]);
   const [threadPoke, setThreadPoke] = useState(0);
   const [pendingText, setPendingText] = useState<string | null>(null);
@@ -125,6 +129,16 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const notify = useCallback((text: string, isError = false) => {
     setBanner({ text, isError });
   }, []);
+
+  // A signed-in user opening the "confirm your new email" link (the signed-out case is handled by AuthGate).
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get("confirm-email");
+    if (!token || !session) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    api<{ email: string }>("/api/v1/auth/email-change/confirm", { method: "POST", body: JSON.stringify({ token }) })
+      .then((r) => notify(`Your email is now ${r.email}.`))
+      .catch((err) => notify(err instanceof Error ? err.message : "This confirmation link is not valid", true));
+  }, [session, notify]);
 
   const refreshAll = useCallback(async () => {
     try {
@@ -274,17 +288,15 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
     setShowActivity(false);
     setChildText("");
     setChildAttachments([]);
+    // Nothing from the previous task may show in the next one's thread.
     setVersions([]);
     setFindings([]);
     setQuestions([]);
-    if (!taskId) {
-      setVersions([]);
-      setFindings([]);
-      setQuestions([]);
-      setSnapshots([]);
-      setReconstruction(null);
-      setToolOperations([]);
-    }
+    setSnapshots([]);
+    setReconstruction(null);
+    setToolOperations([]);
+    setShowToolRunner(false);
+    setChildPending(null);
   }, []);
 
   useEffect(() => {
@@ -317,9 +329,10 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
            "- 📎 Attach adds files (text, code, PDF, DOCX, images, ZIP; 25 MB each)."].join("\n"), text, where);
       return true;
     }
-    const tool = /^\/tool\s+(\w+)\s*(\{[\s\S]*\})?$/.exec(text);
-    if (tool) {
-      const args = tool[2] ? JSON.parse(tool[2]) : {};
+    const parsedTool = parseToolCommand(text);
+    if (parsedTool) {
+      const tool = ["", parsedTool.name] as const;
+      const args = parsedTool.args;
       const result = task
         ? await api<{ status: string; output?: unknown }>("/api/tools/execute", {
           method: "POST", body: JSON.stringify({ task_id: task.task_id, user_id: session.account.user_id,
@@ -329,6 +342,22 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
       const output = typeof result.output === "string" ? result.output : JSON.stringify(result.output ?? "", null, 2);
       say(`\`${tool[1]}\` → **${result.status.toLowerCase()}**\n\n\`\`\`\n${output.slice(0, 4000)}\n\`\`\``, text, where);
       if (task) await loadTaskData(task.task_id, task.user_id);
+      return true;
+    }
+    const design = /^\/design\s+(diagram|icon|logo|illustration|mockup|chart)\s+([\s\S]{5,})$/i.exec(text);
+    if (/^\/design\b/i.test(text) && !design) {
+      say("Use `/design <kind> <brief>`, kind one of diagram, icon, logo, illustration, mockup, chart. "
+          + "Example: `/design diagram login -> dashboard -> settings`.", text, where);
+      return true;
+    }
+    if (design) {
+      if (!activeProject) { notify("Open a project first.", true); return true; }
+      const made = await api<{ artifact_id: string; fallback_reason: string | null }>(
+        `/api/v1/projects/${activeProject.project_id}/designs`, {
+          method: "POST", body: JSON.stringify({ kind: design[1].toUpperCase(), brief: design[2].trim(),
+                                                 task_id: task?.task_id ?? null }) });
+      const url = `/api/v1/projects/${activeProject.project_id}/designs/${made.artifact_id}/content`;
+      say(`**${design[1].toLowerCase()}** generated${made.fallback_reason ? " (as SVG)" : ""}.\n\n![${design[2].trim().slice(0, 60)}](${url})\n\n[Open full size](${url}) · it is also listed under Designs.`, text, where);
       return true;
     }
     const service = /^\/service(?:\s+(list|start|stop|logs))?(?:\s+([a-z0-9-]+))?\s*$/.exec(text);
@@ -364,8 +393,8 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         return true;
       }
       const run = await api<{ role: string; write_paths: string[] }>(`/api/v1/tasks/${task.task_id}/agent-runs`, {
-        method: "POST", body: JSON.stringify(/^[A-Z_]+$/.test(agent[1])
-          ? { role: agent[1], instruction: agent[2] } : { agent_name: agent[1], instruction: agent[2] }) });
+        method: "POST", body: JSON.stringify(AGENT_ROLES.includes(agent[1].toUpperCase())
+          ? { role: agent[1].toUpperCase(), instruction: agent[2] } : { agent_name: agent[1], instruction: agent[2] }) });
       setFeedPoke((n) => n + 1);
       setShowActivity(true);
       say(`Asked the **${run.role.toLowerCase().replace(/_/g, " ")}** agent. Its steps show under "See agent activity".`
@@ -431,9 +460,16 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   /** A message in the workspace thread. It never waits for the model: questions are answered and work becomes
    *  task cards in the background, so the next message can be typed at once. */
   const handleSubmitPrompt = async () => {
-    const text = promptText.trim();
+    let text = promptText.trim();
     if ((!text && attachments.length === 0) || submitting) return;
-    if (text.startsWith("/") || text.startsWith("@agent:")) {
+    // "@agent:NAME do X" in the workspace: there is no task yet, so the request itself starts one (or is answered
+    // in chat if it is a question). The named agent is then asked in that task's thread once its spec is approved.
+    const mention = /^@agent:([\w-]+)\s+([\s\S]+)$/.exec(text);
+    if (mention) {
+      notify(`No task is open, so this starts one. Ask @agent:${mention[1]} in the task's thread once its spec is approved.`);
+      text = mention[2].trim();
+    }
+    if (text.startsWith("/")) {
       setSubmitting(true);
       try {
         if (await runCommand(text, null)) { setPromptText(""); return; }
@@ -464,8 +500,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
       return;
     }
     setSubmitting(true);
-    setAnalyzing(true);
-    setAnalysisError(null);
+    let analysedTaskId: string | null = null;
     const run = newRun();
     runRef.current = run;
     try {
@@ -505,6 +540,9 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         if (rejected.length) notify(rejected.map((f) => `${f.file_name}: ${f.rejection_reason}`).join("; "), true);
       }
       handleSelectTask(created.task_id);
+      analysedTaskId = created.task_id;
+      setAnalyzingTaskId(created.task_id);
+      setAnalysisErrors((errors) => { const next = { ...errors }; delete next[created.task_id]; return next; });
       const analysis = await api<{ executable: boolean; kind: string; markdown: string }>(
         `/api/tasks/${created.task_id}/analyze-review?allow_no_repo=true`, { method: "POST", ...run.init });
       await refreshAll();
@@ -516,15 +554,30 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         notify("Stopped. The task is kept; open it and choose Analyze again when you are ready.");
       } else {
         const msg = err instanceof Error ? err.message : "Repository analysis or model review failed";
-        setAnalysisError(msg);
+        if (analysedTaskId) {
+          const failedTask = analysedTaskId;
+          setAnalysisErrors((errors) => ({ ...errors, [failedTask]: msg }));
+        }
         notify(msg, true);
       }
       await refreshAll();
     } finally {
       runRef.current = null;
       setSubmitting(false);
-      setAnalyzing(false);
+      setAnalyzingTaskId(null);
     }
+  };
+
+  /** The top-bar Refresh: projects, tasks and session, the open task, the notifications and the open page. */
+  const refreshEverything = async () => {
+    await refreshAll();
+    if (activeTask) await loadTaskData(activeTask.task_id, activeTask.user_id);
+    window.dispatchEvent(new Event("st:refresh"));
+    setThreadPoke((n) => n + 1);
+    setChildPoke((n) => n + 1);
+    setFeedPoke((n) => n + 1);
+    setPageRefresh((n) => n + 1);
+    notify("Refreshed.");
   };
 
   /** Stop button: abandons the model call this screen is waiting on, and stops the active task's agents. */
@@ -545,6 +598,10 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   };
 
   const signOut = async () => {
+    // Signing out stops your running work; say so first when there is any.
+    const running = await api<{ running_tasks: number }>("/api/v1/me/running-work").catch(() => ({ running_tasks: 0 }));
+    if (running.running_tasks > 0 && !window.confirm(
+      `Signing out stops ${running.running_tasks} running task${running.running_tasks === 1 ? "" : "s"}. Sign out anyway?`)) return;
     try {
       await api("/api/v1/auth/logout", { method: "POST" });
     } finally {
@@ -611,7 +668,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
             <button
               type="button"
               className="icon-btn"
-              onClick={() => void refreshAll()}
+              onClick={() => void refreshEverything()}
               title="Refresh"
               aria-label="Refresh workspace"
             >
@@ -648,10 +705,14 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                               pendingText={pendingText} activeTaskId={activeTask?.task_id ?? null}
                               onOpenTask={(taskId) => handleSelectTask(taskId)}
                               emptyState={<CopilotStream
+                can={can}
+                displayName={session.account.display_name}
+                recentTasks={tasks.filter((t) => t.project_id === activeProject.project_id).slice(0, 3)}
+                onOpenTask={(taskId) => handleSelectTask(taskId)}
                 activeProject={activeProject}
                 activeTask={null}
-                analyzing={analyzing}
-                analysisError={analysisError}
+                analyzing={false}
+                analysisError={null}
                 versions={versions}
                 findings={findings}
                 questions={questions}
@@ -669,10 +730,12 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                 onNotify={notify}
               />} />
                 ) : <CopilotStream
+                can={can}
+                displayName={session.account.display_name}
                 activeProject={activeProject}
                 activeTask={null}
-                analyzing={analyzing}
-                analysisError={analysisError}
+                analyzing={false}
+                analysisError={null}
                 versions={versions}
                 findings={findings}
                 questions={questions}
@@ -727,13 +790,19 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                   <button type="button" className="thread-back" onClick={() => handleSelectTask(null)}>
                     ← Back to the workspace thread</button>
                   <div className="task-pane-title">{activeTask.raw_request.split("\n")[0].slice(0, 140)}</div>
+                  {can.createTask && !["COMPLETED", "ANSWERED", "FAILED", "CANCELLED", "REJECTED", "CLOSED"].includes(activeTask.state) && (
+                    <button type="button" className="btn-secondary btn-small" title="Stop every agent step still running on this task"
+                            onClick={() => void stopWork()}>Stop task</button>
+                  )}
                 </header>
                 <main className="copilot-scroll">
                   <CopilotStream
+                key={activeTask.task_id}
+                can={can}
                 activeProject={activeProject}
                 activeTask={activeTask}
-                analyzing={analyzing}
-                analysisError={analysisError}
+                analyzing={analyzingTaskId === activeTask.task_id}
+                analysisError={analysisErrors[activeTask.task_id] ?? null}
                 versions={versions}
                 findings={findings}
                 questions={questions}
@@ -789,7 +858,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                             selectedProjectId={activeProject?.project_id ?? ""}
                             onSelectProject={selectProject} onRefresh={refreshAll} onNotify={notify} />
             ) : (
-              <ConsoleView view={view} props={{
+              <ConsoleView key={`${view}-${pageRefresh}`} view={view} props={{
                 session, role: activeRole, activeProject, tasks, activeTask,
                 onSelectTask: handleSelectTask, onNavigate: setRequestedView, onNotify: notify,
               }} />
@@ -814,6 +883,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         onDecideRoute={decideRoute}
         onRefresh={refreshAll}
         onNotify={notify}
+        projectId={activeProject?.project_id ?? null}
       />
     </div>
   );

@@ -34,6 +34,23 @@ $env:ST_RUN_E2E="1"; pwsh scripts/check.ps1   # plus Playwright
 
 See the bottom of [STATUS.md](STATUS.md) for the most recent full run.
 
+### 2026-12-11 (manual test round 1)
+
+| Check | Result |
+|---|---|
+| Ruff, mypy (96 source files) | clean |
+| Unit tests | 246 passed, 3 skipped (Windows symlink tests), plus 2 usage-label regression tests |
+| Integration tests | **423 passed**, 2 deselected (live-provider tests, opt-in); usage/gateway/migration subset rerun after the Gemini fix: 57 passed |
+| Vitest | 97 passed |
+| TypeScript, ESLint, production build | clean |
+| Playwright E2E (`e2e/journeys`, `roles`, new `adversarial`) | **20 passed** |
+
+The adversarial suite (`e2e/adversarial.spec.ts`) tries to break the product: forged viewer writes, missing CSRF,
+concurrent Generate from two tabs, malformed `/tool` and `@agent`, fake and oversized uploads, stale snapshots,
+rapid refresh and back/forward, dark-mode contrast, sign-out. It found two bugs, both fixed with regression tests:
+duplicate concurrent document generation, and sign-out stopping a teammate's plan. Manual testing found a third:
+Gemini token usage failed to save (label longer than its column; migration `e8a2c4f6b913`).
+
 ### 2026-12-10 (final, `scripts/check.ps1`, after merging every branch)
 
 | Check | Result |

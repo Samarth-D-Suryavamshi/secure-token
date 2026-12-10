@@ -15,12 +15,20 @@ import {
   ToolOperation,
 } from "../types";
 import { WorkingIndicator } from "./ChatThread";
+import { capabilities, type Capabilities } from "../rbac";
+import { DocumentList } from "./DocumentList";
+import { parseToolCommand } from "./composerUtils";
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { EvaluationChecksEditor } from "./EvaluationChecksEditor";
 import { CheckDraft, draftsFromFormalSpec, draftsToPayload, validateDrafts } from "./evaluationChecks";
 
 type CopilotStreamProps = {
+  /** What the signed-in user may do in this project (VIEWER: read and download only). */
+  can?: Capabilities;
+  displayName?: string;
+  recentTasks?: Task[];
+  onOpenTask?: (taskId: string) => void;
   activeProject: Project | null;
   activeTask: Task | null;
   analyzing: boolean;
@@ -55,6 +63,10 @@ const TOOL_NAMES = [
 ] as const;
 
 export function CopilotStream({
+  can = capabilities("OWNER"),
+  displayName,
+  recentTasks = [],
+  onOpenTask,
   activeProject,
   activeTask,
   analyzing,
@@ -67,8 +79,6 @@ export function CopilotStream({
   taskChatResponse,
   showToolRunner,
   onToggleToolRunner,
-  onPromptSuggestion,
-  onOpenSettings,
   onRefreshTaskData,
   onRefreshAll,
   onNotify,
@@ -85,6 +95,8 @@ export function CopilotStream({
   const [rewriting, setRewriting] = useState(false);
   const [actionBusy, setActionBusy] = useState<"documents" | "handoff" | null>(null);
   const [editedChecks, setEditedChecks] = useState<CheckDraft[] | null>(null);
+  type CheckResult = { tool_name: string; arguments: unknown; status: string | null; exit_code: number | null; error: string | null };
+  const [checkRun, setCheckRun] = useState<"running" | CheckResult[] | null>(null);
 
   const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
   const viewedVersion =
@@ -100,53 +112,38 @@ export function CopilotStream({
     return (
       <div className="copilot-container">
         <section className="welcome-hero" aria-label="Copilot welcome">
-          <h1 className="welcome-title">Hello, Developer</h1>
-          <p className="welcome-subtitle">What should we build and verify today?</p>
+          <h1 className="welcome-title">Hello{displayName ? `, ${displayName.split(" ")[0]}` : ""}</h1>
+          <p className="welcome-subtitle">
+            {can.createTask ? "Ask a question, or describe work to plan, build or fix." : "Open a task to follow it, read its documents and download reports."}
+          </p>
 
-          {!activeProject && (
+          {!activeProject && can.createTask && (
             <div className="assistant-row" style={{ marginTop: "12px" }}>
               <div className="assistant-avatar">
                 <SparkleIcon size={16} />
               </div>
               <div className="assistant-card">
                 <div className="card-header">
-                  <span className="card-title">Workspace setup required</span>
-                  <span className="badge warn">No authorized project</span>
+                  <span className="card-title">No project yet</span>
+                  <span className="badge warn">Setup</span>
                 </div>
                 <p className="muted-text">
-                  Register and authorize a project workspace so Secure Token can analyze your repository and generate a structured requirements review.
+                  Create a project on the Projects page and connect its repository, so Secure Token can read the code.
                 </p>
-                <div className="btn-row">
-                  <button type="button" className="btn-primary" onClick={onOpenSettings}>
-                    Configure workspace
-                  </button>
-                </div>
               </div>
             </div>
           )}
 
-          <div className="suggestion-grid">
-            <button
-              type="button"
-              className="suggestion-card"
-              onClick={() => onPromptSuggestion("Implement input validation and unit tests for the module")}
-            >
-              <strong>Analyze &amp; review a task</strong>
-              <span>Inspect the connected repository and generate a Qwen requirements review.</span>
-            </button>
-            <button
-              type="button"
-              className="suggestion-card"
-              onClick={() => onPromptSuggestion("Refactor configuration loader with strict schema checks")}
-            >
-              <strong>Scoped refactor</strong>
-              <span>Review repository findings, edit Markdown, and approve before document generation.</span>
-            </button>
-            <button type="button" className="suggestion-card" onClick={onOpenSettings}>
-              <strong>Manage workspace</strong>
-              <span>Register a repository path or switch routing policy in Settings.</span>
-            </button>
-          </div>
+          {recentTasks.length > 0 && onOpenTask && (
+            <div className="suggestion-grid" aria-label="Recent tasks">
+              {recentTasks.map((t) => (
+                <button key={t.task_id} type="button" className="suggestion-card" onClick={() => onOpenTask(t.task_id)}>
+                  <strong>{t.raw_request.split("\n")[0].slice(0, 70)}</strong>
+                  <span>{t.state.toLowerCase().replace(/_/g, " ")}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
       </div>
     );
@@ -162,8 +159,27 @@ export function CopilotStream({
   };
   const kind = latestSpec.task_kind ?? "BUILD";
   const docLabel = kind === "FIX" ? "fix spec" : kind === "CHANGE" ? "change spec" : "PRD / Architecture / SDD";
+  const specDocs = (latestVersion?.formal_spec_json as { generated_documents?: Record<string, string> } | undefined)
+    ?.generated_documents ?? null;
+  const shownDocs = generatedDocs ?? specDocs;
+  // Questions and research get an answer in the thread: no spec to review, no documents, no handoff.
+  const conversational = kind === "QUESTION" || kind === "RESEARCH" || activeTask.state === "ANSWERED";
+  // VIEWER: reads the spec and the documents and downloads reports; never edits, approves or hands off.
+  const readOnly = can.readOnly;
   const isLatestApproved =
     latestVersion?.approval_state === "APPROVED" && latestVersion?.readiness_state === "R2";
+
+  const runChecks = async () => {
+    setCheckRun("running");
+    try {
+      const out = await api<{ results: CheckResult[] }>(`/api/tasks/${activeTask.task_id}/checks/run`, { method: "POST" });
+      setCheckRun(out.results);
+      onNotify(`${out.results.filter((r) => r.exit_code === 0).length} of ${out.results.length} checks passed`);
+    } catch (err) {
+      setCheckRun(null);
+      onNotify(err instanceof Error ? err.message : "Could not run the checks", true);
+    }
+  };
 
   const retryAnalysis = async () => {
     const run = newRun();
@@ -313,7 +329,7 @@ export function CopilotStream({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const args = JSON.parse(String(form.get("arguments") || "{}")) as Record<string, unknown>;
+      const args = parseToolCommand(`/tool x ${String(form.get("arguments") || "{}")}`)?.args ?? {};
       const res = await api<ToolExecutionResult>("/api/tools/execute", {
         method: "POST",
         body: JSON.stringify({
@@ -399,6 +415,24 @@ export function CopilotStream({
         </div>
       )}
 
+      {!conversational && readOnly && (
+        <div className="copilot-turn">
+          <div className="assistant-row">
+            <div className="assistant-avatar"><SparkleIcon size={16} /></div>
+            <div className="assistant-card">
+              <div className="card-header">
+                <span className="card-title">Requirement</span>
+                {viewedVersion && <span className="badge accent">v{versionLabel(viewedVersion)} · {viewedVersion.approval_state}</span>}
+              </div>
+              {viewedVersion ? <MarkdownPreview markdown={viewedVersion.description} />
+                : <p className="muted-text">No spec has been written for this task yet.</p>}
+              <DocumentList taskId={activeTask.task_id} docs={shownDocs} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!conversational && !readOnly && (<>
       {/* Turn 1: Editable Markdown Requirements Review */}
       <div className="copilot-turn">
         <div className="assistant-row">
@@ -512,6 +546,25 @@ export function CopilotStream({
                     setSaveState("idle");
                   }}
                 />
+                {checksReadOnly && checkDrafts.some((d) => d.kind === "run_tests" || d.kind === "run_command") && (
+                  <div className="btn-row">
+                    <button type="button" className="btn-secondary" disabled={checkRun === "running"}
+                            onClick={() => void runChecks()}
+                            title="Run the approved command checks now, in the sandbox; the evaluation uses their results">
+                      {checkRun === "running" ? "Running checks..." : "Run checks"}
+                    </button>
+                  </div>
+                )}
+                {Array.isArray(checkRun) && (
+                  <ul className="file-list" aria-label="Check results">
+                    {checkRun.map((r, i) => (
+                      <li key={i}><code>{r.tool_name} {JSON.stringify(r.arguments)}</code>{" "}
+                        <span className={`badge ${r.exit_code === 0 ? "ok" : "err"}`}>
+                          {r.error ? r.error : r.exit_code === null ? (r.status ?? "no result") : `exit ${r.exit_code}`}
+                        </span></li>
+                    ))}
+                  </ul>
+                )}
                 {rewriting && (
                   <WorkingIndicator label="Rewriting the spec"
                                     detail="Reading the repository again and applying your edits and answers" />
@@ -676,7 +729,7 @@ export function CopilotStream({
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={!isLatestApproved || !generatedDocs || actionBusy !== null}
+                disabled={!isLatestApproved || !shownDocs || actionBusy !== null}
                 onClick={() => void acceptAndHandoff()}
               >
                 {actionBusy === "handoff" ? "Sending to harness..." : <>Accept Documents &amp; Send to Harness</>}
@@ -688,18 +741,13 @@ export function CopilotStream({
                                 detail={actionBusy === "handoff" ? "Capturing the snapshot, planning the steps and assigning agents." : undefined} />
             )}
 
-            {generatedDocs && (
-              <div className="sub-list">
-                <div className="sub-item">
-                  <strong>Generated Documents Ready</strong>
-                  <MarkdownPreview markdown={Object.values(generatedDocs).join("\n\n")} />
-                </div>
-              </div>
-            )}
+            <DocumentList taskId={activeTask.task_id} docs={shownDocs} />
 
           </div>
         </div>
       </div>
+
+      </>)}
 
       {/* Turn 3: Controlled Coding Agent Tools */}
       {(showToolRunner || toolOperations.length > 0) && (

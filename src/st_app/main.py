@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -53,7 +54,7 @@ from .threads import router as threads_router
 async def evaluate_task_with_ollama(requirement, manifest, tool_evidence, *, ctx: ModelContext):
     """Advisory, metered task evaluator (replaceable in tests)."""
     return await task_evaluator(ctx)(requirement, manifest, tool_evidence)
-from . import spec_service
+from . import doc_service, spec_service
 from .authz import (
     Principal,
     current_principal,
@@ -111,6 +112,7 @@ from .models import (
 from .pool.auth import PoolError
 from .pool.routes import router as pool_router
 from .repo_analysis import RepoAnalysisError, analyze_repository
+from .reports import router as reports_router
 from .schemas import (
     ApprovalRequest,
     ClaimEvaluationOut,
@@ -162,6 +164,8 @@ async def lifespan(_app: FastAPI):
     from .deployment import verify_deployment
     with SessionLocal() as db:
         verify_deployment(db)
+    from .mailer import warn_if_misconfigured
+    warn_if_misconfigured()
     yield
     stop_local_services()
 
@@ -234,6 +238,7 @@ async def pool_exception_handler(_request: Request, exc: PoolError):
 
 
 app.include_router(identity_router)
+app.include_router(reports_router)
 app.include_router(pool_router)
 app.include_router(core_pool_router)
 app.include_router(telemetry_router)
@@ -395,6 +400,45 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
     except (ValueError, ValidationError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
+
+
+@app.post("/api/tasks/{task_id}/checks/run")
+def run_declared_checks(task_id: str, principal: Principal = Depends(current_principal),
+                        db: Session = Depends(get_db)):
+    """Run every command check declared on the approved requirement, through the sandboxed tool path, so the
+    evaluation finds their results. File checks need no run: they are read from the snapshots."""
+    from .evaluation import CommandCheck, parse_checks
+
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "task not found")
+    versions = latest_requirement_versions_for_task(db, task_id)
+    if not versions or not all(is_explicitly_approved_r2_requirement_version(db, task_id, v) for v in versions):
+        raise HTTPException(409, "approve the requirement first: checks are part of what is approved")
+    try:
+        declared = parse_checks(versions[0].formal_spec_json)
+    except ValueError as exc:
+        raise HTTPException(422, f"the declared checks are malformed: {exc}") from exc
+    results = []
+    for code, checks in declared.items():
+        for check in checks:
+            if not isinstance(check, CommandCheck):
+                continue
+            try:
+                out = execute_coding_agent_tool(ToolExecutionRequest(
+                    task_id=task_id, user_id=principal.user_id, tool_name=check.tool_name,
+                    arguments=check.arguments), db)
+                output = out.get("output") if isinstance(out, dict) else None
+                exit_code = output.get("exit_code") if isinstance(output, dict) else None
+                results.append({"criterion_code": code, "tool_name": check.tool_name, "arguments": check.arguments,
+                                "status": out.get("status") if isinstance(out, dict) else None,
+                                "exit_code": exit_code, "error": None})
+            except HTTPException as exc:
+                results.append({"criterion_code": code, "tool_name": check.tool_name, "arguments": check.arguments,
+                                "status": "REFUSED", "exit_code": None, "error": str(exc.detail)})
+    if not results:
+        raise HTTPException(409, "no command checks are declared on the approved requirement")
+    return {"task_id": task_id, "results": results}
 
 
 @app.get("/api/tasks/{task_id}/tool-operations")
@@ -1695,8 +1739,10 @@ def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: S
         }
 
     try:
+        from .input_text import task_attachments_text
         from .workspace_routes import tagged_paths
 
+        repo_context = {**repo_context, "attachments": task_attachments_text(db, task_id, task_user_id)}
         analysis = spec_service.analyze(db, project_id=project_id, task_id=task_id, raw_request=raw_request,
                                         repo_context=repo_context, actor_id=task_user_id,
                                         explicit_paths=tagged_paths(db, task_id))
@@ -1869,8 +1915,10 @@ def reevaluate_review(
         repo_context = {"repository_path": None, "branch": None, "commit": None, "extracted_files": [],
                         "skipped_files": [], "is_empty": True}
     try:
+        from .input_text import task_attachments_text
         from .workspace_routes import tagged_paths
 
+        repo_context = {**repo_context, "attachments": task_attachments_text(db, task_id, payload.actor_user_id)}
         analysis = spec_service.analyze(db, project_id=project_id, task_id=task_id, raw_request=raw_request,
                                         repo_context=repo_context, actor_id=payload.actor_user_id,
                                         explicit_paths=tagged_paths(db, task_id), revision=revision,
@@ -1955,38 +2003,25 @@ def reevaluate_review(
     return successor
 
 
-def _template_documents_from_requirement(requirement: Requirement, version: RequirementVersion) -> list[dict]:
-    """Deterministic, source-bound documents for the approved R2 requirement contract."""
-    criteria = (version.formal_spec_json or {}).get("acceptance_criteria") or []
-    ac_lines = "\n".join(
-        f"- {item.get('criterion_code', 'AC')}: {item.get('description', '')}"
-        for item in criteria if isinstance(item, dict)
-    ) or "- See the approved requirement contract."
-    source = f"Based on approved requirement v1.{version.version_no - 1}."
-    spec = version.formal_spec_json or {}
-    kind = spec.get("task_kind") or "BUILD"
-    if kind in ("FIX", "CHANGE"):
-        title = "Fix spec" if kind == "FIX" else "Change spec"
-        return [
-            {"document_type": "SPEC", "content_markdown": f"# {title} — {requirement.title}\n\n{source}\n\n"
-                                                          f"{version.description}\n"},
-            {"document_type": "WORKFLOW", "content_markdown": spec_service.workflow_markdown(spec.get("workflow") or [])
-                + f"\n## Acceptance criteria\n\n{ac_lines}\n"},
-        ]
-    return [
-        {"document_type": "PRD", "content_markdown": (
-            f"# PRD — {requirement.title}\n\n{source}\n\n## Scope\n\n{version.description}\n\n"
-            f"## Acceptance criteria\n\n{ac_lines}\n")},
-        {"document_type": "ARCHITECTURE", "content_markdown": (
-            f"# System Architecture — {requirement.title}\n\n{source}\n\n"
-            "Aligned with approved scope and repository findings.\n")},
-        {"document_type": "SDD", "content_markdown": (
-            f"# Software Design Document — {requirement.title}\n\n{source}\n\n## Verification\n\n{ac_lines}\n")},
-    ]
+_GENERATING: set[str] = set()
+_GENERATING_LOCK = threading.Lock()
 
 
 @app.post("/api/tasks/{task_id}/generate-documents")
 def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
+    """One generation per task at a time: a double click or a second tab gets 409 instead of paying twice."""
+    with _GENERATING_LOCK:
+        if task_id in _GENERATING:
+            raise HTTPException(409, "documents are already being generated for this task; wait for them to finish")
+        _GENERATING.add(task_id)
+    try:
+        return _generate_task_documents(task_id, db)
+    finally:
+        with _GENERATING_LOCK:
+            _GENERATING.discard(task_id)
+
+
+def _generate_task_documents(task_id: str, db: Session):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")
@@ -2001,25 +2036,37 @@ def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     if not latest or latest.approval_state != "APPROVED" or latest.readiness_state != "R2":
         raise HTTPException(409, "document generation blocked: current requirements review version must be approved at R2")
 
-    # Spec 07: documents are deterministic templates bound to the approved R2 contract - no model call that can
-    # time out or 502 after the user has already approved the requirement.
     review = db.scalars(select(RequirementsReview).where(
         RequirementsReview.task_id == task_id, RequirementsReview.state == "ACCEPTED",
     ).order_by(RequirementsReview.version_no.desc())).first()
-    docs = _template_documents_from_requirement(requirement, latest)
+    spec = dict(latest.formal_spec_json or {})
+    kind = spec.get("task_kind") or "BUILD"
+    if kind in ("QUESTION", "RESEARCH"):
+        raise HTTPException(409, "no documents: questions and research are answered in the thread")
+    project_id = task.project_id
 
+    def write(prompt: str, task_class: str, max_tokens: int, validator) -> str:
+        return spec_service._call(project_id, task_id, prompt=prompt, stage="ARTIFACT_GENERATION",
+                                  task_class=task_class, role="REQUIREMENT_ANALYST", template="task-document/v1",
+                                  max_tokens=max_tokens, validator=validator)
+
+    written = doc_service.generate(kind=kind, title=requirement.title, spec_markdown=latest.description or "",
+                                   spec=spec, source=f"Based on approved requirement v1.{latest.version_no - 1}.",
+                                   write=write)
     docs_payload: dict[str, str] = {}
+    meta: dict[str, dict] = {}
     rows: list[ProjectDocument] = []
-    for doc in docs:
-        content = doc["content_markdown"]
-        dtype = doc["document_type"]
+    for dtype, doc in written.items():
+        content = doc["markdown"]
         docs_payload[dtype.lower()] = content
+        meta[dtype.lower()] = {"written_by_model": doc["written_by_model"], "error": doc["error"],
+                               "sha256": sha256_bytes(content.encode("utf-8"))}
         if review is not None:
             rows.append(ProjectDocument(review_id=review.review_id, document_type=dtype,
-                content_markdown=content, content_sha256=sha256_bytes(content.encode("utf-8")), state="DRAFT"))
+                content_markdown=content, content_sha256=meta[dtype.lower()]["sha256"], state="DRAFT"))
     db.add_all(rows)
-    spec = dict(latest.formal_spec_json or {})
     spec["generated_documents"] = docs_payload
+    spec["generated_documents_meta"] = meta
     spec["documents_accepted"] = False
     latest.formal_spec_json = spec
     task.state = "DOCUMENTS_GENERATED"
@@ -2049,16 +2096,27 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     if spec.get("documents_accepted"):
         raise HTTPException(409, "handoff already completed for this requirements review version")
 
+    def latest_pre() -> ProjectSnapshot | None:
+        return db.scalars(select(ProjectSnapshot).where(
+            ProjectSnapshot.task_id == task_id, ProjectSnapshot.snapshot_kind == "PRE",
+            ProjectSnapshot.status != "STALE",
+        ).order_by(ProjectSnapshot.captured_at.desc())).first()
+
+    pre_snap = latest_pre()
+    if not pre_snap:
+        # No usable PRE snapshot (never captured, or every capture went stale): capture one now, so the handoff
+        # is one step. Approving it is still a separate, human decision on the Approvals page.
+        create_snapshot(task_id, db)
+        task = db.get_one(Task, task_id, with_for_update=True)
+        latest = db.get_one(RequirementVersion, latest.requirement_version_id)
+        spec = dict(latest.formal_spec_json or {})
+        if spec.get("documents_accepted"):
+            raise HTTPException(409, "handoff already completed for this requirements review version")
+        pre_snap = latest_pre()
+        if not pre_snap:
+            raise HTTPException(409, "handoff blocked: the pre-execution snapshot could not be captured")
     spec["documents_accepted"] = True
     latest.formal_spec_json = spec
-    pre_snap = db.scalars(
-        select(ProjectSnapshot).where(
-            ProjectSnapshot.task_id == task_id,
-            ProjectSnapshot.snapshot_kind == "PRE",
-        ).order_by(ProjectSnapshot.captured_at.desc())
-    ).first()
-    if not pre_snap:
-        raise HTTPException(409, "handoff blocked: pre-execution snapshot is missing")
     # Source snapshots and reviews have their own per-task version sequences.
     source_version_no = (db.scalar(select(func.max(RequirementSourceSnapshot.version_no)).where(
         RequirementSourceSnapshot.task_id == task_id)) or 0) + 1

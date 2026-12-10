@@ -237,14 +237,34 @@ function SnapshotsSection({ taskId, role, onNotify }: Props) {
     if (deciding) return;
     setDeciding(true);
     try {
-      if (await send(path, body, onNotify, ok)) await reload();
+      await send(path, body, onNotify, ok);
+      await reload();  // also after a refusal: an approval that found the files changed marks the snapshot STALE
     } finally {
       setDeciding(false);
     }
   };
+  const hasStale = state.kind === "READY" && state.data.some((s) => s.kind === "PRE" && s.status === "STALE");
+  const hasUsable = state.kind === "READY" && state.data.some((s) => s.kind === "PRE"
+    && ["CAPTURED", "AWAITING_APPROVAL", "APPROVED"].includes(s.status));
+  const recapture = () => void decide(`/api/tasks/${taskId}/snapshot`, undefined,
+    "New snapshot captured: review and approve it");
   return (
     <div className="drawer-section">
-      <h3>Snapshots</h3>
+      <div className="card-header">
+        <h3>Snapshots</h3>
+        {approver && (
+          <button type="button" className="btn-secondary btn-small" disabled={deciding} onClick={recapture}
+                  title="Record the project's files as they are now, so agents start from the current state">
+            Capture a new snapshot
+          </button>
+        )}
+      </div>
+      {hasStale && !hasUsable && (
+        <p className="usage-note" role="note">
+          The files changed after the last snapshot was taken, so it is stale and cannot be approved.
+          {approver ? " Capture a new snapshot, then approve it." : " Ask an owner, admin or reviewer to capture a new one."}
+        </p>
+      )}
       <StateNote state={state} empty="No snapshots captured for this task." />
       {state.kind === "READY" && (
         <div className="sub-list" aria-label="Snapshots">
@@ -255,6 +275,12 @@ function SnapshotsSection({ taskId, role, onNotify }: Props) {
                 <span className={tone(s.status)}>{s.status}</span>
               </div>
               <TechDetails role={role} items={[["Fingerprint", s.root_hash]]} />
+              {s.files === 0 && (
+                <p className="usage-note" role="note">
+                  No files were captured: this project has no repository folder connected, or the folder is empty.
+                  Set the folder on the Projects page (or in Settings), then capture a new snapshot.
+                </p>
+              )}
               <p className="muted-text">
                 {s.files} files ({s.excluded} excluded) · commit {s.git_head ? s.git_head.slice(0, 10) : "unknown"}
                 {s.git_dirty ? " · dirty" : ""} · baseline {s.baseline_health?.status ?? "NOT_RUN"}
@@ -277,6 +303,7 @@ function SnapshotsSection({ taskId, role, onNotify }: Props) {
                   </button>
                 </div>
               )}
+              {s.status === "STALE" && <p className="muted-text">Stale: the files changed after this capture.</p>}
               {s.kind === "PRE" && ["CAPTURED", "AWAITING_APPROVAL"].includes(s.status) && s.project_snapshot_id !== newestPending && (
                 <p className="muted-text">Superseded by a newer capture; no decision needed.</p>
               )}

@@ -36,7 +36,13 @@ Kinds: `escalation.raised`, `escalation.changed`, `budget.alert`, `task.failed`,
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/auth/login`, `/auth/logout` | Sign in / out |
+| POST | `/auth/login`, `/auth/logout` | Sign in / out (sign-out stops the plans you started) |
+| GET | `/me/running-work` | How many tasks have agent steps running in plans you started |
+| POST | `/me/email`; `/auth/email-change/confirm` | Change your email (password required; confirmed from the new inbox) |
+| GET | `/email-status` | Email delivery mode, sender and configuration problems |
+| DELETE | `/projects/{id}/agents/{agent_id}` | Retire a custom agent (owner/admin; history kept) |
+| GET | `/projects/{id}/report?format=md\|pdf` | Project report (all roles) |
+| GET | `/projects/{id}/model-status` | Which task types have a working model |
 | POST | `/auth/register` | Create an account from an invitation token |
 | POST | `/auth/invitations/accept` | Join a project |
 | POST | `/auth/password/change` | Change password |
@@ -90,8 +96,11 @@ Kinds: `escalation.raised`, `escalation.changed`, `budget.alert`, `task.failed`,
 | POST | `/api/requirements/{version_id}/approve`, `/reject`, `/successor` | Decide or supersede a version |
 | GET, POST | `/api/requirements/{version_id}/findings`, `/questions` | Findings and clarifying questions |
 | GET, POST | `/api/requirements/questions/{question_id}/answers` | Answers |
-| POST | `/api/tasks/{id}/generate-documents` | PRD / Architecture / SDD from templates |
-| POST | `/api/tasks/{id}/handoff` | Accept documents and hand off to the harness |
+| POST | `/api/tasks/{id}/generate-documents` | Model-written documents for the task's kind (BUILD: PRD/Architecture/SDD; FIX/CHANGE: spec; 409 for questions, or while a generation for the task is running) |
+| GET | `/api/tasks/{id}/documents/{name}/download?format=md\|pdf` | Download one document |
+| GET | `/api/tasks/{id}/report?format=md\|pdf` | Task report: requirement, documents, plan, evaluation, usage (all roles) |
+| POST | `/api/tasks/{id}/checks/run` | Run the approved requirement's declared command checks (sandboxed) |
+| POST | `/api/tasks/{id}/handoff` | Accept documents and hand off to the harness (captures a PRE snapshot if none exists) |
 | GET | `/api/tasks/{id}/documents`, `/harness/handoff` | Read documents / handoff record |
 | POST | `/api/tasks/{id}/snapshot`, `/snapshots/post` | Capture PRE / POST snapshot (idempotent for an unchanged tree) |
 | GET | `/api/tasks/{id}/snapshots`, `/context-reconstruction`, `/evidence-hash` | Snapshot history and evidence |
@@ -144,13 +153,15 @@ The older duplicate review pipeline (`/api/tasks/{id}/requirements/reviews*`, `/
 | GET | `/projects/{id}/quality` | Quality KPIs |
 | GET, POST | `/benchmarks`; POST `/benchmarks/{id}/runs`; GET `/benchmarks/{id}/report` | Benchmarks |
 | GET | `/projects/{id}/usage`, `/tasks/{id}/usage`, `/tasks/{id}/route-decisions`, `/model-registry` | Usage and routing |
+| GET | `/projects/{id}/model-calls?locality=LOCAL\|CENTRAL&status=failed` | Model calls, filterable (Usage tiles) |
 
 ## Core side of the Pool — `/api/v1`
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/pool/core-signing-key` | Core's export public key |
-| GET, POST | `/projects/{id}/pool-integrations` | Provider connections (owner/admin) |
+| GET, POST | `/projects/{id}/pool-integrations` | Provider connections (list: owner/admin/member; connect: owner) |
+| POST | `/projects/{id}/pool-integrations/demo` | Development only: connect the simulated provider in one step (owner) |
 | GET | `/projects/{id}/tasks/{task}/pool-consents`; POST `/projects/{id}/pool-consents/{id}/withdraw` | Consents (recorded when filing) and withdrawal |
 | GET | `/projects/{id}/tasks/{task}/pool-claim-preview` | Auto-captured claim details, eligibility, claim types and evidence categories |
 | POST | `/projects/{id}/tasks/{task}/pool-claim-draft` | The exact payload that filing with these options would sign (nothing stored) |

@@ -23,7 +23,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from . import code_index, core_llm, research
+from . import code_index, core_llm, input_text, research
 from .cancellation import RunCancelled
 from .context_service import ContextError, index_repository
 from .gateway import CallRequest, GatewayError
@@ -115,10 +115,22 @@ def _call(project_id: str, task_id: str, *, prompt: str, stage: str, task_class:
         except GatewayError as exc:
             if exc.error_class == "CANCELLED":
                 raise RunCancelled("stopped by the user") from exc
-            errors.append(f"{model_key}: {exc}")
+            errors.append(f"{model_key}: {_plain_error(exc)}")
             if exc.error_class in core_llm.NO_FAILOVER:
                 break
     raise SpecGenerationError("; ".join(errors) or "no model available")
+
+
+def _plain_error(exc: GatewayError) -> str:
+    """One readable reason per model, e.g. 'timed out', 'rate limited', 'no credit'."""
+    text = str(exc)
+    for needle, said in (("429", "rate limited"), ("402", "no credit or paid only"), ("401", "API key rejected"),
+                         ("403", "access refused"), ("Timeout", "timed out"), ("ConnectError", "not reachable"),
+                         ("ConnectionError", "not reachable"), ("INVALID_RESPONSE", "unusable answer")):
+        if needle in text:
+            return said
+    return {"MODEL_TIMEOUT": "timed out", "PROVIDER_FAILURE": "provider error",
+            "MODEL_UNAVAILABLE": "unavailable"}.get(exc.error_class, exc.error_class.lower().replace("_", " "))
 
 
 def _model_classifier(project_id: str, task_id: str):
@@ -248,6 +260,7 @@ def build_prompt(raw_request: str, analysis: Analysis, repo_context: dict, revis
             + "\nThe server adds the located code, impact map, agent workflow and sources itself: do not write "
               "them. Do not include raw internal hashes or secrets.\n\n"
               f"User request:\n{raw_request}\n\n"
+              f"{input_text.prompt_block(repo_context.get('attachments') or [])}"
               f"Located code (from the code index):\n{located}\n\n"
               f"Impact (files that use the located symbols):\n{impact}\n\n"
               f"Planned agent workflow:\n{workflow}\n\n"

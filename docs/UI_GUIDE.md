@@ -44,11 +44,12 @@ Light/Dark switch is in the top bar. The UI only shapes what is offered; the ser
 
 ## Provider portal (`/provider`)
 
-A separate sign-in for insurance-provider staff. A user with several roles gets a **Working as** switcher; each role
-has its own workspace: Claimant, Review desk, Senior review desk, Policy studio, Policy approvals, Pool
-administration, Organization and Audit. Each workspace opens with **Your responsibilities**: what the role is
-responsible for, what it can do and what it may never do. The claims table shows type, status, approved and settled
-credits; a claim's detail shows the claimant's reason, the evidence sent, decisions, the token calculation and the
-ledger entries. Pool administrators and the organization owner also get **Pool balance** (balance, funded and paid
-out per client, with **Add funds**), **People & roles** (add people, grant or remove roles) and **Integrations**
-(confirm connected projects); auditors and senior reviewers see the balance read-only. See [INSURANCE.md](INSURANCE.md).
+A separate sign-in for insurance-provider staff. There are two roles, each with its own workspace opening with
+**Your responsibilities**:
+- **Pool owner**: claims and appeals (take the next claim, decide it), pool dashboard with **Add funds**, policies
+  (write, submit, approve, activate), ledger, integrations (**Create integration**, revoke), people and roles (owner
+  or claimant), audit log.
+- **Claimant**: my claims, file a claim (paste the claim token), pool dashboard (read-only), my ledger rows.
+
+The claims table shows type, status, approved and settled credits; a claim's detail shows the claimant's reason, the
+evidence sent, decisions, the token calculation and the ledger entries. See [INSURANCE.md](INSURANCE.md).

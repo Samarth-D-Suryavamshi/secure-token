@@ -1,3 +1,4 @@
+import { MarkdownPreview } from "./MarkdownPreview";
 import { FeedbackButton } from "./FeedbackButton";
 import { SparkleIcon } from "./Icons";
 
@@ -36,7 +37,7 @@ export function ChatThread({ messages, waiting, projectId }: { messages: ChatMes
           <div className="assistant-row">
             <div className="assistant-avatar"><SparkleIcon size={16} /></div>
             <div className="assistant-card chat-reply">
-              <p className="chat-text">{message.text}</p>
+              <div className="chat-text"><MarkdownPreview markdown={message.text} /></div>
               <div className="chat-meta">
                 {message.model && <span className="chat-model">{message.model}</span>}
                 {projectId && message.model !== "Secure Token" && (

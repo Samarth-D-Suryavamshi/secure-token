@@ -487,9 +487,8 @@ class Vote:
 
 def quorum_requirement(kind: str, requires_two_person: bool) -> tuple[int, bool]:
     """(distinct reviewers, senior required)."""
-    if kind == "appeal":
-        return 2, True
-    return (2, True) if requires_two_person else (1, False)
+    # Two roles only: the owner decides claims and appeals alone. Conflicts cannot arise from one vote.
+    return 1, False
 
 
 def evaluate_quorum(votes: list[Vote], needed: int, senior_required: bool) -> tuple[str, str | None]:

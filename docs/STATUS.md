@@ -93,3 +93,31 @@ of `ST_ALLOW_LOCAL_SERVICES`, cross-project sweep over every id-bearing route, 5
 
 Merged `feat/sandbox-image-and-checks` (collaborator): the sandbox image and declarable evaluation checks
 ([EVALUATION.md](EVALUATION.md)), adapted to model-written criteria. All branches were merged into `main`.
+
+## Manual test round 1, 2026-12-11
+
+About 30 faults reported from manual testing were fixed on `fix/manual-test-round-1`:
+- **Threads:** per-task state (no stale "Agents are working", no data from the previous thread); chat questions
+  show no document or handoff panels; the sidebar scrolls; Feedback and Inbox "Open the task" opens it; Refresh
+  reloads the open task, notifications and the page; the dark-mode notification panel is readable.
+- **Documents:** model-written per kind, validated, labelled when they are template drafts, downloadable as
+  Markdown or PDF, plus task and project reports; uploaded PDF, DOCX and text files are read into the analysis.
+- **Chat and tools:** greetings and questions stay chat; `/tool` accepts Windows paths and a short form; `.env` and
+  key files can never be read; `@agent` in the workspace starts the work; `/design` makes a design in the thread;
+  a Stop button per task; sign-out stops your plans after a warning.
+- **Workflow:** handoff captures a missing PRE snapshot; stale snapshots can be recaptured; declared checks can be
+  run; one clean error line per model.
+- **Roles:** viewers read and download only; searchable dropdowns for adding members and transferring ownership;
+  custom agents can be deleted.
+- **Insurance:** two roles (owner, claimant); one-click demo connect; Create integration in the portal; every connect
+  field says where its value comes from; claim token copy and next steps.
+- **Email:** clear SMTP warnings, sender falls back to `SMTP_USERNAME`, demo addresses never hit SMTP, verified
+  email change.
+- **Found by the new adversarial browser suite and fixed:** duplicate concurrent document generation; sign-out
+  stopping a teammate's plan on your task.
+- **Found in manual testing and fixed:** Gemini replies failed to save their token usage (37-character label in a
+  32-character column); widened by migration `e8a2c4f6b913`, the current head.
+- **Results:** 423 integration, 248 unit, 97 Vitest and 20 Playwright tests pass; lint, types and build are clean.
+- **Still open:** the browser Back button leaves the single-page app (no URL routing); the generation guard is per
+  process; real email needs your Gmail App Password; real documents need a reachable model.
+

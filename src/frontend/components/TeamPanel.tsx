@@ -3,6 +3,7 @@ import { api } from "../api";
 import { capabilities, Role } from "../rbac";
 import { DataTable, Section } from "../ui/console";
 import { formatDate } from "../pages/format";
+import { Combobox } from "./Combobox";
 
 type Member = {
   display_name: string;
@@ -30,8 +31,9 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [issuedToken, setIssuedToken] = useState<{ token: string; link: string; delivery: string } | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [search, setSearch] = useState("");
   const [picked, setPicked] = useState("");
+  const [newOwner, setNewOwner] = useState("");
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Admins can neither grant ADMIN nor change another admin (identity.change_role).
   const assignable: Role[] = can.inviteAdmin ? ["ADMIN", "REVIEWER", "MEMBER", "VIEWER"] : ["REVIEWER", "MEMBER", "VIEWER"];
 
@@ -44,8 +46,11 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
         const found = await api<{ people: Candidate[] }>(`/api/v1/projects/${projectId}/member-candidates?limit=200`);
         setCandidates(found.people);
       }
+      setLoadError(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Unable to load team", true);
+      const msg = err instanceof Error ? err.message : "Unable to load team";
+      setLoadError(msg);
+      onNotify(msg, true);
     }
   }, [projectId, can.viewMembers, can.manageTeam, onNotify]);
 
@@ -73,11 +78,7 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
       method: "POST", body: JSON.stringify({ email: person.email, role }) }),
       `${person.display_name} added as ${role}.`, "Could not add the member");
     setPicked("");
-    setSearch("");
   };
-
-  const shown = candidates.filter((c) => !search.trim()
-    || `${c.display_name} ${c.email}`.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 50);
 
   const invite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -100,11 +101,12 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
 
   const transfer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const membershipId = new FormData(event.currentTarget).get("membership_id");
+    const membershipId = newOwner;
     if (!membershipId) return;
     await run(() => api(`/api/v1/projects/${projectId}/ownership-transfer`, {
       method: "POST", body: JSON.stringify({ membership_id: membershipId }),
     }), "Ownership transferred. Your role is now ADMIN.", "Ownership transfer failed");
+    setNewOwner("");
   };
 
   const editable = (member: Member) => can.manageTeam && !!member.membership_id && member.role !== "OWNER"
@@ -153,13 +155,11 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
           <p className="muted-text">Pick someone who already has an account in your organization. They join at once.</p>
           <form className="inline-form" onSubmit={addExisting}>
             <div className="field-row">
-              <input className="field" type="search" placeholder="Search by name or email" aria-label="Search people"
-                     value={search} onChange={(event) => setSearch(event.target.value)} />
-              <select className="field" aria-label="Person to add" value={picked} required
-                      onChange={(event) => setPicked(event.target.value)}>
-                <option value="" disabled>{shown.length ? "Choose a person" : "No one left to add"}</option>
-                {shown.map((c) => <option key={c.user_id} value={c.user_id}>{c.display_name} · {c.email}</option>)}
-              </select>
+              <Combobox label="Person to add" placeholder="Click to see everyone, or type a name or email"
+                        value={picked} onChange={setPicked}
+                        emptyText={loadError ? `Could not load people: ${loadError}`
+                          : "Everyone with an account is already a member. Invite someone new below."}
+                        options={candidates.map((c) => ({ value: c.user_id, label: c.display_name, detail: c.email }))} />
               <select className="field" name="role" aria-label="Role for the new member" defaultValue="MEMBER">
                 {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
@@ -218,13 +218,13 @@ export function TeamPanel({ projectId, role, currentUserId, onNotify }: TeamPane
           <p className="muted-text">Hand the project to another member. You become an admin; this needs a recent sign-in.</p>
           <form className="inline-form" onSubmit={transfer}>
             <div className="field-row">
-              <select className="field" name="membership_id" aria-label="New owner" defaultValue="">
-                <option value="" disabled>Choose a member</option>
-                {members.filter((m) => m.membership_id && m.user_id !== currentUserId).map((m) => (
-                  <option key={m.membership_id} value={m.membership_id}>{m.display_name} · {m.role}</option>
-                ))}
-              </select>
-              <button type="submit" className="btn-danger">Transfer</button>
+              <Combobox label="New owner" placeholder="Click to see members, or type a name"
+                        value={newOwner} onChange={setNewOwner}
+                        emptyText="No other members yet. Add someone above first."
+                        options={members.filter((m) => m.membership_id && m.user_id !== currentUserId).map((m) => ({
+                          value: m.membership_id as string, label: m.display_name,
+                          detail: `${m.role}${m.email ? ` · ${m.email}` : ""}` }))} />
+              <button type="submit" className="btn-danger" disabled={!newOwner}>Transfer</button>
             </div>
           </form>
         </Section>

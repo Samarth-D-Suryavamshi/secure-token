@@ -61,13 +61,16 @@ def project_usage(project_id: str, since: datetime | None = None, until: datetim
 
 
 @router.get("/api/v1/projects/{project_id}/model-calls")
-def project_model_calls(project_id: str, stage: str | None = None, model: str | None = None, limit: int = 200,
+def project_model_calls(project_id: str, stage: str | None = None, model: str | None = None,
+                        locality: str | None = None, status: str | None = None, limit: int = 200,
                         principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER")),
                         db: Session = Depends(get_db)):
-    """The calls behind one Usage row (a stage, or a provider/model). Members see only their own tasks' calls."""
+    """The calls behind one Usage row or tile: a stage, a provider/model, a locality (LOCAL/CENTRAL) or
+    ``status=failed`` (every call that did not succeed). Calls made outside a task (workspace chat) are included
+    for OWNER/ADMIN. Members see only their own tasks' calls."""
     query = (select(ModelCall, TokenUsageSnapshot)
              .outerjoin(TokenUsageSnapshot, TokenUsageSnapshot.model_call_id == ModelCall.model_call_id)
-             .join(Task, Task.task_id == ModelCall.task_id).where(Task.project_id == project_id))
+             .outerjoin(Task, Task.task_id == ModelCall.task_id).where(ModelCall.project_id == project_id))
     if principal.project_role not in ("OWNER", "ADMIN"):
         query = query.where(Task.user_id == principal.user_id)
     if stage:
@@ -75,6 +78,15 @@ def project_model_calls(project_id: str, stage: str | None = None, model: str | 
     if model:
         provider, _, model_id = model.partition("/")
         query = query.where(ModelCall.provider_id == provider, ModelCall.model_id == model_id)
+    if locality:
+        if locality.upper() not in ("LOCAL", "CENTRAL"):
+            raise HTTPException(422, "locality must be LOCAL or CENTRAL")
+        query = query.where(ModelCall.execution_class == locality.upper())
+    if status:
+        if status.lower() == "failed":
+            query = query.where(ModelCall.status != "SUCCEEDED")
+        else:
+            query = query.where(ModelCall.status == status.upper())
     rows = db.execute(query.order_by(ModelCall.started_at.desc()).limit(max(1, min(limit, 500)))).all()
     return {"calls": [_call_view(call, usage) for call, usage in rows]}
 
@@ -130,3 +142,30 @@ def model_registry(db: Session = Depends(get_db)):
              "benchmarked_task_classes": sorted(k for k, v in (m.benchmark_profile or {}).items()
                                                 if v.get("quality_gate_passed"))}
             for m in db.scalars(select(ModelRegistry).order_by(ModelRegistry.model_key)).all()]
+
+
+@router.get("/api/v1/projects/{project_id}/model-status")
+def model_status(project_id: str, principal: Principal = Depends(require_project_role(*ALL_ROLES)),
+                 db: Session = Depends(get_db)):
+    """Settings -> Models: which providers have a key, and which model each kind of work would use now, with the
+    last result each of those models had in this project. No keys or secrets are returned."""
+    from sqlalchemy import func
+
+    from . import core_llm, model_quota
+    from .telemetry_models import TASK_CLASSES
+
+    providers = [{"provider": name, "configured": p.configured(), "model": p.model_key()}
+                 for name, p in core_llm.CENTRAL_PROVIDERS.items()]
+    last: dict[str, str] = {}
+    latest = (select(ModelCall.model_id, func.max(ModelCall.started_at).label("at"))
+              .where(ModelCall.project_id == project_id).group_by(ModelCall.model_id).subquery())
+    for model_id, status in db.execute(select(ModelCall.model_id, ModelCall.status).join(
+            latest, (latest.c.model_id == ModelCall.model_id) & (latest.c.at == ModelCall.started_at))).all():
+        last[model_id] = status
+    work = []
+    for task_class in TASK_CLASSES:
+        chain = core_llm.model_chain(task_class)[:3]
+        work.append({"task_class": task_class, "models": [
+            {"model": key, "cooling_seconds": round(model_quota.cooling(key)),
+             "last_status": last.get(key) or last.get(key.split("/", 1)[-1])} for key in chain]})
+    return {"local_model": core_llm.local_model_key(), "providers": providers, "work": work}

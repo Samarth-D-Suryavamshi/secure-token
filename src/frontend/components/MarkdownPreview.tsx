@@ -4,9 +4,25 @@ type MarkdownPreviewProps = {
   markdown: string;
 };
 
+/** Only our own API (same origin) may be embedded as an image; links may be http(s) or same-origin paths. */
+const SAFE_IMAGE = /^\/api\/[\w./?=&%-]+$/;
+const SAFE_LINK = /^(https?:\/\/[^\s"]+|\/api\/[\w./?=&%-]+)$/;
+
 function renderInline(text: string) {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(!\[[^\]]*\]\([^)\s]+\)|\[[^\]]+\]\([^)\s]+\)|`[^`]+`|\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
+    const image = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(part);
+    if (image) {
+      return SAFE_IMAGE.test(image[2])
+        ? <img key={idx} className="md-image" src={image[2]} alt={image[1]} loading="lazy" />
+        : <Fragment key={idx}>{image[1]}</Fragment>;
+    }
+    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
+    if (link) {
+      return SAFE_LINK.test(link[2])
+        ? <a key={idx} href={link[2]} target="_blank" rel="noopener noreferrer">{link[1]}</a>
+        : <Fragment key={idx}>{link[1]}</Fragment>;
+    }
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       return <code key={idx} className="md-inline-code">{part.slice(1, -1)}</code>;
     }

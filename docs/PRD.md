@@ -52,11 +52,11 @@ evidence.
 | # | Feature | What the user gets | Status |
 |---|---|---|---|
 | 1 | Sign-in and roles | Password + TOTP MFA, step-up for privileged actions, invitations, password reset, per-project roles | Built |
-| 2 | Chat and task intake | Chat answers questions. A task is classified FIX / CHANGE / BUILD / RESEARCH / QUESTION; files can be uploaded and @-tagged | Built (URL inputs not built) |
+| 2 | Chat and task intake | Chat answers questions and small talk. A task is classified FIX / CHANGE / BUILD / RESEARCH / QUESTION; uploaded PDF, DOCX and text files are read; `@file`, `@agent`, `/tool` (Windows paths too) and `/design` | Built (URL inputs not built) |
 | 3 | Requirement review | Model-written spec with findings and questions; versions R0/R1/R2; only an approved R2 drives work | Built |
 | 4 | Evaluation checks | Each criterion declares how it is verified (test command, file exists/changed/unchanged) | Built ([EVALUATION.md](EVALUATION.md)) |
 | 5 | PRE/POST snapshots | Hashed manifest of every file; approval by exact root hash; any change makes it STALE | Built |
-| 6 | Selective documents | PRD / architecture / SDD / API / test plan only when the requirement needs them | Built (deterministic templates) |
+| 6 | Documents and reports | Model-written PRD / Architecture / SDD (BUILD) or fix/change spec, validated against the criteria; labelled template when no model is reachable; Markdown/PDF download; task and project reports | Built |
 | 7 | Planning | DAG of plan tasks from templates (DEBUG / CHANGE / BUILD); saved plan templates | Built |
 | 8 | Agent harness | Workers claim steps with leases; isolated workspaces; least-privilege grants; budgets; sandboxed commands; stop and resume | Built |
 | 9 | Specialist model routing | Each task class goes to the best free model for it; rate-limited models are skipped at once; out-of-credit providers are switched off | Built ([MODEL_SELECTION.md](MODEL_SELECTION.md)) |
@@ -66,8 +66,10 @@ evidence.
 | 13 | Notifications | Bell with unread count; escalations, budget alerts, failures, review decisions; email | Built |
 | 14 | Escalations | Members request roles or budget; chain to admins/owner; resolve or reject (race-safe) | Built |
 | 15 | Generation studio | SVG/raster images, design and template generation | Built |
-| 16 | Simulated Insurance Pool | Claims from signed evidence, provider roles, appeals, ledger, RLS-isolated tenant | Built (policy form editor, 365-day deletion not built) |
+| 16 | Simulated Insurance Pool | Claims from signed evidence; two roles (owner, claimant); one-click demo connect; appeals; ledger; RLS-isolated tenant | Built (policy form editor, 365-day deletion not built) |
 | 17 | Feedback | "Not satisfied" on any result, tracked to resolution | Built |
+| 17a | Account and email | Verified email change; SMTP problems explained in Settings; demo addresses kept in the outbox | Built |
+| 17b | Stop and sign-out | Stop any task; sign-out stops the plans you started, after a warning | Built |
 | 18 | Token benchmark | 30 frozen cases, baseline vs ST vs ST+lean | Built, **never validly run** |
 | — | Memory digest, prompt-cache tiers, Core RLS, context inspection page, `/api/v1` completion, retention job, SSO | — | Not built (plan in [ROADMAP_SPEC.md](ROADMAP_SPEC.md)) |
 
