@@ -31,6 +31,7 @@ from .evaluation import evaluate_execution
 from .harness_routes import router as harness_router
 from .quality_routes import router as quality_router
 from .review_routes import router as review_router
+from .role_ops_routes import router as role_ops_router
 from .services_control import router as services_router
 from .services_control import stop_all as stop_local_services
 from .snapshot_routes import router as snapshot_router
@@ -202,6 +203,7 @@ app.include_router(artifact_router)
 app.include_router(workspace_router)
 app.include_router(threads_router)
 app.include_router(services_router)
+app.include_router(role_ops_router)
 app.include_router(retired_router)
 
 

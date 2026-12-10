@@ -6,7 +6,7 @@
 export type Role = "OWNER" | "ADMIN" | "REVIEWER" | "MEMBER" | "VIEWER";
 export type View =
   | "overview" | "workspace" | "tasks" | "approvals" | "projects" | "team" | "agents" | "usage" | "security" | "insurance"
-  | "feedback";
+  | "feedback" | "inbox";
 
 export type Capabilities = {
   createTask: boolean;
@@ -26,6 +26,13 @@ export type Capabilities = {
   fileClaim: boolean;
   viewUsage: boolean;
   viewSecurityEvents: boolean;
+  raiseEscalation: boolean;
+  handleEscalation: boolean;
+  manageBudget: boolean;
+  archiveProject: boolean;
+  exportAudit: boolean;
+  exportUsage: boolean;
+  commentReview: boolean;
   readOnly: boolean;
 };
 
@@ -33,7 +40,8 @@ const NONE: Capabilities = {
   createTask: false, connectRepository: false, viewMembers: false, manageTeam: false, inviteAdmin: false,
   transferOwnership: false, manageAgents: false, viewAgents: false, approveSnapshot: false, waiveArtifact: false,
   acceptArtifact: false, createPlan: false, review: false, approveCorrection: false, fileClaim: false,
-  viewUsage: false, viewSecurityEvents: false, readOnly: true,
+  viewUsage: false, viewSecurityEvents: false, raiseEscalation: false, handleEscalation: false, manageBudget: false,
+  archiveProject: false, exportAudit: false, exportUsage: false, commentReview: false, readOnly: true,
 };
 
 export function capabilities(role: Role | null | undefined): Capabilities {
@@ -42,20 +50,24 @@ export function capabilities(role: Role | null | undefined): Capabilities {
       return { ...NONE, createTask: true, connectRepository: true, viewMembers: true, manageTeam: true,
                inviteAdmin: true, transferOwnership: true, manageAgents: true, viewAgents: true,
                approveSnapshot: true, waiveArtifact: true, acceptArtifact: true, createPlan: true, review: true,
-               approveCorrection: true, fileClaim: true, viewUsage: true, viewSecurityEvents: true, readOnly: false };
+               approveCorrection: true, fileClaim: true, viewUsage: true, viewSecurityEvents: true,
+               handleEscalation: true, manageBudget: true, archiveProject: true, exportAudit: true, exportUsage: true,
+               commentReview: true, readOnly: false };
     case "ADMIN":
       return { ...NONE, createTask: true, connectRepository: true, viewMembers: true, manageTeam: true,
                manageAgents: true, viewAgents: true, approveSnapshot: true, waiveArtifact: true, acceptArtifact: true,
                createPlan: true, review: true, approveCorrection: true, fileClaim: true, viewUsage: true,
-               viewSecurityEvents: true, readOnly: false };
+               viewSecurityEvents: true, raiseEscalation: true, handleEscalation: true, manageBudget: true,
+               exportUsage: true, commentReview: true, readOnly: false };
     case "MEMBER":
       return { ...NONE, createTask: true, viewMembers: true, viewAgents: true, acceptArtifact: true, createPlan: true,
-               review: true, viewUsage: true, readOnly: false };
+               review: true, viewUsage: true, raiseEscalation: true, exportUsage: true, readOnly: false };
     case "REVIEWER":
       return { ...NONE, viewMembers: true, viewAgents: true, approveSnapshot: true, acceptArtifact: true,
-               review: true, viewUsage: true, readOnly: false };
+               review: true, viewUsage: true, raiseEscalation: true, exportUsage: true, commentReview: true,
+               readOnly: false };
     case "VIEWER":
-      return { ...NONE, viewUsage: true };
+      return { ...NONE, viewUsage: true, raiseEscalation: true, exportUsage: true };
     default:
       return NONE;
   }
@@ -81,7 +93,8 @@ export function consoleFor(role: Role | null | undefined): Console {
           { label: "Organization", items: [item("projects", "Projects"), item("team", "Team & roles"),
                                            item("agents", "Agents")] },
           { label: "Governance", items: [item("usage", "Usage & spend"), item("security", "Security"),
-                                         item("feedback", "Feedback"), item("insurance", "Insurance")] },
+                                         item("feedback", "Feedback"), item("inbox", "Escalations"),
+                                         item("insurance", "Insurance")] },
         ],
       };
     case "ADMIN":
@@ -94,8 +107,8 @@ export function consoleFor(role: Role | null | undefined): Console {
                                        item("workspace", "Agent workspace")] },
           { label: "People", items: [item("team", "Team"), item("agents", "Agents")] },
           { label: "Oversight", items: [item("usage", "Usage"), item("security", "Security"),
-                                        item("feedback", "Feedback"), item("insurance", "Insurance"),
-                                        item("projects", "Projects")] },
+                                        item("feedback", "Feedback"), item("inbox", "Escalations"),
+                                        item("insurance", "Insurance"), item("projects", "Projects")] },
         ],
       };
     case "MEMBER":
@@ -105,7 +118,8 @@ export function consoleFor(role: Role | null | undefined): Console {
         groups: [
           { label: null, items: [item("workspace", "Agent workspace"), item("overview", "Home")] },
           { label: "My work", items: [item("tasks", "My tasks"), item("approvals", "Reviews & plans"),
-                                      item("usage", "My usage"), item("feedback", "My feedback")] },
+                                      item("usage", "My usage"), item("feedback", "My feedback"),
+                                      item("inbox", "Reports & appeals")] },
           { label: "Project", items: [item("team", "Team directory"), item("agents", "Agents"),
                                       item("projects", "Projects")] },
         ],
@@ -117,7 +131,8 @@ export function consoleFor(role: Role | null | undefined): Console {
         groups: [
           { label: null, items: [item("approvals", "Review queue"), item("overview", "Home"),
                                  item("workspace", "Task threads")] },
-          { label: "Work", items: [item("tasks", "Tasks"), item("usage", "Usage"), item("feedback", "My feedback")] },
+          { label: "Work", items: [item("tasks", "Tasks"), item("usage", "Usage"), item("feedback", "My feedback"),
+                                   item("inbox", "Reports & appeals")] },
           { label: "Project", items: [item("team", "Team directory"), item("agents", "Agents"),
                                       item("projects", "Projects")] },
         ],
@@ -130,7 +145,7 @@ export function consoleFor(role: Role | null | undefined): Console {
           { label: null, items: [item("overview", "Overview"), item("workspace", "Task threads")] },
           { label: "Reports", items: [item("tasks", "Tasks"), item("approvals", "Artifacts & snapshots"),
                                       item("usage", "Usage"), item("feedback", "My feedback"),
-                                      item("projects", "Projects")] },
+                                      item("inbox", "Reports & requests"), item("projects", "Projects")] },
         ],
       };
     default:
@@ -140,6 +155,13 @@ export function consoleFor(role: Role | null | undefined): Console {
         groups: [{ label: null, items: [item("projects", "Projects")] }],
       };
   }
+}
+
+/** Who receives what this role raises: VIEWER/MEMBER/REVIEWER -> ADMIN -> OWNER; the owner raises to no one. */
+export function escalationTarget(role: Role | null | undefined): "ADMIN" | "OWNER" | null {
+  if (role === "VIEWER" || role === "MEMBER" || role === "REVIEWER") return "ADMIN";
+  if (role === "ADMIN") return "OWNER";
+  return null;
 }
 
 export function viewsFor(role: Role | null | undefined): View[] {

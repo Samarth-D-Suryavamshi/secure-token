@@ -40,12 +40,12 @@ COOKIE_SECURE = os.getenv("ST_COOKIE_SECURE", "false").lower() == "true"
 DASHBOARD_PATHS = {"OWNER": "owner", "ADMIN": "admin", "REVIEWER": "review", "MEMBER": "work", "VIEWER": "read"}
 NAVIGATION = {  # same views as consoleFor() in src/frontend/rbac.ts
     "OWNER": ["overview", "workspace", "tasks", "approvals", "projects", "team", "agents", "usage", "security",
-              "feedback", "insurance"],
+              "feedback", "inbox", "insurance"],
     "ADMIN": ["overview", "tasks", "approvals", "workspace", "team", "agents", "usage", "security", "feedback",
-              "insurance", "projects"],
-    "MEMBER": ["workspace", "overview", "tasks", "approvals", "usage", "feedback", "team", "agents", "projects"],
-    "REVIEWER": ["approvals", "overview", "workspace", "tasks", "usage", "feedback", "team", "agents", "projects"],
-    "VIEWER": ["overview", "workspace", "tasks", "approvals", "usage", "feedback", "projects"],
+              "inbox", "insurance", "projects"],
+    "MEMBER": ["workspace", "overview", "tasks", "approvals", "usage", "feedback", "inbox", "team", "agents", "projects"],
+    "REVIEWER": ["approvals", "overview", "workspace", "tasks", "usage", "feedback", "inbox", "team", "agents", "projects"],
+    "VIEWER": ["overview", "workspace", "tasks", "approvals", "usage", "feedback", "inbox", "projects"],
 }
 
 

@@ -55,6 +55,12 @@ class Project(Base):
     repository_path: Mapped[str] = mapped_column(Text, nullable=False)
     is_authorized: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Lifecycle and spend controls (OWNER archives; OWNER/ADMIN set the monthly central-token cap).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(36))
+    monthly_token_budget: Mapped[int | None] = mapped_column(BigInteger)
+    budget_alert_percent: Mapped[int] = mapped_column(Integer, default=80, nullable=False)
+    budget_alerted_month: Mapped[str | None] = mapped_column(String(7))
 
 
 class ProjectRevision(Base):

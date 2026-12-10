@@ -80,19 +80,24 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "OWNER": frozenset({
         "createTask", "connectRepository", "viewMembers", "manageTeam", "inviteAdmin", "transferOwnership",
         "manageAgents", "viewAgents", "approveSnapshot", "waiveArtifact", "acceptArtifact", "createPlan", "review",
-        "approveCorrection", "fileClaim", "viewUsage", "viewSecurityEvents", "giveFeedback", "resolveFeedback"}),
+        "approveCorrection", "fileClaim", "viewUsage", "viewSecurityEvents", "giveFeedback", "resolveFeedback",
+        "raiseEscalation", "handleEscalation", "handleOwnerEscalation", "manageBudget", "archiveProject",
+        "exportAudit", "exportUsage", "commentReview", "inspectContext", "manageTemplates", "generateDesign"}),
     "ADMIN": frozenset({
         "createTask", "connectRepository", "viewMembers", "manageTeam", "manageAgents", "viewAgents",
         "approveSnapshot", "waiveArtifact", "acceptArtifact", "createPlan", "review", "approveCorrection",
-        "fileClaim", "viewUsage", "viewSecurityEvents", "giveFeedback", "resolveFeedback"}),
+        "fileClaim", "viewUsage", "viewSecurityEvents", "giveFeedback", "resolveFeedback", "raiseEscalation",
+        "handleEscalation", "manageBudget", "exportUsage", "commentReview", "inspectContext", "manageTemplates",
+        "generateDesign"}),
     "MEMBER": frozenset({
         "createTask", "viewMembers", "viewAgents", "acceptArtifact", "createPlan", "review", "viewUsage",
-        "giveFeedback"}),
+        "giveFeedback", "raiseEscalation", "exportUsage", "manageTemplates", "generateDesign"}),
     # REVIEWER: reviews and approves specs, PRE snapshots and agent changes; never starts work, manages people
     # or files claims.
     "REVIEWER": frozenset({
-        "viewMembers", "viewAgents", "approveSnapshot", "acceptArtifact", "review", "viewUsage", "giveFeedback"}),
-    "VIEWER": frozenset({"viewUsage", "giveFeedback"}),
+        "viewMembers", "viewAgents", "approveSnapshot", "acceptArtifact", "review", "viewUsage", "giveFeedback",
+        "raiseEscalation", "exportUsage", "commentReview"}),
+    "VIEWER": frozenset({"viewUsage", "giveFeedback", "raiseEscalation", "exportUsage"}),
 }
 # Creating projects is an organization-level right (identity.may_create_project), never a project role.
 
@@ -182,6 +187,13 @@ def _resolve_param(db: Session, name: str, value: str) -> tuple[str | None, str 
     return (None, None)
 
 
+# The only changes an archived project accepts: restoring it, and the escalation chain.
+ARCHIVED_PROJECT_ALLOWED = {
+    "/api/v1/projects/{project_id}/restore",
+    "/api/v1/projects/{project_id}/escalations",
+    "/api/v1/projects/{project_id}/escalations/{escalation_id}/actions",
+}
+
 RESOLVABLE = ("project_id", "task_id", "review_id", "version_id", "question_id", "memory_id", "item_id",
               "context_packet_id")
 
@@ -269,6 +281,10 @@ async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -
             raise _deny(404, "NOT_FOUND")
         principal.project_id = project_id
         principal.project_role = membership.role
+        if method in UNSAFE_METHODS and template not in ARCHIVED_PROJECT_ALLOWED:
+            project_row = db.get(Project, project_id)
+            if project_row is not None and project_row.archived_at is not None:
+                raise _deny(409, "PROJECT_ARCHIVED: the project is read-only until its owner restores it")
         principal.task_owner_id = next((owner for _, owner in scopes if owner), None)
         if method in UNSAFE_METHODS and not template.startswith("/api/v1/"):
             # Legacy Core mutations: VIEWER never mutates; some routes need task ownership.

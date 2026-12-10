@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capabilities, consoleFor, Role, View, viewsFor } from "./rbac";
+import { capabilities, consoleFor, escalationTarget, Role, View, viewsFor } from "./rbac";
 
 const ROLES: Role[] = ["OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER"];
 
@@ -22,7 +22,24 @@ const MATRIX: Record<string, Role[]> = {
   fileClaim: ["OWNER", "ADMIN"],
   viewUsage: ["OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER"],
   viewSecurityEvents: ["OWNER", "ADMIN"],
+  // Escalation chain and role operations (role_ops.py / authz.CAPABILITIES).
+  raiseEscalation: ["ADMIN", "REVIEWER", "MEMBER", "VIEWER"],
+  handleEscalation: ["OWNER", "ADMIN"],
+  manageBudget: ["OWNER", "ADMIN"],
+  archiveProject: ["OWNER"],
+  exportAudit: ["OWNER"],
+  exportUsage: ["OWNER", "ADMIN", "REVIEWER", "MEMBER", "VIEWER"],
+  commentReview: ["OWNER", "ADMIN", "REVIEWER"],
 };
+
+describe("escalation chain", () => {
+  it("routes viewers, members and reviewers to admins, admins to the owner, and the owner nowhere", () => {
+    expect(ROLES.map((r) => escalationTarget(r))).toEqual([null, "OWNER", "ADMIN", "ADMIN", "ADMIN"]);
+  });
+  it("gives every role an inbox", () => {
+    for (const role of ROLES) expect(viewsFor(role)).toContain("inbox");
+  });
+});
 
 describe("role capability matrix", () => {
   for (const [action, allowed] of Object.entries(MATRIX)) {

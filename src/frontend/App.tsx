@@ -18,6 +18,7 @@ import { InsurancePage } from "./pages/InsurancePage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { FeedbackPage } from "./pages/FeedbackPage";
+import { InboxPage } from "./pages/InboxPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { TasksPage } from "./pages/TasksPage";
 import { TeamPage } from "./pages/TeamPage";
@@ -836,6 +837,7 @@ function ConsoleView({ view, props }: { view: Exclude<View, "workspace" | "proje
     case "usage": return <UsagePage {...props} />;
     case "security": return <SecurityPage {...props} />;
     case "feedback": return <FeedbackPage {...props} />;
+      case "inbox": return <InboxPage {...props} />;
     case "insurance": return <InsurancePage {...props} />;
   }
 }

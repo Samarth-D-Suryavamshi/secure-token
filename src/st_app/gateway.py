@@ -146,6 +146,17 @@ class ProviderGateway:
         self._sleep = sleep
         self._jitter = jitter
 
+    def _check_project_budget(self, project_id: str) -> None:
+        """Monthly central-token cap set by the project OWNER/ADMIN: alert at the threshold, refuse at 100%."""
+        from .role_ops import RoleOpsError, check_budget
+        with self._session_factory() as db:
+            try:
+                check_budget(db, project_id)
+                db.commit()
+            except RoleOpsError as exc:
+                db.commit()
+                raise BudgetExceeded(exc.message) from exc
+
     def _adapter(self, provider: str) -> ProviderAdapter:
         if self._adapters is not None and provider in self._adapters:
             return self._adapters[provider]
@@ -255,6 +266,8 @@ class ProviderGateway:
         while True:
             for check in req.preflight:  # grant revocation, cancellation, stale baseline: before EVERY call
                 check(model.locality)
+            if model.locality == "CENTRAL":
+                self._check_project_budget(req.project_id)
             reservation = None
             if req.budget is not None:
                 reservation = req.budget.reserve(model.locality, est_in + req.max_output_tokens)
