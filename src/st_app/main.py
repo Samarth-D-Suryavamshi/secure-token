@@ -1917,7 +1917,7 @@ def _template_documents_from_requirement(requirement: Requirement, version: Requ
 
 
 @app.post("/api/tasks/{task_id}/generate-documents")
-async def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
+def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")

@@ -821,4 +821,7 @@ async def callback(request: Request, db: Session = Depends(get_db)):
         body = await request.json()
     except ValueError:
         body = {}
-    return receive_callback(db, body if isinstance(body, dict) else {})
+    from starlette.concurrency import run_in_threadpool
+
+    # receive_callback does blocking database work; keep it off the event loop
+    return await run_in_threadpool(receive_callback, db, body if isinstance(body, dict) else {})
