@@ -18,3 +18,19 @@ Produced by `scripts/benchmark.py` on the 30 frozen shopkit cases (`scripts/benc
 | pricing-tier-order | backend | FAIL | 0 | FAIL | 0 | fix: 2/0 · {'review': 'DEPENDENCY_FAILED', 'fix': 'AGENT_CONCURRENCY_CAP'} |
 | pricing-coupon-floor | backend | FAIL | 0 | FAIL | 0 | fix: 2/0 · {'fix': 'AGENT_CONCURRENCY_CAP', 'review': 'DEPENDENCY_FAILED'} |
 
+## 2026-12-10 16:01 UTC — `gemini:gemini-flash-latest` — live run (6 cases)
+
+> **Invalid run, no measurement.** Gemini's free tier answered `429 Too Many Requests` (and one `503`) to every call, so both modes report 0 tokens. A valid measurement needs a paid or higher-quota key.
+
+- **baseline**: 0/6 passed · 0 tokens (0 cached) · 0 calls · — tokens per pass · 228.9 s
+- **st**: 0/6 passed · 0 tokens (0 cached) · 18 calls · — tokens per pass · 62.6 s
+
+| Case | Domain | Baseline | Baseline tokens | ST | ST tokens | ST breakdown (step: calls/tokens) |
+|---|---|---|---|---|---|---|
+| money-rounding | backend | FAIL | 0 | FAIL | 0 | fix: 3/0 · {'fix': 'BUDGET_EXHAUSTED'} |
+| money-allocate | backend | FAIL | 0 | FAIL | 0 | fix: 3/0 · {'fix': 'BUDGET_EXHAUSTED'} |
+| money-format-negative | backend | FAIL | 0 | FAIL | 0 | fix: 3/0 · {'fix': 'BUDGET_EXHAUSTED'} |
+| money-parse-padding | backend | FAIL | 0 | FAIL | 0 | fix: 3/0 · {'fix': 'BUDGET_EXHAUSTED'} |
+| pricing-tier-order | backend | FAIL | 0 | FAIL | 0 | fix: 3/0 · {'fix': 'BUDGET_EXHAUSTED'} |
+| pricing-coupon-floor | backend | FAIL | 0 | FAIL | 0 | fix: 3/0 · {'fix': 'BUDGET_EXHAUSTED'} |
+
