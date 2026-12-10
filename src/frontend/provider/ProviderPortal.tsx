@@ -72,7 +72,7 @@ type RoleGuide = { duties: string[]; actions: string[]; limits: string[] };
 
 /** What each provider role is responsible for, what it can do here, and what it may never do. Mirrors the
  *  server rules in pool/service.py (the server enforces every one). */
-export const ROLE_GUIDE: Record<string, RoleGuide> = {
+const ROLE_GUIDE: Record<string, RoleGuide> = {
   CLAIMANT: {
     duties: ["File a claim from the one-time claim token a Secure Token project owner or admin gives you.",
              "Answer reviewers' information requests before the deadline.", "Appeal a decision you disagree with."],

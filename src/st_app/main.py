@@ -147,6 +147,10 @@ from .workspace_routes import router as workspace_router
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     verify_migrations()
+    from .database import SessionLocal
+    from .deployment import verify_deployment
+    with SessionLocal() as db:
+        verify_deployment(db)
     yield
     stop_local_services()
 

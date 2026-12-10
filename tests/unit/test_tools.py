@@ -89,6 +89,11 @@ def test_tool_execution_read_list_search_diff_and_command(
     )
     db.add(project)
     db.flush()
+    from src.st_app.identity_models import ProjectMembership
+
+    # Tools are authorized by project membership (tools.may_use_task_tools), so the user must belong to it.
+    db.add(ProjectMembership(project_id=project.project_id, user_id=user.user_id, role="OWNER",
+                             membership_status="ACTIVE"))
     task = Task(project_id=project.project_id, user_id=user.user_id, raw_request="Test tools")
     db.add(task)
     db.commit()
@@ -112,10 +117,11 @@ def test_tool_execution_read_list_search_diff_and_command(
     assert diff["status"] == "SUCCESS"
     assert "-x = 0" in diff["output"]["diff"]
 
-    cmd = execute_tool(db, task.task_id, user.user_id, "run_command", {"executable": "python", "arguments": ["-c", "print('hi')"]})
+    # Inline code (python -c "...") is refused by check_command; an allowed invocation runs.
+    cmd = execute_tool(db, task.task_id, user.user_id, "run_command", {"executable": "python", "arguments": ["-V"]})
     assert cmd["status"] == "SUCCESS"
     assert cmd["output"]["exit_code"] == 0
-    assert "hi" in cmd["output"]["stdout"]
+    assert "Python 3" in cmd["output"]["stdout"] + cmd["output"].get("stderr", "")
 
     metachar = execute_tool(db, task.task_id, user.user_id, "run_command", {"executable": "python", "arguments": ["a && b"]})
     assert metachar["status"] == "FAILED"

@@ -11,6 +11,15 @@ DEFAULT_TEST_DATABASE_URL = (
     "127.0.0.1:5432/secure_token"
 )
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+
+# Tests must not inherit a developer shell that sourced .env: no real mail, provider keys, routing overrides,
+# unsandboxed commands or developer key directories. Only the database URLs survive.
+_SCRUB_PREFIXES = ("ST_", "SMTP_", "OLLAMA_", "QWEN_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "MISTRAL_", "DEEPSEEK_",
+                   "VLLM_", "TAVILY_", "INSURANCE_", "LOCAL_PROVIDER_", "DATABASE_POOL", "DATABASE_MAX",
+                   "DATABASE_CONNECT", "DATABASE_STATEMENT")
+for _name in [n for n in os.environ if n.startswith(_SCRUB_PREFIXES) or n.endswith("_API_KEY")]:
+    if _name not in ("TEST_DATABASE_URL",):
+        del os.environ[_name]
 # Test signing keys never land in the developer key directory.
 os.environ.setdefault("ST_KEY_DIR", tempfile.mkdtemp(prefix="st_test_keys_"))
 
@@ -25,14 +34,20 @@ def _create_isolated_engine():
     with admin_engine.begin() as connection:
         connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
     scoped_url = base_url.update_query_dict(
-        {"options": f"-csearch_path={schema}"}
+        # application_name lets teardown find this run's connections (see _drop_schema).
+        {"options": f"-csearch_path={schema}", "application_name": schema[:63]}
     )
     engine = create_engine(scoped_url, pool_pre_ping=True)
     return schema, admin_engine, engine
 
 
 def _drop_schema(schema: str, admin_engine) -> None:
+    # A session a test leaked (checked out, idle in transaction) holds locks that would block DROP SCHEMA
+    # forever; end this run's leftover connections first.
     with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE application_name = %s AND pid <> pg_backend_pid()", (schema[:63],))
         connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
     admin_engine.dispose()
 

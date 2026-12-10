@@ -107,7 +107,7 @@ def classify_upload(file_name: str, data: bytes) -> tuple[str, str]:
 def _input_view(row: TaskInput) -> dict:
     return {"input_id": row.input_id, "kind": row.input_kind, "file_name": row.file_name,
             "repository_path": row.repository_path, "mime_type": row.mime_type, "byte_size": row.byte_size,
-            "status": row.status, "rejection_reason": row.rejection_reason,
+            "sha256": row.sha256, "status": row.status, "rejection_reason": row.rejection_reason,
             "created_at": row.created_at}
 
 

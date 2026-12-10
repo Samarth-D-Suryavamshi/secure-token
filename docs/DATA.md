@@ -12,7 +12,7 @@
 | Mail outbox | `.st_mail/` (`ST_MAIL_OUTBOX`) | Emails as `.eml` files when SMTP is not configured |
 
 All `.st_*` folders and `.env` are git-ignored. The schema is owned by **Alembic** (`migrations/versions/`, head
-`f3b8c1d9e472`); the application never creates tables itself and refuses to start on a database that is not at
+`e5a1c7d3b902`); the application never creates tables itself and refuses to start on a database that is not at
 the expected revision.
 
 ## What is collected

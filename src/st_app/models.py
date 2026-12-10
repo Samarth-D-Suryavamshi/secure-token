@@ -781,3 +781,13 @@ from .quality_models import *
 from .review_models import *
 from .service_models import *
 from .telemetry_models import *
+
+
+class RateLimitHit(Base):
+    """One allowed request in a shared sliding window (rate_limit.SharedRateLimiter writes it with raw SQL)."""
+    __tablename__ = "rate_limit_hit"
+    hit_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bucket: Mapped[str] = mapped_column(String(32), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    hit_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    __table_args__ = (Index("ix_rate_limit_hit_window", "bucket", "key_hash", "hit_at"),)

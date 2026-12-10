@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeToken, agentSuggestions, toolSuggestion } from "./Composer";
+import { activeToken, agentSuggestions, toolSuggestion } from "./composerUtils";
 
 describe("#tool suggestions", () => {
   it("writes the runnable command with the required arguments as blanks", () => {

@@ -7,15 +7,13 @@ an Idempotency-Key; state-changing calls also take the expected state_version.
 from __future__ import annotations
 
 import os
-import threading
-import time
-from collections import defaultdict, deque
 from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, Field
 
+from ..rate_limit import RateLimited, SharedRateLimiter
 from . import auth, service
 from .auth import PoolError, ProviderActor
 from .db import tenant_scope
@@ -34,33 +32,16 @@ RATE_LIMITS = {
 }
 
 
-class SlidingWindowLimiter:
-    def __init__(self, window_seconds: float = 60.0):
-        self.window = window_seconds
-        self.hits: dict[tuple[str, str], deque] = defaultdict(deque)
-        self.lock = threading.Lock()
-
-    def check(self, bucket: str, key: str, limit: int) -> None:
-        now = time.monotonic()
-        with self.lock:
-            hits = self.hits[(bucket, key)]
-            while hits and now - hits[0] >= self.window:
-                hits.popleft()
-            if len(hits) >= limit:
-                retry = max(1, int(self.window - (now - hits[0])) + 1)
-                raise PoolError(429, "RATE_LIMITED", "Too many requests", headers={"Retry-After": str(retry)})
-            hits.append(now)
-
-    def reset(self) -> None:
-        with self.lock:
-            self.hits.clear()
-
-
-limiter = SlidingWindowLimiter()
+# Shared through PostgreSQL so the limit holds across every API instance (not per process).
+limiter = SharedRateLimiter()
 
 
 def limit(bucket: str, key: str) -> None:
-    limiter.check(bucket, key, RATE_LIMITS[bucket])
+    try:
+        limiter.check(f"pool:{bucket}", key, RATE_LIMITS[bucket])
+    except RateLimited as exc:
+        raise PoolError(429, "RATE_LIMITED", "Too many requests",
+                        headers={"Retry-After": str(exc.retry_after)}) from exc
 
 
 # ------------------------------------------------------------------ authentication

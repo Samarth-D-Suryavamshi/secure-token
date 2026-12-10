@@ -9,7 +9,7 @@ named parts are missing. **Open** = not done.
 |---|---|---|---|---|
 | 00 | Execution log | Partial | git history, this document | A per-phase `LOG-YYYYMMDD-NNN` execution log |
 | 01 | Scope, baseline, decisions | Implemented | [DECISIONS.md](DECISIONS.md) | — |
-| 02 | Identity, auth, permissions | Implemented | `identity*.py`, `authz.py` (`CAPABILITIES`); role-matrix, membership and mail-failure tests; MFA, step-up, add existing members, invitations with resend, password reset, email that never raises | Login rate limiting is in memory per process; RLS on Core tables |
+| 02 | Identity, auth, permissions | Implemented | `identity*.py`, `authz.py` (`CAPABILITIES`); role-matrix, membership and mail-failure tests; MFA, step-up, add existing members, invitations with resend, password reset, email that never raises | RLS on Core tables |
 | 03 | Versioned data, memory, retrieval | Implemented | `context_service.py`, `code_index.py`, `agent_knowledge.py` | Retention/expiry job and project-deletion tombstones |
 | 04 | Intake and requirement contract | Implemented (most) | intent-aware intake (FIX/CHANGE/BUILD/RESEARCH/QUESTION), fix and change specs, requirement versions, R0/R1/R2, chat vs task, file uploads with safety checks, @-tagged files | Link (URL) inputs; clarification ranking |
 | 05 | PRE/POST snapshots | Implemented | `snapshots.py`; idempotent capture; newest-only decision | Per-file entry and check-result tables; snapshot outbox event |
@@ -20,7 +20,7 @@ named parts are missing. **Open** = not done.
 | 10 | Evaluation, diagnosis, budgets | Implemented, benchmark not run | `quality.py`, `evaluation.py` | A real 30-case baseline-vs-optimised benchmark run, so the token-reduction claim is **unproven** |
 | 11 | Simulated Insurance Pool workflow | Implemented | superseded by spec 16 | — |
 | 12 | UI journeys and feedback | Implemented (most) | role consoles, live agent feed, "Not satisfied" feedback with a Feedback page, claim preview, Playwright journeys | Context inspection page; benchmark view |
-| 13 | Canonical schema and migrations | Partial | Alembic head `a9c4e2f7b318` (adds `task_input`, `feedback_event`, `feedback_resolution`, claim amounts) | Several spec tables: KPI definitions/observations, evaluator runs, human adjudication, revision tables, generic outbox |
+| 13 | Canonical schema and migrations | Partial | Alembic head `e5a1c7d3b902` (shared rate limit, org owner; earlier: threads, custom agents, project services, `task_input`, feedback, claim amounts) | Several spec tables: KPI definitions/observations, evaluator runs, human adjudication, revision tables, generic outbox |
 | 14 | End-to-end workflow and routing | Partial | gateway, gated + scored routing with learning from evaluations, research on demand | Full `/api/v1` task and requirement routes (older `/api` routes still used) |
 | 15 | Architecture and engineering | Partial | modular monolith, workers | Generic Core outbox; supervised worker processes |
 | 16 | External provider, RBAC, Pool | Implemented | `pool/*`, `core_pool.py`; owner/admin filing, exact payload preview, chosen evidence, amounts in callbacks, claim detail on both sides, role responsibility panels | Policy form editor (raw JSON today); 365-day metadata deletion (DEV-POOL-04) |
@@ -36,7 +36,7 @@ named parts are missing. **Open** = not done.
 - **Free-tier providers** are rate-limited and their model lists change; defaults were checked in December 2026.
 - **Context packets** are rebuilt per agent run (reused across its steps); later steps resend the packet rather
   than a delta, relying on provider prompt caching.
-- **Rate limiting** (login and Pool) is per process; a multi-instance deployment needs a shared limiter.
+- **Rate limiting** is shared through PostgreSQL (login counts failed attempts; the Pool uses `rate_limit_hit`).
 - **Workers** run as CLI loops; no supervisor is provided outside Docker Compose restart behaviour.
 - **Symlink tests** are skipped on Windows without the privilege.
 
