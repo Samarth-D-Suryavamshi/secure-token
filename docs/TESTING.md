@@ -34,6 +34,20 @@ $env:ST_RUN_E2E="1"; pwsh scripts/check.ps1   # plus Playwright
 
 See the bottom of [STATUS.md](STATUS.md) for the most recent full run.
 
+### 2026-12-10 (final, `scripts/check.ps1`, after merging every branch)
+
+| Check | Result |
+|---|---|
+| Ruff, mypy (93 source files) | clean |
+| Pytest (unit, integration, 50-user load) | **610 passed**, 3 skipped (symlink tests: Windows forbids symlinks without privileges), 2 deselected (live-provider tests, opt-in) |
+| Vitest | 85 passed |
+| TypeScript, ESLint, production build | clean |
+| Playwright E2E | not run in this gate (`ST_RUN_E2E=1`) |
+| Live providers (`check_providers.py --ping`) | Gemini 429/503, Mistral 402; no working cloud model with current keys |
+
+Test strategy decisions (real PostgreSQL, stub adapters not the gateway, a regression test per bug, load tests on a
+real server, live checks by script) are in [DECISIONS.md](DECISIONS.md#test-strategy-decisions).
+
 ### 2026-12-09
 
 | Check | Result |

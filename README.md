@@ -7,7 +7,17 @@ test evidence decides success; a person reviews every change; and the result is 
 project's local Git clone. Every model call is metered with provider-reported tokens, and a simulated insurance
 provider can adjudicate claims about failed tasks using signed evidence.
 
-**New here? Read [`docs/README.md`](docs/README.md)** — it gives a reading order from overview to operations.
+**New here?** Start with [`docs/PRD.md`](docs/PRD.md) (what and why), [`docs/SDD.md`](docs/SDD.md) (how, with
+diagrams) and [`docs/STATUS.md`](docs/STATUS.md) (what is done and what is not). The full reading order is in
+[`docs/README.md`](docs/README.md).
+
+**Honest status (2026-12-10):**
+- **Built and tested:** the workflow end to end, roles and MFA, the agent harness, specialist routing across
+  free models with failover, notifications, the simulated Pool, and 50 concurrent users.
+- **Not yet proven:** the token-saving claim. The benchmark exists but has never had a working model key (see
+  [`docs/TOKEN_BENCHMARK.md`](docs/TOKEN_BENCHMARK.md)).
+- **Not built:** database-level isolation for Core tables, and the items in
+  [`docs/ROADMAP_SPEC.md`](docs/ROADMAP_SPEC.md).
 
 ## Quick start (Windows PowerShell)
 
@@ -18,6 +28,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 npm install
 Copy-Item .env.example .env              # add model / Tavily / SMTP keys if you have them
+.\.venv\Scripts\python.exe scripts\check_providers.py --ping   # which model keys work, per task type
 .\scripts\start.ps1 -Seed                # PostgreSQL + migrations + demo users and data + API on :8000
 ```
 
@@ -54,10 +65,12 @@ must run as a role allowed to `CREATE ROLE`. To rebuild a broken local database 
 
 | | |
 |---|---|
+| [PRD](docs/PRD.md) · [SDD](docs/SDD.md) | Product requirements; design with UML, ER, sequence and state diagrams |
 | [Overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Workflow](docs/WORKFLOW.md) | What it is and how it works |
-| [Agents](docs/AGENTS.md) · [Model routing](docs/MODEL_ROUTING.md) · [Data](docs/DATA.md) | Agents, models and tokens, data management |
+| [Agents](docs/AGENTS.md) · [Model routing](docs/MODEL_ROUTING.md) · [Model selection](docs/MODEL_SELECTION.md) · [Data](docs/DATA.md) | Agents, which model does what, tokens, data management |
+| [Evaluation](docs/EVALUATION.md) · [Testing](docs/TESTING.md) | How success is decided; test strategy and results |
 | [Security](docs/SECURITY.md) · [Insurance](docs/INSURANCE.md) · [UI guide](docs/UI_GUIDE.md) | Access control, the Pool, the web app |
-| [API](docs/API_REFERENCE.md) · [Project structure](docs/PROJECT_STRUCTURE.md) · [Testing](docs/TESTING.md) | Reference |
-| [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) | Spec status, limitations, design decisions |
+| [API](docs/API_REFERENCE.md) · [Configuration](docs/CONFIGURATION.md) · [Project structure](docs/PROJECT_STRUCTURE.md) | Reference |
+| [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP_SPEC.md) | Spec status, limitations, design decisions (ADRs), what is planned |
 
 The original design specifications are in [`st-specs/`](st-specs).

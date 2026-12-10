@@ -22,6 +22,7 @@
 ├── st-specs/                The 17 original design specifications (00–16)
 ├── docs/                    This documentation
 ├── docker-compose.yml       postgres, api, worker, pool-outbox
+├── sandbox/Dockerfile       image for sandboxed commands (ST_SANDBOX_IMAGE)
 └── Dockerfile
 ```
 
@@ -37,7 +38,8 @@
 | Artifacts | `artifacts.py`, `artifact_routes.py`, `artifact_models.py` | Selective document generation |
 | Context | `context_service.py`, `context_routes.py`, `context_models.py`, `code_index.py` | Blobs, index, memory, context packets |
 | Harness and agents | `planner.py`, `harness.py`, `harness_routes.py`, `harness_models.py`, `agents.py`, `agent_catalog.py`, `agent_knowledge.py`, `worker.py`, `tools.py`, `sandbox.py`, `git_ops.py` | Planning, queue and state machine, agent runtime, tools, sandbox, Git commits |
-| Models | `gateway.py`, `routing.py`, `providers.py`, `provider_catalog.py`, `usage.py`, `telemetry_routes.py`, `telemetry_models.py`, `metrics.py` | Model access, routing, usage, KPIs |
+| Models | `gateway.py`, `routing.py`, `model_roster.py`, `model_quota.py`, `providers.py`, `provider_catalog.py`, `core_llm.py`, `usage.py`, `telemetry_routes.py`, `telemetry_models.py`, `metrics.py` | Model access, specialist roster and free-tier quotas, routing, usage, KPIs |
+| Events | `outbox.py`, `notifications.py`, `notification_models.py`, `mailer.py` | Transactional outbox, in-app notifications, email |
 | Quality | `evaluation.py`, `quality.py`, `quality_routes.py`, `quality_models.py` | Evaluation, diagnosis, corrections, benchmarks |
 | Pool bridge | `core_pool.py`, `core_pool_models.py` | Consent, signed exports, claim preview, callbacks |
 | Pool | `pool/auth.py`, `pool/db.py`, `pool/models.py`, `pool/routes.py`, `pool/rules.py`, `pool/service.py`, `pool/workers.py`, `pool/fixtures.py` | Provider identity, RLS sessions, rules engine, services, workers |
@@ -53,4 +55,8 @@
 | `scripts/seed_demo.py` | Idempotent demo users and provider tenant; writes `docs/USERS_INFO.md` |
 | `scripts/reset_dev_db.ps1 -Confirm` | Drop and recreate the development database |
 | `scripts/check.ps1` / `check.sh` | Full quality gate (ruff, mypy, pytest, tsc, eslint, vitest, build; Playwright with `ST_RUN_E2E=1`) |
+| `scripts/check_providers.py [--ping]` | Which model keys work, the live model lists, and the best working model per task class |
+| `scripts/run_workers.ps1 -Count N` | Run N workers and restart any that exit |
+| `scripts/benchmark.py`, `scripts/bench/` | Token benchmark: 30 frozen cases, baseline vs ST vs ST+lean |
+| `scripts/capability_run.py` | Live capability run against a real model; appends `docs/CAPABILITY_RESULTS.md` |
 | `scripts/capability_run.py` | Live end-to-end run against a real model in a throwaway schema |

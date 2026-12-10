@@ -113,3 +113,57 @@
 - **D-MAIL-02** Mail never raises; the action succeeds and reports delivery `FAILED`. MFA notices are sent after
   the enrolment is committed.
 
+
+## 2026-12-10: load, reliability, specialist routing, final merge
+
+Each entry: context → decision → consequence.
+
+- **ADR-C1 Blocking DB work leaves the event loop.** *Context:* at 50 users the async auth dependency starved the
+  loop and drained the pool. *Decision:* sync DB work runs via `run_in_threadpool` (or in plain `def` handlers);
+  the pool is 10 + 20. *Consequence:* the 50-user load test passes. Each process can use up to 30 connections, so
+  size `max_connections` for the number of processes.
+- **ADR-E1 Transactional outbox.** *Context:* emails and notifications sent inline were lost when the transaction
+  rolled back or the process died. *Decision:* domain code writes a `core_outbox` row in the same transaction; a
+  worker loop dispatches with `SKIP LOCKED`, backoff 2^n s (≤ 1 h), dead after 10; handlers are idempotent.
+  *Consequence:* events are at least once, and a notification is created exactly once per event and recipient.
+- **ADR-W1 Lease renewal has a deadline.** *Decision:* `ST_MAX_CALL_SECONDS` (900) caps how long one call may
+  keep a lease alive. *Consequence:* a hung provider call cannot hold a step forever.
+- **ADR-W2 Failed calls close their agent runs.** *Context:* a provider failure left runs RUNNING, so the
+  per-project cap reported `AGENT_CONCURRENCY_CAP` instead of the real cause. *Decision:* every failure branch
+  closes open runs with the real reason.
+- **ADR-S1 Actor checks cover path, query and body.** *Context:* the wallet route read `user_id` from the path,
+  which was not checked. *Decision:* one check over all three, plus a test that sweeps every id-bearing route.
+- **ADR-R2 Specialist routing across free models.** *Context:* one-provider setups failed outright (DeepSeek
+  402, Gemini 429), and every model started at the same quality score. *Decision:* a roster
+  (`model_roster.py`) gives each model a quality prior per task class from public leaderboards. The prior seeds
+  `benchmark_profile`, and real outcomes take over through `record_outcome`. For each task class, the chain is the
+  roster order filtered by configured keys and quota. Judges (EVALUATE/REVIEW) never share the author's model
+  family. *Consequence:* routing is sensible from day one; priors are provisional and documented with sources in
+  `MODEL_SELECTION.md`.
+- **ADR-R3 Quota-aware failover.** *Decision:* per-model RPM/RPD counters (per process). A 429 cools the model down
+  (`Retry-After`) and the task moves to the next model **without sleeping** whenever another candidate is
+  available. A 402 marks the provider `UNAVAILABLE` until an operator re-enables it. Models that are cooling or at
+  their limit fail the router's hard gate. *Consequence:* a free-tier limit no longer stalls a task. Counters are
+  not shared between processes; the cost of a miss is one 429.
+- **ADR-R4 Failed models are excluded, not just de-preferred.** *Context:* `generate()` removed a failed model
+  from the preferred list, but the router could still pick it on score. *Decision:* failed models are passed as
+  `excluded_model_keys`.
+- **ADR-R5 Any OpenAI-shaped reply is parsed.** *Context:* replies from Groq, Cerebras, OpenRouter, GitHub and
+  Hugging Face were read as empty, so those providers never succeeded. *Decision:* `usage.OPENAI_SHAPED`, plus a
+  `choices` fallback for unknown providers.
+- **ADR-M1 One branch.** All work is merged into `main`, including the collaborator's
+  `feat/sandbox-image-and-checks`. Its evaluation checks were adapted: since the model now writes the criteria,
+  check keys are validated against the new version's criterion codes rather than a fixed `AC-01`, and checks for
+  criteria that still exist carry over.
+
+### Test strategy decisions
+
+- **Real PostgreSQL, isolated schema per run.** No SQLite: locking, RLS and `SKIP LOCKED` behave differently.
+- **Stub the providers, not the gateway.** Tests replace adapters (`ScriptedAdapter`), so routing, retries,
+  metering and failover run for real.
+- **Each bug gets a regression test that fails without the fix**, for example the orphan agent runs and the
+  wallet IDOR.
+- **Load tests run against a real uvicorn server** (not `TestClient`), because event-loop starvation only shows
+  there.
+- **Live providers are checked by script** (`check_providers.py --ping`, `capability_run.py`), not in CI, because
+  they cost quota and are nondeterministic.

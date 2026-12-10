@@ -32,6 +32,12 @@ All settings are environment variables. For local runs they are read from `.env`
 | `TAVILY_API_KEY` | — | Web research (skipped without it) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | — / `gemini-flash-latest` | Gemini |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | — / `deepseek-flash` | DeepSeek |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `CEREBRAS_API_KEY`, `GITHUB_MODELS_TOKEN`, `HF_TOKEN` (+ `*_MODEL`) | — | Free-tier hosts; each enables that provider's roster models |
+| `ST_SPECIALIST_ROUTING` | `true` | Send each task class to its best roster model first ([MODEL_SELECTION.md](MODEL_SELECTION.md)) |
+| `ST_ROSTER_DISABLE` | empty | Comma-separated model ids to switch off |
+| `ST_MODEL_ROSTER` | built-in | Path to a JSON roster that replaces the built-in one |
+| `ST_MAX_CALL_SECONDS` | `900` | Longest one model call may keep its step's lease alive |
+| `ST_SANDBOX_IMAGE` | `secure-token-sandbox:latest` | Docker image for sandboxed commands; falls back to `python:3.11-slim` if not built (`docker build -t secure-token-sandbox:latest -f sandbox/Dockerfile .`) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | — / `openai/gpt-oss-120b` | Groq (free tier) |
 | `CEREBRAS_API_KEY`, `CEREBRAS_MODEL` | — / `gpt-oss-120b` | Cerebras (free tier) |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | — / `openrouter/free` | OpenRouter (free models) |

@@ -1,6 +1,6 @@
 # Secure Token documentation
 
-Start here. These documents describe the system **as it is built today** (December 2026). They are written for
+Start here. These documents describe the system **as it is built today** (10 December 2026). They are written for
 someone who has never seen the project: read them in the order below and you will know what the product does, how
 it is designed, what data it collects and where that data lives, how requests and model calls are routed, how the
 agents work, and how to run, test and operate it.
@@ -11,28 +11,33 @@ spec to its state.
 
 ## Reading order
 
+**In a hurry?** Read 1 (PRD), 2 (SDD) and 17 (STATUS). Together they cover what the product is, how it is built
+and what is not done.
+
 | # | Document | Read it to learn |
 |---|---|---|
-| 1 | [OVERVIEW.md](OVERVIEW.md) | What Secure Token is, the problem it solves, who uses it, the core ideas |
-| 2 | [GETTING_STARTED.md](GETTING_STARTED.md) | Install, start, sign in with the demo users, run your first task |
-| 3 | [ARCHITECTURE.md](ARCHITECTURE.md) | The parts of the system, the processes that run, and how they talk |
-| 4 | [WORKFLOW.md](WORKFLOW.md) | The full life of a request: chat or task, review, snapshot, documents, plan, agents, verification, review, merge |
-| 5 | [AGENTS.md](AGENTS.md) | The eight agent roles, how the harness picks them, their tools, shared memory and the code index |
-| 5a | [HARNESS.md](HARNESS.md) | How agent work runs: queue, leases, workspaces, locks, budgets, the agent loop, verification, merge, recovery |
-| 6 | [MODEL_ROUTING.md](MODEL_ROUTING.md) | How the model is chosen (gates, then the score formula with a worked example), data classes, budgets, token accounting, research |
-| 6a | [CONTEXT.md](CONTEXT.md) | How project knowledge is stored and how each context packet is retrieved, ranked and budgeted for low token use |
-| 7 | [DATA.md](DATA.md) | Every kind of data collected, where it is stored, how it is versioned, retained and protected; the table catalogue |
-| 8 | [SECURITY.md](SECURITY.md) | Sign-in, sessions, MFA/TOTP, email, roles and permissions, sandboxing, secrets, audit |
-| 9 | [INSURANCE.md](INSURANCE.md) | The simulated Insurance Pool: why it exists, claims, provider roles, signatures, settlement |
-| 10 | [UI_GUIDE.md](UI_GUIDE.md) | What each role sees in the web app, page by page |
-| 11 | [API_REFERENCE.md](API_REFERENCE.md) | Every HTTP endpoint, grouped by area |
-| 12 | [CONFIGURATION.md](CONFIGURATION.md) | Every environment variable and what it changes |
-| 13 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | Where each piece of code lives |
-| 14 | [TESTING.md](TESTING.md) | How the system is tested and how to run the checks |
-| 15 | [STATUS.md](STATUS.md) | Spec-by-spec status, known limitations and deliberate deviations |
-| — | [DECISIONS.md](DECISIONS.md) | The design decisions (ADRs) and why they were made |
-| — | [POOL_OPERATIONS.md](POOL_OPERATIONS.md) | Runbook for operating the simulated Pool |
-| — | [USERS_INFO.md](USERS_INFO.md) | Demo accounts, passwords, projects, tasks and claims (development only) |
+| 1 | [PRD.md](PRD.md) | **Product requirements:** problem, users, goals and metrics with today's results, every feature and its status, non-functional requirements, risks |
+| 2 | [SDD.md](SDD.md) | **Software design:** context, component, deployment, UML class, sequence and state diagrams; ER diagrams and key columns; failure handling; concurrency |
+| 3 | [OVERVIEW.md](OVERVIEW.md) | What Secure Token is, the problem it solves, who uses it, the core ideas |
+| 4 | [GETTING_STARTED.md](GETTING_STARTED.md) | Install, start, sign in with the demo users, run your first task |
+| 5 | [ARCHITECTURE.md](ARCHITECTURE.md) | The parts of the system, the processes that run, and how they talk |
+| 6 | [WORKFLOW.md](WORKFLOW.md) | The full life of a request: chat or task, review, snapshot, documents, plan, agents, verification, review, merge |
+| 7 | [AGENTS.md](AGENTS.md) | The eight agent roles, how the harness picks them, their tools, shared memory and the code index |
+| 8 | [HARNESS.md](HARNESS.md) | How agent work runs: queue, leases, workspaces, locks, budgets, the agent loop, verification, merge, recovery |
+| 9 | [MODEL_ROUTING.md](MODEL_ROUTING.md) | How the model is chosen (specialist list, gates, score), data classes, budgets, token accounting, research |
+| 10 | [MODEL_SELECTION.md](MODEL_SELECTION.md) | Which free model handles which kind of work and why (sources), free-tier limits, the live provider check |
+| 11 | [CONTEXT.md](CONTEXT.md) | How project knowledge is stored and how each context packet is retrieved, ranked and budgeted |
+| 12 | [EVALUATION.md](EVALUATION.md) | How success is decided: declared checks, the sandbox image, the hard gate, what the model may and may not decide |
+| 13 | [DATA.md](DATA.md) | Every kind of data collected, where it is stored, versioning, retention and protection; the table catalogue |
+| 14 | [SECURITY.md](SECURITY.md) | Sign-in, sessions, MFA/TOTP, email, roles and permissions, sandboxing, secrets, audit |
+| 15 | [INSURANCE.md](INSURANCE.md) | The simulated Insurance Pool: claims, provider roles, signatures, settlement |
+| 16 | [TESTING.md](TESTING.md) | Test strategy and the decisions behind it, how to run the checks, latest results |
+| 17 | [STATUS.md](STATUS.md) | Spec-by-spec status, known limitations, deviations, the hardening log |
+| — | [DECISIONS.md](DECISIONS.md) | Every design decision (ADR) and why it was made |
+| — | [UI_GUIDE.md](UI_GUIDE.md) · [API_REFERENCE.md](API_REFERENCE.md) · [CONFIGURATION.md](CONFIGURATION.md) · [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | Reference: pages, endpoints, environment variables, code layout |
+| — | [TOKEN_STRATEGY.md](TOKEN_STRATEGY.md) · [TOKEN_BENCHMARK.md](TOKEN_BENCHMARK.md) · [CAPABILITY_RESULTS.md](CAPABILITY_RESULTS.md) | How tokens are saved, and benchmark/live-run results (no valid benchmark yet) |
+| — | [ROADMAP_SPEC.md](ROADMAP_SPEC.md) | Planned work not yet built, with design and implementation plan |
+| — | [POOL_OPERATIONS.md](POOL_OPERATIONS.md) · [USERS_INFO.md](USERS_INFO.md) | Pool runbook; demo accounts (development only) |
 
 ## Glossary
 

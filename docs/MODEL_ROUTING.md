@@ -40,12 +40,24 @@ Cloud models are registered for PUBLIC and PROJECT_SHARED only, so routing can n
 data off the machine. High-risk work (auth, RBAC, security, schema, secrets) is never routed to a local-only model
 when a central model is required by policy.
 
+## Specialist routing (free models per task class)
+
+Before the router scores anything, `core_llm.model_chain(task_class)` builds the candidate list from the
+**model roster**: the configured providers' models for that task class, ordered by public-benchmark prior, minus
+models that are cooling down after a 429 or are at their free-tier limit. For judging (EVALUATE/REVIEW), the
+author's model family is left out. The operator chain (`ST_LLM_PROVIDER`, `ST_LLM_FALLBACKS`) follows. A failed
+model is excluded on the next attempt. See [MODEL_SELECTION.md](MODEL_SELECTION.md) for the ranking, its sources
+and the live provider check.
+
 ## How the model is chosen (`routing.py`)
 
 Every model call goes through the router in two steps: **hard gates** and then a **score**. The gates decide
 which models are allowed at all. The score picks the best of the allowed ones.
 
 ### Step 1: hard gates (any failure rules the model out)
+
+The gates include `FREE_TIER_LIMIT_OR_COOLDOWN` (from `model_quota`), unless the model is pinned.
+
 
 | Gate | Rejection code |
 |---|---|

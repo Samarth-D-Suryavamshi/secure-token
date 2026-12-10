@@ -1,6 +1,6 @@
 # Status: specs, limitations and deviations
 
-As of 2026-12-09. **Implemented** = in the code and covered by automated tests. **Partial** = the core works but
+As of 2026-12-10. **Implemented** = in the code and covered by automated tests. **Partial** = the core works but
 named parts are missing. **Open** = not done.
 
 ## Spec by spec (`st-specs/00`–`16`)
@@ -13,7 +13,7 @@ named parts are missing. **Open** = not done.
 | 03 | Versioned data, memory, retrieval | Implemented | `context_service.py`, `code_index.py`, `agent_knowledge.py` | Retention/expiry job and project-deletion tombstones |
 | 04 | Intake and requirement contract | Implemented (most) | intent-aware intake (FIX/CHANGE/BUILD/RESEARCH/QUESTION), fix and change specs, requirement versions, R0/R1/R2, chat vs task, file uploads with safety checks, @-tagged files | Link (URL) inputs; clarification ranking |
 | 05 | PRE/POST snapshots | Implemented | `snapshots.py`; idempotent capture; newest-only decision | Per-file entry and check-result tables; snapshot outbox event |
-| 06 | Review and diffs | Implemented | `review.py`; hash- and sequence-bound decisions | Notifications to members; requirement approval still uses `/approve` rather than `review.decide()` |
+| 06 | Review and diffs | Implemented | `review.py`; hash- and sequence-bound decisions; notifications on decisions | Requirement approval still uses `/approve` rather than `review.decide()` |
 | 07 | Selective artifacts | Implemented | `artifacts.py` (deterministic selection and templates) | Model-assisted classification for ambiguous requests |
 | 08 | Decomposition and harness | Implemented | `planner.py`, `harness.py`, `worker.py`; DEBUG/CHANGE/BUILD templates | — |
 | 09 | Agent roles and concurrency | Implemented | `agent_catalog.py`, `agents.py`; harness-chosen roster, grants, shared memory | — |
@@ -21,8 +21,8 @@ named parts are missing. **Open** = not done.
 | 11 | Simulated Insurance Pool workflow | Implemented | superseded by spec 16 | — |
 | 12 | UI journeys and feedback | Implemented (most) | role consoles, live agent feed, "Not satisfied" feedback with a Feedback page, claim preview, Playwright journeys | Context inspection page; benchmark view |
 | 13 | Canonical schema and migrations | Partial | Alembic head `b3e5f7a9c021` (outbox and notifications; plan templates; escalations, budgets, archive and review comments; shared rate limit, org owner; earlier: threads, custom agents, project services, `task_input`, feedback, claim amounts) | Several spec tables: KPI definitions/observations, evaluator runs, human adjudication, revision tables |
-| 14 | End-to-end workflow and routing | Partial | gateway, gated + scored routing with learning from evaluations, research on demand | Full `/api/v1` task and requirement routes (older `/api` routes still used) |
-| 15 | Architecture and engineering | Partial | modular monolith, workers | Generic Core outbox; supervised worker processes |
+| 14 | End-to-end workflow and routing | Partial | gateway, gated + scored routing with learning from evaluations, specialist free-model roster with quota-aware failover ([MODEL_SELECTION.md](MODEL_SELECTION.md)), research on demand | Full `/api/v1` task and requirement routes (older `/api` routes still used) |
+| 15 | Architecture and engineering | Implemented (most) | modular monolith, workers, transactional `core_outbox`, worker supervisor (`run_workers.ps1`) | Container-level worker supervision in production |
 | 16 | External provider, RBAC, Pool | Implemented | `pool/*`, `core_pool.py`; owner/admin filing, exact payload preview, chosen evidence, amounts in callbacks, claim detail on both sides, role responsibility panels | Policy form editor (raw JSON today); 365-day metadata deletion (DEV-POOL-04) |
 
 ## Known limitations
@@ -34,7 +34,10 @@ named parts are missing. **Open** = not done.
   opt-in is set.
 - **Local services** run as plain processes on the host (no container); they are off unless the operator sets
   `ST_ALLOW_LOCAL_SERVICES=true`, and a server restart forgets running handles (status shows STOPPED).
-- **Free-tier providers** are rate-limited and their model lists change; defaults were checked in December 2026.
+- **Free-tier providers** are rate-limited and their model lists change. On 2026-12-10 none of the configured keys
+  worked (Gemini 429, Mistral 402); Groq and OpenRouter need keys. Check with `scripts/check_providers.py --ping`.
+- **Model quota counters** are kept per process. Two workers can each use a model's full RPM; the extra calls get a 429,
+  which is handled by failover.
 - **Context packets** are rebuilt per agent run (reused across its steps); later steps resend the packet rather
   than a delta, relying on provider prompt caching.
 - **Rate limiting** is shared through PostgreSQL (login counts failed attempts; the Pool uses `rate_limit_hit`).
@@ -77,3 +80,16 @@ Found by new tests and fixed. Each has a regression test.
 
 Added: transactional outbox and in-app notifications (API + top-bar bell), worker supervisor, production refusal
 of `ST_ALLOW_LOCAL_SERVICES`, cross-project sweep over every id-bearing route, 50-user load tests.
+
+## Specialist routing and merge, 2026-12-10
+
+| Problem | Effect before | Fix | Test |
+|---|---|---|---|
+| Replies from Groq, Cerebras, OpenRouter, GitHub and Hugging Face parsed as empty | Those providers could never succeed | Any OpenAI-shaped reply is parsed | `tests/unit/test_usage.py` |
+| A failed model was only de-preferred | The router could pick the same failing model again | Failed models are excluded | `test_specialist_failover.py` |
+| A 429 meant sleeping and retrying the same model | Tasks stalled on free-tier limits | Cool-down and immediate hand-over to the next specialist | `test_specialist_failover.py` |
+| A 402 was retried on every task | Wasted calls; misleading errors | Provider marked `UNAVAILABLE` | `test_specialist_failover.py` |
+| One model per provider, every model at quality 0.5 | No basis for picking a coder vs a designer | Roster with per-task-class priors | `tests/unit/test_model_roster.py` |
+
+Merged `feat/sandbox-image-and-checks` (collaborator): the sandbox image and declarable evaluation checks
+([EVALUATION.md](EVALUATION.md)), adapted to model-written criteria. All branches were merged into `main`.
