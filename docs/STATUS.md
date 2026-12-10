@@ -20,14 +20,15 @@ named parts are missing. **Open** = not done.
 | 10 | Evaluation, diagnosis, budgets | Implemented, benchmark not run | `quality.py`, `evaluation.py` | A real 30-case baseline-vs-optimised benchmark run, so the token-reduction claim is **unproven** |
 | 11 | Simulated Insurance Pool workflow | Implemented | superseded by spec 16 | — |
 | 12 | UI journeys and feedback | Implemented (most) | role consoles, live agent feed, "Not satisfied" feedback with a Feedback page, claim preview, Playwright journeys | Context inspection page; benchmark view |
-| 13 | Canonical schema and migrations | Partial | Alembic head `a2d4f6b8c015` (plan templates; escalations, budgets, archive and review comments; shared rate limit, org owner; earlier: threads, custom agents, project services, `task_input`, feedback, claim amounts) | Several spec tables: KPI definitions/observations, evaluator runs, human adjudication, revision tables, generic outbox |
+| 13 | Canonical schema and migrations | Partial | Alembic head `b3e5f7a9c021` (outbox and notifications; plan templates; escalations, budgets, archive and review comments; shared rate limit, org owner; earlier: threads, custom agents, project services, `task_input`, feedback, claim amounts) | Several spec tables: KPI definitions/observations, evaluator runs, human adjudication, revision tables |
 | 14 | End-to-end workflow and routing | Partial | gateway, gated + scored routing with learning from evaluations, research on demand | Full `/api/v1` task and requirement routes (older `/api` routes still used) |
 | 15 | Architecture and engineering | Partial | modular monolith, workers | Generic Core outbox; supervised worker processes |
 | 16 | External provider, RBAC, Pool | Implemented | `pool/*`, `core_pool.py`; owner/admin filing, exact payload preview, chosen evidence, amounts in callbacks, claim detail on both sides, role responsibility panels | Policy form editor (raw JSON today); 365-day metadata deletion (DEV-POOL-04) |
 
 ## Known limitations
 
-- **Token-reduction claim unproven**: the benchmark machinery exists and is tested with synthetic data; no live run.
+- **Token-reduction claim unproven**: the benchmark has been run live but has no valid measurement yet (see
+  [TOKEN_BENCHMARK.md](TOKEN_BENCHMARK.md); the DeepSeek account returned 402, so that run is marked invalid).
 - **Live providers** are exercised only manually (`scripts/capability_run.py`); automated tests stub the gateway.
 - **Docker isolation** must be verified on each host; without Docker, commands are refused unless the unsafe
   opt-in is set.
@@ -37,7 +38,7 @@ named parts are missing. **Open** = not done.
 - **Context packets** are rebuilt per agent run (reused across its steps); later steps resend the packet rather
   than a delta, relying on provider prompt caching.
 - **Rate limiting** is shared through PostgreSQL (login counts failed attempts; the Pool uses `rate_limit_hit`).
-- **Workers** run as CLI loops; no supervisor is provided outside Docker Compose restart behaviour.
+- **Workers** run as CLI loops; `scripts/run_workers.ps1` runs N of them and restarts any that exit.
 - **Symlink tests** are skipped on Windows without the privilege.
 
 ## Deliberate deviations from the specs
@@ -56,3 +57,23 @@ named parts are missing. **Open** = not done.
 | DEV-POOL-05 | Claimant and project owner both consent | The OWNER or ADMIN filing consents for the project | Claims are filed on behalf of the project, by the people accountable for it |
 | DEV-ROUTE-01 | Lexicographic model ranking | Weighted score after the same hard gates | Lets quality, cost and latency trade off; every component is recorded |
 | DEV-DOC-01 | Model-written documents | PRD/Architecture/SDD from deterministic templates | No invented decisions, no model failures at this step |
+
+## Hardening log 2026-12-10 (load, concurrency, security)
+
+Found by new tests and fixed. Each has a regression test.
+
+| Problem | Effect before | Fix | Test |
+|---|---|---|---|
+| Auth check ran blocking DB work on the event loop | With 50 concurrent users the API froze; requests failed with 500 after 30 s | Checks run in the thread pool; pool 10 + 20 | `tests/load/test_concurrent_users.py` |
+| Failed model call left its agent run open | Retries filled the project's agent slots: task failed as `AGENT_CONCURRENCY_CAP`, other tasks blocked | Open runs are ended with the real cause | `test_worker_concurrency.py::test_provider_error_…` |
+| Lease renewal had no limit | A hung model call held its task forever | `ST_MAX_CALL_SECONDS` (900) | `tests/unit/test_keep_alive.py` |
+| Lease thread died on a DB error | Unhandled thread exception; lease lapsed mid-call | Retries at the next beat | `tests/unit/test_keep_alive.py` |
+| `GET /api/insurance/wallet/{user_id}` | Any signed-in user could read any wallet | Actor check covers path parameters | `test_idor_sweep.py` |
+| Resolve and reject on one escalation at once | Both applied; role could be granted on a rejected request | Row lock | `test_escalation_race.py` |
+| NUL byte in an id or body | 500 | 422 `INVALID_VALUE` | `test_failure_injection.py` |
+| Lone surrogate in a JSON body | The 422 response could not be encoded: 500 | Safe validation handler | `test_failure_injection.py` |
+| Database down or pool exhausted | Bare 500 | 503 `DATABASE_UNAVAILABLE` + `Retry-After`; `/api/health/ready` | `test_failure_injection.py` |
+| Memory write wiped every cached packet in the project | Lost cache across parallel tasks; lock contention | Only packets that contain the entry | `test_context_retrieval.py` |
+
+Added: transactional outbox and in-app notifications (API + top-bar bell), worker supervisor, production refusal
+of `ST_ALLOW_LOCAL_SERVICES`, cross-project sweep over every id-bearing route, 50-user load tests.
