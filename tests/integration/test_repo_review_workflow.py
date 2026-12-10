@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient  # noqa: F401
 
 from src.st_app.main import app
@@ -159,3 +160,72 @@ def test_missing_repo_secondary_db_error_preserves_primary_422_and_logs(monkeypa
     assert res.status_code == 422
     assert "missing or inaccessible" in res.json()["detail"].lower()
     assert "Failed to persist ANALYSIS_FAILED" in caplog.text
+
+
+RUN_TESTS_CHECK = {"type": "command", "tool_name": "run_tests", "arguments": {"arguments": ["-q"]}}
+
+
+def _reviewed_task(monkeypatch, tmp_path):
+    monkeypatch.setattr(OllamaAdapter, "infer", fake_infer)
+    (tmp_path / "app.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+    user, _, task = _setup_project_and_task(str(tmp_path), "Review with checks")
+    assert client.post(f"/api/tasks/{task['task_id']}/analyze-review").status_code == 200
+    return user["user_id"], task["task_id"]
+
+
+def _reevaluate(task_id, user_id, **extra):
+    return client.post(
+        f"/api/tasks/{task_id}/review/reevaluate",
+        json={"markdown": SAMPLE_REVIEW, "actor_user_id": user_id, **extra},
+    )
+
+
+def test_reevaluate_saves_keeps_and_clears_evaluation_checks(monkeypatch, tmp_path):
+    user_id, task_id = _reviewed_task(monkeypatch, tmp_path)
+    checks = {"AC-01": [RUN_TESTS_CHECK, {"type": "file_changed", "path": "app.py"}]}
+
+    saved = _reevaluate(task_id, user_id, evaluation_checks=checks)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["formal_spec_json"]["evaluation_checks"] == checks
+
+    kept = _reevaluate(task_id, user_id)
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["formal_spec_json"]["evaluation_checks"] == checks
+    assert kept.json()["version_no"] == saved.json()["version_no"] + 1
+
+    explicit_null = _reevaluate(task_id, user_id, evaluation_checks=None)
+    assert explicit_null.json()["formal_spec_json"]["evaluation_checks"] == checks
+
+    cleared = _reevaluate(task_id, user_id, evaluation_checks={})
+    assert cleared.status_code == 200, cleared.text
+    assert "evaluation_checks" not in cleared.json()["formal_spec_json"]
+
+    still_cleared = _reevaluate(task_id, user_id)
+    assert "evaluation_checks" not in still_cleared.json()["formal_spec_json"]
+
+
+def test_reevaluate_checks_are_part_of_the_requirement_hash(monkeypatch, tmp_path):
+    user_id, task_id = _reviewed_task(monkeypatch, tmp_path)
+    without = _reevaluate(task_id, user_id, evaluation_checks={}).json()
+    with_checks = _reevaluate(task_id, user_id, evaluation_checks={"AC-01": [RUN_TESTS_CHECK]}).json()
+    assert without["requirement_hash"] != with_checks["requirement_hash"]
+
+
+@pytest.mark.parametrize("checks", [
+    {"AC-01": [{"type": "unknown"}]},
+    {"AC-01": [{"type": "command", "arguments": {"nope": 1}}]},
+    {"AC-01": [{"type": "file_exists"}]},
+    {"AC-01": {"type": "file_exists", "path": "a"}},
+])
+def test_reevaluate_rejects_malformed_checks(monkeypatch, tmp_path, checks):
+    user_id, task_id = _reviewed_task(monkeypatch, tmp_path)
+    response = _reevaluate(task_id, user_id, evaluation_checks=checks)
+    assert response.status_code == 422
+
+
+def test_reevaluate_rejects_unknown_criterion_code(monkeypatch, tmp_path):
+    user_id, task_id = _reviewed_task(monkeypatch, tmp_path)
+    response = _reevaluate(task_id, user_id, evaluation_checks={"AC-02": [RUN_TESTS_CHECK]})
+    assert response.status_code == 422
+    assert "AC-02" in response.text
+    assert "AC-01" in response.text

@@ -738,6 +738,56 @@ textarea.field {
   font-size: 13px;
 }
 
+/* Evaluation checks editor (requirements review) */
+.evaluation-checks {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.evaluation-checks-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evaluation-check-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.evaluation-check-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.evaluation-check-fields .evaluation-check-wide {
+  grid-column: 1 / -1;
+}
+
+.evaluation-checks-empty {
+  color: var(--status-warn);
+}
+
+.evaluation-checks-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--status-err);
+}
+
+.evaluation-checks-readonly {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .code-block {
   margin: 0;
   background: var(--bg-canvas);
@@ -973,6 +1023,7 @@ textarea.field {
 }
 
 .review-document-body { min-width: 0; }
+.review-document-checks { padding: 0 20px 14px; }
 .review-markdown-editor {
   display: block;
   box-sizing: border-box;

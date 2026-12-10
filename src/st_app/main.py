@@ -1901,6 +1901,19 @@ def reevaluate_review(
         "skipped_files": repo_context.get("skipped_files") or [],
         "is_empty": repo_context.get("is_empty"),
     }
+    previous_checks = previous_spec.get("evaluation_checks")
+    if payload.evaluation_checks is not None:
+        unknown = sorted(set(payload.evaluation_checks) - {c["criterion_code"] for c in criteria})
+        if unknown:
+            codes = ", ".join(c["criterion_code"] for c in criteria)
+            raise HTTPException(422, f"unknown criterion code(s) {', '.join(unknown)}; this version has {codes}")
+        if payload.evaluation_checks:
+            formal_spec["evaluation_checks"] = payload.evaluation_checks
+    elif previous_checks:
+        kept = {code: checks for code, checks in previous_checks.items()
+                if code in {c["criterion_code"] for c in criteria}}
+        if kept:
+            formal_spec["evaluation_checks"] = kept
     review_markdown = analysis.markdown
     payload.markdown = review_markdown  # the successor stores the rewritten spec, not the reviewer's draft
     req_hash = canonical_requirement_hash(

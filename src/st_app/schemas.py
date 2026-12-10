@@ -305,8 +305,22 @@ class ToolExecutionRequest(ORMModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+# A reevaluated review version always has exactly these acceptance criteria.
+REVIEW_CRITERION_CODES = ("AC-01",)
+
+
 class ReviewReevaluateRequest(ORMModel):
     markdown: str = Field(min_length=1)
     actor_user_id: str
+    # None keeps the previous version's checks; {} removes them; otherwise replaces them. Keys are criterion codes
+    # of the new version (checked against the regenerated criteria in reevaluate_review).
+    evaluation_checks: dict[str, list[dict[str, Any]]] | None = None
+
+    @field_validator("evaluation_checks")
+    @classmethod
+    def _validate_evaluation_checks(cls, value):
+        if value is not None:
+            _check_evaluation_checks({"evaluation_checks": value})
+        return value
 
 

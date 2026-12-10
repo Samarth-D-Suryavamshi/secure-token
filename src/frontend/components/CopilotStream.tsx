@@ -1,4 +1,4 @@
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useMemo, useRef, useState } from "react";
 import { FeedbackButton } from "./FeedbackButton";
 import { api } from "../api";
 import { newRun, wasStopped, type Run } from "../runs";
@@ -17,6 +17,8 @@ import {
 import { WorkingIndicator } from "./ChatThread";
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { EvaluationChecksEditor } from "./EvaluationChecksEditor";
+import { CheckDraft, draftsFromFormalSpec, draftsToPayload, validateDrafts } from "./evaluationChecks";
 
 type CopilotStreamProps = {
   activeProject: Project | null;
@@ -82,11 +84,17 @@ export function CopilotStream({
   const runRef = useRef<Run | null>(null);
   const [rewriting, setRewriting] = useState(false);
   const [actionBusy, setActionBusy] = useState<"documents" | "handoff" | null>(null);
+  const [editedChecks, setEditedChecks] = useState<CheckDraft[] | null>(null);
 
   const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
   const viewedVersion =
     (selectedVersionId ? versions.find((v) => v.requirement_version_id === selectedVersionId) : null) || latestVersion;
   const draftMarkdown = editedMarkdown ?? (viewedVersion?.description || "");
+  const viewedFormalSpec = viewedVersion?.formal_spec_json;
+  const initialChecks = useMemo(() => draftsFromFormalSpec(viewedFormalSpec), [viewedFormalSpec]);
+  const checkDrafts = editedChecks ?? initialChecks;
+  const checksReadOnly = viewedVersion?.approval_state === "APPROVED";
+  const checksError = checksReadOnly ? null : validateDrafts(checkDrafts);
 
   if (!activeTask) {
     return (
@@ -179,6 +187,10 @@ export function CopilotStream({
 
   const saveAndReevaluate = async () => {
     if (!draftMarkdown.trim() || rewriting) return;
+    if (checksError) {
+      onNotify(checksError, true);
+      return;
+    }
     setSaveState("saving");
     const run = newRun();
     runRef.current = run;
@@ -190,6 +202,8 @@ export function CopilotStream({
         body: JSON.stringify({
           markdown: draftMarkdown,
           actor_user_id: activeTask.user_id,
+          // Always the full object (`{}` when all removed) so the user's edits are authoritative.
+          evaluation_checks: draftsToPayload(checkDrafts),
         }),
         ...run.init,
       });
@@ -197,6 +211,7 @@ export function CopilotStream({
       setSelectedVersionId(next.requirement_version_id);
       setEditedMarkdown(null);
       setEditorMode("preview");
+      setEditedChecks(null);
       setGeneratedDocs(null);
       onNotify(`Rewritten from your edits as v${versionLabel(next)}`);
       await onRefreshAll();
@@ -421,6 +436,7 @@ export function CopilotStream({
                   onChange={(e) => {
                     setSelectedVersionId(e.target.value);
                     setEditedMarkdown(null);
+                    setEditedChecks(null);
                     setSaveState("idle");
                   }}
                 >
@@ -488,6 +504,14 @@ export function CopilotStream({
                   <MarkdownPreview markdown={draftMarkdown} />
                 )}
 
+                <EvaluationChecksEditor
+                  drafts={checkDrafts}
+                  readOnly={checksReadOnly}
+                  onChange={(next) => {
+                    setEditedChecks(next);
+                    setSaveState("idle");
+                  }}
+                />
                 {rewriting && (
                   <WorkingIndicator label="Rewriting the spec"
                                     detail="Reading the repository again and applying your edits and answers" />
@@ -497,6 +521,7 @@ export function CopilotStream({
                     <button type="button" className="btn-danger" onClick={stopRewrite}>Stop</button>
                   ) : (
                     <button type="button" className="btn-secondary" onClick={() => void saveAndReevaluate()}
+                            disabled={Boolean(checksError)}
                             title="The model rewrites the spec from your edits and answers">
                       Save &amp; Reevaluate
                     </button>
