@@ -47,8 +47,11 @@ class EscalationActionIn(BaseModel):
     note: str | None = Field(default=None, max_length=4000)
 
 
-def _escalation(db: Session, project_id: str, escalation_id: str) -> Escalation:
-    esc = db.get(Escalation, escalation_id)
+def _escalation(db: Session, project_id: str, escalation_id: str, *, lock: bool = False) -> Escalation:
+    query = select(Escalation).where(Escalation.escalation_id == escalation_id)
+    if lock:  # serialize handlers: two admins resolving and rejecting at once must not both apply
+        query = query.with_for_update().execution_options(populate_existing=True)
+    esc = db.scalar(query)
     if esc is None or esc.project_id != project_id:
         raise HTTPException(404, "NOT_FOUND")
     return esc
@@ -95,7 +98,7 @@ def get_escalation(project_id: str, escalation_id: str,
 @router.post("/projects/{project_id}/escalations/{escalation_id}/actions")
 def act_on_escalation(project_id: str, escalation_id: str, body: EscalationActionIn,
                       principal: Principal = Depends(require_project_role(*ANY_ROLE)), db: Session = Depends(get_db)):
-    esc = _escalation(db, project_id, escalation_id)
+    esc = _escalation(db, project_id, escalation_id, lock=True)
     try:
         role_ops.act(db, esc, user_id=principal.user_id, role=principal.project_role or "VIEWER",
                      action=body.action, note=body.note)
