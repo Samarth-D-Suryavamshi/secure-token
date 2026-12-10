@@ -348,9 +348,8 @@ def create_memory(db: Session, *, actor_type: str, actor_id: str, content: str, 
             rival.conflict_status = "CONFLICTING"
             rival.conflict_reason = f"subject '{subject_key}' has disagreeing entries"
         if disagreeing and project_id is not None:
-            invalidate_cache(db, project_id, "MEMORY_CONFLICT")
-    elif project_id:
-        invalidate_cache(db, project_id, "MEMORY_CHANGED")
+            invalidate_cache(db, project_id, "MEMORY_CONFLICT", [r.memory_id for r in disagreeing])
+    # A brand-new entry is in no cached packet yet; lookups see it through the source hash set.
     return entry
 
 
@@ -388,7 +387,7 @@ def revise_memory(db: Session, memory_id: str, *, expected_version_no: int, cont
     version = _append_version(db, entry, content, actor_type, actor_id, change_reason, current.source_refs,
                               current.source_revision, current.confidence, utcnow(), valid_to, current.memory_version_id)
     if entry.project_id:
-        invalidate_cache(db, entry.project_id, "MEMORY_CHANGED")
+        invalidate_cache(db, entry.project_id, "MEMORY_CHANGED", [entry.memory_id])
     return version
 
 
@@ -406,7 +405,7 @@ def resolve_memory_conflict(db: Session, project_id: str, subject_key: str, winn
             entry.selection_status, entry.conflict_status = "SUPERSEDED", "CONFLICTING"  # history kept
             entry.superseded_by_memory_id = winner_memory_id
             entry.conflict_reason = f"resolved by {resolver_user_id}: {reason}"[:2000]
-    invalidate_cache(db, project_id, "MEMORY_CONFLICT_RESOLVED")
+    invalidate_cache(db, project_id, "MEMORY_CONFLICT_RESOLVED", [e.memory_id for e in entries])
 
 
 def memory_view(db: Session, entry: MemoryEntry) -> dict:
@@ -687,29 +686,43 @@ def build_context_packet(db: Session, req: PacketRequest) -> dict:
 
     order = ["REQUIREMENT", "DECISION", "SOURCE", "DEPENDENCY", "TASK_STATE"]
     selected.sort(key=lambda c: (order.index(c.section), -c.score, c.source_id))
-    lines = [f"# Context packet — task {task.task_id} — stage {req.stage}",
-             f"policy {RETRIEVAL_POLICY_VERSION}; index {INDEX_VERSION}; snapshot {snapshot.snapshot_hash[:12]}"]
-    manifest_items = []
-    current_section = None
-    for position, c in enumerate(selected, 1):
-        if c.section != current_section:
-            current_section = c.section
-            lines.append(f"\n## {c.section}")
-        ref = f"S{position}"
-        lines.append(f"[{ref}] {c.source_type} {c.locator or c.source_id} rev={c.source_revision} sha={c.source_hash[:12]}")
-        lines.append(c.text)
-        manifest_items.append({"position": position, "citation_ref": ref, "section": c.section,
-                               "source_type": c.source_type, "source_id": c.source_id,
-                               "source_revision": c.source_revision, "source_hash": c.source_hash,
-                               "locator": c.locator, "tokens": c.tokens, "score": c.score,
-                               "authority": c.authority})
-    if state_text:
-        lines.append("\n## TASK_STATE")
-        lines.append(state_text)
-    body = "\n".join(lines)
+
+    def render(items: list[Candidate]) -> tuple[str, list[dict]]:
+        lines = [f"# Context packet — task {task.task_id} — stage {req.stage}",
+                 f"policy {RETRIEVAL_POLICY_VERSION}; index {INDEX_VERSION}; snapshot {snapshot.snapshot_hash[:12]}"]
+        manifest: list[dict] = []
+        current_section = None
+        for position, c in enumerate(items, 1):
+            if c.section != current_section:
+                current_section = c.section
+                lines.append(f"\n## {c.section}")
+            ref = f"S{position}"
+            lines.append(f"[{ref}] {c.source_type} {c.locator or c.source_id} rev={c.source_revision} "
+                         f"sha={c.source_hash[:12]}")
+            lines.append(c.text)
+            manifest.append({"position": position, "citation_ref": ref, "section": c.section,
+                             "source_type": c.source_type, "source_id": c.source_id,
+                             "source_revision": c.source_revision, "source_hash": c.source_hash,
+                             "locator": c.locator, "tokens": c.tokens, "score": c.score, "authority": c.authority})
+        if state_text:
+            lines.append("\n## TASK_STATE")
+            lines.append(state_text)
+        return "\n".join(lines), manifest
+
+    body, manifest_items = render(selected)
     estimate = estimate_tokens(body)
-    if estimate > cap:  # defensive: the incremental accounting must never under-count
-        return _record_blocked(db, task, req, acl_version, "PACKET_EXCEEDS_BUDGET", cap, requirement, snapshot)
+    # The running total estimates per-item overhead (headers, citations); when the rendered packet is still over the
+    # cap, drop the lowest-scoring non-critical items until it fits, instead of blocking the step.
+    critical_ids = {id(c) for c in critical}
+    while estimate > cap:
+        optional = [c for c in selected if id(c) not in critical_ids]
+        if not optional:
+            return _record_blocked(db, task, req, acl_version, "PACKET_EXCEEDS_BUDGET", cap, requirement, snapshot)
+        worst = min(optional, key=lambda c: (c.score, -c.tokens))
+        selected.remove(worst)
+        dropped.append((worst, "TOKEN_BUDGET"))
+        body, manifest_items = render(selected)
+        estimate = estimate_tokens(body)
 
     run = RetrievalRun(project_id=project_id, task_id=task.task_id, actor_type=req.actor_type, actor_id=req.actor_id,
                        stage=req.stage, locality=req.locality, requirement_version_id=requirement.requirement_version_id,
@@ -798,9 +811,18 @@ def _usefulness(db: Session, project_id: str, hashes: list[str]) -> dict[str, fl
     return {h: min(1.0, n / 5) for h, n in rows}
 
 
-def invalidate_cache(db: Session, project_id: str, reason: str) -> int:
-    rows = db.scalars(select(RetrievalCache).where(RetrievalCache.project_id == project_id,
-                                                   RetrievalCache.invalidated_at.is_(None))).all()
+def invalidate_cache(db: Session, project_id: str, reason: str, source_ids: list[str] | None = None) -> int:
+    """Invalidate live cached packets. With ``source_ids``, only packets that include one of those sources are
+    touched; other tasks keep their caches. Correctness does not depend on this: every lookup recomputes the
+    eligible source hash set and refuses a cached packet whose sources changed (a new memory entry included)."""
+    query = select(RetrievalCache).where(RetrievalCache.project_id == project_id,
+                                         RetrievalCache.invalidated_at.is_(None))
+    if source_ids is not None:
+        if not source_ids:
+            return 0
+        query = query.where(RetrievalCache.context_packet_id.in_(
+            select(ContextPacketItem.context_packet_id).where(ContextPacketItem.source_id.in_(source_ids))))
+    rows = db.scalars(query.order_by(RetrievalCache.cache_id).with_for_update(skip_locked=True)).all()
     for row in rows:
         row.invalidated_at, row.invalidation_reason = utcnow(), reason[:64]
     db.flush()

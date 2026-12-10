@@ -14,6 +14,7 @@ from src.st_app.context_models import (
     ArtifactRegistry,
     ContextChunk,
     RepositoryIndexFile,
+    RetrievalCache,
     RetrievalItem,
 )
 from src.st_app.context_service import (
@@ -25,6 +26,7 @@ from src.st_app.context_service import (
     chunk_source,
     create_memory,
     index_repository,
+    invalidate_cache,
     read_artifact_bytes,
     resolve_memory_conflict,
     retrieval_metrics,
@@ -409,3 +411,42 @@ def test_api_memory_scopes_and_packet_visibility(ctx, tmp_path):
     outsider = user_client(app, "Ctx outsider")
     assert outsider.get(f"/api/v1/projects/{project_id}/memories").status_code == 404
     assert outsider.get(f"/api/v1/projects/{project_id}/retrieval-metrics").status_code == 404
+
+
+def test_memory_revision_invalidates_only_packets_that_contain_it(ctx):
+    """Scoped invalidation: a memory change leaves other cached packets live (no project-wide wipe)."""
+    index(ctx)
+    with SessionLocal() as db:
+        without = build_context_packet(db, request(ctx))
+        db.commit()
+        entry = create_memory(db, actor_type="USER", actor_id=ctx["owner"], project_id=ctx["project_id"],
+                              content="billing rounds half-even", subject_key="billing.rounding")
+        db.commit()
+        # the new entry is eligible, so the old packet is refused by its source hash set, not by a wipe
+        with_memory = build_context_packet(db, request(ctx, query="billing rounding charge"))
+        db.commit()
+        assert with_memory["status"] == "BUILT"
+        ids = {i["source_id"] for i in with_memory["manifest"]["items"]}
+        assert entry.memory_id in ids
+        old_row = db.scalar(select(RetrievalCache).where(
+            RetrievalCache.context_packet_id == without["context_packet_id"]))
+        assert old_row is not None and old_row.invalidated_at is None
+        revise_memory(db, entry.memory_id, expected_version_no=1, content="billing rounds half-up",
+                      actor_type="USER", actor_id=ctx["owner"], change_reason="corrected")
+        db.commit()
+        rows = {r.context_packet_id: r for r in db.scalars(select(RetrievalCache).where(
+            RetrievalCache.project_id == ctx["project_id"])).all()}
+        assert rows[with_memory["context_packet_id"]].invalidated_at is not None
+        assert rows[with_memory["context_packet_id"]].invalidation_reason == "MEMORY_CHANGED"
+        assert rows[without["context_packet_id"]].invalidated_at is None
+
+
+def test_invalidate_cache_with_empty_source_list_is_a_no_op(ctx):
+    index(ctx)
+    with SessionLocal() as db:
+        build_context_packet(db, request(ctx))
+        db.commit()
+        assert invalidate_cache(db, ctx["project_id"], "TEST", []) == 0
+        assert invalidate_cache(db, ctx["project_id"], "TEST", ["not-in-any-packet"]) == 0
+        assert invalidate_cache(db, ctx["project_id"], "TEST") == 1
+        db.rollback()
