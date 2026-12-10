@@ -95,6 +95,8 @@ export function CopilotStream({
   const [rewriting, setRewriting] = useState(false);
   const [actionBusy, setActionBusy] = useState<"documents" | "handoff" | null>(null);
   const [editedChecks, setEditedChecks] = useState<CheckDraft[] | null>(null);
+  type CheckResult = { tool_name: string; arguments: unknown; status: string | null; exit_code: number | null; error: string | null };
+  const [checkRun, setCheckRun] = useState<"running" | CheckResult[] | null>(null);
 
   const latestVersion = versions.length > 0 ? versions[versions.length - 1] : null;
   const viewedVersion =
@@ -166,6 +168,18 @@ export function CopilotStream({
   const readOnly = can.readOnly;
   const isLatestApproved =
     latestVersion?.approval_state === "APPROVED" && latestVersion?.readiness_state === "R2";
+
+  const runChecks = async () => {
+    setCheckRun("running");
+    try {
+      const out = await api<{ results: CheckResult[] }>(`/api/tasks/${activeTask.task_id}/checks/run`, { method: "POST" });
+      setCheckRun(out.results);
+      onNotify(`${out.results.filter((r) => r.exit_code === 0).length} of ${out.results.length} checks passed`);
+    } catch (err) {
+      setCheckRun(null);
+      onNotify(err instanceof Error ? err.message : "Could not run the checks", true);
+    }
+  };
 
   const retryAnalysis = async () => {
     const run = newRun();
@@ -532,6 +546,25 @@ export function CopilotStream({
                     setSaveState("idle");
                   }}
                 />
+                {checksReadOnly && checkDrafts.some((d) => d.kind === "run_tests" || d.kind === "run_command") && (
+                  <div className="btn-row">
+                    <button type="button" className="btn-secondary" disabled={checkRun === "running"}
+                            onClick={() => void runChecks()}
+                            title="Run the approved command checks now, in the sandbox; the evaluation uses their results">
+                      {checkRun === "running" ? "Running checks..." : "Run checks"}
+                    </button>
+                  </div>
+                )}
+                {Array.isArray(checkRun) && (
+                  <ul className="file-list" aria-label="Check results">
+                    {checkRun.map((r, i) => (
+                      <li key={i}><code>{r.tool_name} {JSON.stringify(r.arguments)}</code>{" "}
+                        <span className={`badge ${r.exit_code === 0 ? "ok" : "err"}`}>
+                          {r.error ? r.error : r.exit_code === null ? (r.status ?? "no result") : `exit ${r.exit_code}`}
+                        </span></li>
+                    ))}
+                  </ul>
+                )}
                 {rewriting && (
                   <WorkingIndicator label="Rewriting the spec"
                                     detail="Reading the repository again and applying your edits and answers" />

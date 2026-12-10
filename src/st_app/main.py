@@ -399,6 +399,45 @@ def execute_coding_agent_tool(payload: ToolExecutionRequest, db: Session = Depen
 
 
 
+@app.post("/api/tasks/{task_id}/checks/run")
+def run_declared_checks(task_id: str, principal: Principal = Depends(current_principal),
+                        db: Session = Depends(get_db)):
+    """Run every command check declared on the approved requirement, through the sandboxed tool path, so the
+    evaluation finds their results. File checks need no run: they are read from the snapshots."""
+    from .evaluation import CommandCheck, parse_checks
+
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "task not found")
+    versions = latest_requirement_versions_for_task(db, task_id)
+    if not versions or not all(is_explicitly_approved_r2_requirement_version(db, task_id, v) for v in versions):
+        raise HTTPException(409, "approve the requirement first: checks are part of what is approved")
+    try:
+        declared = parse_checks(versions[0].formal_spec_json)
+    except ValueError as exc:
+        raise HTTPException(422, f"the declared checks are malformed: {exc}") from exc
+    results = []
+    for code, checks in declared.items():
+        for check in checks:
+            if not isinstance(check, CommandCheck):
+                continue
+            try:
+                out = execute_coding_agent_tool(ToolExecutionRequest(
+                    task_id=task_id, user_id=principal.user_id, tool_name=check.tool_name,
+                    arguments=check.arguments), db)
+                output = out.get("output") if isinstance(out, dict) else None
+                exit_code = output.get("exit_code") if isinstance(output, dict) else None
+                results.append({"criterion_code": code, "tool_name": check.tool_name, "arguments": check.arguments,
+                                "status": out.get("status") if isinstance(out, dict) else None,
+                                "exit_code": exit_code, "error": None})
+            except HTTPException as exc:
+                results.append({"criterion_code": code, "tool_name": check.tool_name, "arguments": check.arguments,
+                                "status": "REFUSED", "exit_code": None, "error": str(exc.detail)})
+    if not results:
+        raise HTTPException(409, "no command checks are declared on the approved requirement")
+    return {"task_id": task_id, "results": results}
+
+
 @app.get("/api/tasks/{task_id}/tool-operations")
 def list_tool_operations(task_id: str, user_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
@@ -2037,16 +2076,27 @@ def accept_documents_and_handoff(task_id: str, db: Session = Depends(get_db)):
     if spec.get("documents_accepted"):
         raise HTTPException(409, "handoff already completed for this requirements review version")
 
+    def latest_pre() -> ProjectSnapshot | None:
+        return db.scalars(select(ProjectSnapshot).where(
+            ProjectSnapshot.task_id == task_id, ProjectSnapshot.snapshot_kind == "PRE",
+            ProjectSnapshot.status != "STALE",
+        ).order_by(ProjectSnapshot.captured_at.desc())).first()
+
+    pre_snap = latest_pre()
+    if not pre_snap:
+        # No usable PRE snapshot (never captured, or every capture went stale): capture one now, so the handoff
+        # is one step. Approving it is still a separate, human decision on the Approvals page.
+        create_snapshot(task_id, db)
+        task = db.get_one(Task, task_id, with_for_update=True)
+        latest = db.get_one(RequirementVersion, latest.requirement_version_id)
+        spec = dict(latest.formal_spec_json or {})
+        if spec.get("documents_accepted"):
+            raise HTTPException(409, "handoff already completed for this requirements review version")
+        pre_snap = latest_pre()
+        if not pre_snap:
+            raise HTTPException(409, "handoff blocked: the pre-execution snapshot could not be captured")
     spec["documents_accepted"] = True
     latest.formal_spec_json = spec
-    pre_snap = db.scalars(
-        select(ProjectSnapshot).where(
-            ProjectSnapshot.task_id == task_id,
-            ProjectSnapshot.snapshot_kind == "PRE",
-        ).order_by(ProjectSnapshot.captured_at.desc())
-    ).first()
-    if not pre_snap:
-        raise HTTPException(409, "handoff blocked: pre-execution snapshot is missing")
     # Source snapshots and reviews have their own per-task version sequences.
     source_version_no = (db.scalar(select(func.max(RequirementSourceSnapshot.version_no)).where(
         RequirementSourceSnapshot.task_id == task_id)) or 0) + 1

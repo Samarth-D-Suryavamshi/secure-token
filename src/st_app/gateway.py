@@ -324,7 +324,9 @@ class ProviderGateway:
                     self._sleep(self._delay(transient_retries, retry_after))
                     transient_retries += 1
                     continue
-                if transient or error_class == "MODEL_UNAVAILABLE":
+                if (transient or error_class == "MODEL_UNAVAILABLE") and not req.pinned_model_key:
+                    # A pinned call is one model on purpose: its caller moves to the next model itself, so a
+                    # gateway fallback here would only fail with "already attempted" and muddy the error.
                     reason = "TIMEOUT" if status == "TIMEOUT" else "PROVIDER_ERROR"
                     try:
                         decision, model = self._route(req, est_in, fallback_from=decision, fallback_reason=reason)

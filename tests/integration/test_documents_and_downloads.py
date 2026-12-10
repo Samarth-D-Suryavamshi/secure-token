@@ -116,3 +116,38 @@ def test_uploaded_documents_are_read():
     assert extract("bad.pdf", b"%PDF-garbage") == ""
     assert "[secret withheld]" in extract("cfg.txt", b"api_key = sk_live_1234567890abcdef")
     assert extract("image.png", b"\x89PNG") == ""
+
+
+def test_handoff_captures_the_missing_pre_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(spec_service, "_call", lambda _p, _t, *, prompt, **_k: written(prompt))
+    (tmp_path / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    _, _, task = approved_task(tmp_path)
+    assert client.get(f"/api/tasks/{task}/snapshots").json() == []
+    client.post(f"/api/tasks/{task}/generate-documents")
+    handoff = client.post(f"/api/tasks/{task}/handoff")
+    assert handoff.status_code == 200, handoff.text
+    assert [s["snapshot_kind"] for s in client.get(f"/api/tasks/{task}/snapshots").json()].count("PRE") == 1
+    assert client.post(f"/api/tasks/{task}/handoff").status_code == 409  # still once only
+
+
+def test_declared_command_checks_can_be_run(tmp_path):
+    from src.st_app.evaluation import CHECKS_KEY
+
+    user = client.post("/api/users", params={"display_name": "Checker"}).json()["user_id"]
+    project = client.post("/api/projects", json={"owner_user_id": user, "name": "chk", "repository_path": str(tmp_path),
+                                                 "is_authorized": True}).json()["project_id"]
+    task = client.post("/api/tasks", json={"project_id": project, "user_id": user, "raw_request": "x"}).json()["task_id"]
+    assert client.post(f"/api/tasks/{task}/checks/run").status_code == 409  # nothing approved yet
+    created = client.post(f"/api/tasks/{task}/requirements", json={
+        "title": "x", "description": "x", "formal_spec_json": {CHECKS_KEY: {"AC-01": [
+            {"type": "command", "tool_name": "run_command", "arguments": {"executable": "python", "arguments": ["-c", "pass"]}},
+            {"type": "file_exists", "path": "README.md"}]}},
+        "acceptance_criteria": [{"criterion_code": "AC-01", "description": "runs"}],
+    })
+    assert created.status_code in (200, 201), created.text
+    version = created.json()["requirement_version_id"]
+    client.post(f"/api/requirements/{version}/approve", json={"approved_by": user})
+    ran = client.post(f"/api/tasks/{task}/checks/run")
+    assert ran.status_code == 200, ran.text
+    results = ran.json()["results"]
+    assert len(results) == 1 and results[0]["criterion_code"] == "AC-01"  # file checks need no run
