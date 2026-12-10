@@ -257,7 +257,7 @@ def _enforce_core_access_sync(request: Request, db: Session, body: dict) -> Prin
                           email=resolved.user.email, display_name=resolved.user.display_name)
     request.state.principal = principal
     request.state.auth_session = resolved
-    for source in (request.query_params, body):
+    for source in (request.path_params, request.query_params, body):  # path too: /wallet/{user_id} leaked
         for key in ACTOR_KEYS:
             value = source.get(key) if hasattr(source, "get") else None
             if isinstance(value, str) and value and value != principal.user_id:
