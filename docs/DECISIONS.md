@@ -167,3 +167,21 @@ Each entry: context → decision → consequence.
   there.
 - **Live providers are checked by script** (`check_providers.py --ping`, `capability_run.py`), not in CI, because
   they cost quota and are nondeterministic.
+
+## 2026-12-11: manual test round 1
+
+- **Two provider roles.** The pool has an owner (every pool duty, one decision per claim and per appeal) and
+  claimants. The separation-of-duty rules between authors, approvers, reviewers and seniors were removed as asked;
+  the audit log still records who did what, and a claimant can never decide their own claim or appeal.
+  Migration `d5c7e9a1b246` converts old grants to owner and revokes auditor grants.
+- **Documents are model-written with a labelled fallback**, and generated only for the kinds that need them.
+  A template is never shown as if a model wrote it.
+- **Viewer = read and download.** Viewers see specs, documents and reports, and download them; every mutating
+  control is hidden (the server already refused them).
+- **Sign-out stops the plans you started**, not plans teammates started on your task. The cancel flag is in the
+  database so workers in other processes stop too; the UI warns first.
+- **One document generation per task at a time** (in-process guard; a multi-instance deployment would need a
+  database lock).
+- **Demo connect is development only.** `POST …/pool-integrations/demo` is refused when `ST_ENV=production`.
+- **Email confirms the new address** with a signed link bound to the current address (single use, 24 hours).
+

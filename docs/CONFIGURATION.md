@@ -57,7 +57,10 @@ All settings are environment variables. For local runs they are read from `.env`
 | `ST_BOOTSTRAP_PASSWORD` | prompt | Non-interactive `bootstrap create-user` |
 | `ST_DATA_ENCRYPTION_KEY` | generated in `ST_KEY_DIR` | Fernet key for TOTP secrets and stored tokens (must be a valid Fernet key) |
 | `ST_KEY_DIR` | `.st_keys` | Ed25519 and data keys |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` (`starttls`/`ssl`/`none`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TIMEOUT` | unset | Outgoing email |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` (`starttls`/`ssl`/`none`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TIMEOUT_SECONDS` | unset | Outgoing email. Gmail: `smtp.gmail.com`, 587, `starttls`, your address and an **App Password**. An empty `SMTP_FROM` sends from `SMTP_USERNAME`. Missing credentials are reported once at startup and in Settings → Account. Mail to `.local`/`.test`/`example.*` addresses always goes to the outbox |
+| `ST_DEMO_EMAIL_INBOX` | unset | Seed only: every demo account becomes `you+<name>@domain`, so real mail reaches your one inbox |
+| `ST_DEMO_EMAIL_DOMAIN` | `demo.securetoken.local` | Seed only: domain for demo accounts |
+| `ST_DEMO_PROVIDER_ORG` | first "demo" provider | Org id or name used by **Connect the demo provider** (development only) |
 | `ST_APP_URL` | `http://localhost:5173` | Base for links in emails |
 | `ST_MAIL_OUTBOX` | `.st_mail` | Where emails go when SMTP is not set |
 
