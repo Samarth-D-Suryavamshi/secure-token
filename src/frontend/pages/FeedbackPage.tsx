@@ -12,7 +12,7 @@ type Feedback = {
 };
 
 /** "Not satisfied" reports on agent output. Owners and admins see and resolve all; others see their own. */
-export function FeedbackPage({ role, activeProject, onNotify, onSelectTask }: ConsoleProps) {
+export function FeedbackPage({ role, activeProject, onNotify, onSelectTask, onNavigate }: ConsoleProps) {
   const [rows, setRows] = useState<Feedback[] | null>(null);
   const [filter, setFilter] = useState("OPEN");
   const [selected, setSelected] = useState<Feedback | null>(null);
@@ -85,7 +85,7 @@ export function FeedbackPage({ role, activeProject, onNotify, onSelectTask }: Co
           </dl>
           <div className="btn-row">
             {selected.task_id && <button type="button" className="btn-secondary"
-                                         onClick={() => onSelectTask(selected.task_id as string)}>Open the task</button>}
+                                         onClick={() => { onSelectTask(selected.task_id as string); onNavigate("workspace"); }}>Open the task</button>}
             {canResolve && selected.disposition === "OPEN" && (
               <>
                 <button type="button" className="btn-primary" onClick={() => void resolve(selected, "ACCEPTED")}>Accept</button>

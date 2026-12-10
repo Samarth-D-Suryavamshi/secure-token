@@ -59,7 +59,15 @@ export function MfaEnrollment({ onEnabled, onNotify }: { onEnabled: () => Promis
       <p className="muted-text">Scan this code with your authenticator app (or type the key below), then enter the 6-digit code it shows.</p>
       {qr && <img className="mfa-qr" src={qr} alt="Authenticator QR code" width={180} height={180} />}
       <pre className="code-block" aria-label="Authenticator setup key">{enrollment.secret}</pre>
-      <p className="muted-text"><a href={enrollment.provisioning_uri}>Open in authenticator app</a></p>
+      <div className="btn-row">
+        <button type="button" className="btn-secondary btn-small"
+                onClick={() => void navigator.clipboard?.writeText(enrollment.secret)}>Copy setup key</button>
+        <a className="btn-secondary btn-small" href={enrollment.provisioning_uri}>Open in authenticator app</a>
+      </div>
+      <p className="field-hint">
+        "Open in authenticator app" works on a phone with an authenticator installed. On a computer, scan the QR code
+        with your phone, or type the setup key into the app (account: your email, time-based).
+      </p>
       <input className="field" name="code" inputMode="numeric" placeholder="6-digit code" aria-label="6-digit code"
              autoComplete="one-time-code" required />
       <button type="submit" className="btn-primary" disabled={busy}>Confirm</button>

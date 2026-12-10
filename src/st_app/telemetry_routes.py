@@ -61,13 +61,16 @@ def project_usage(project_id: str, since: datetime | None = None, until: datetim
 
 
 @router.get("/api/v1/projects/{project_id}/model-calls")
-def project_model_calls(project_id: str, stage: str | None = None, model: str | None = None, limit: int = 200,
+def project_model_calls(project_id: str, stage: str | None = None, model: str | None = None,
+                        locality: str | None = None, status: str | None = None, limit: int = 200,
                         principal: Principal = Depends(require_project_role("OWNER", "ADMIN", "REVIEWER", "MEMBER")),
                         db: Session = Depends(get_db)):
-    """The calls behind one Usage row (a stage, or a provider/model). Members see only their own tasks' calls."""
+    """The calls behind one Usage row or tile: a stage, a provider/model, a locality (LOCAL/CENTRAL) or
+    ``status=failed`` (every call that did not succeed). Calls made outside a task (workspace chat) are included
+    for OWNER/ADMIN. Members see only their own tasks' calls."""
     query = (select(ModelCall, TokenUsageSnapshot)
              .outerjoin(TokenUsageSnapshot, TokenUsageSnapshot.model_call_id == ModelCall.model_call_id)
-             .join(Task, Task.task_id == ModelCall.task_id).where(Task.project_id == project_id))
+             .outerjoin(Task, Task.task_id == ModelCall.task_id).where(ModelCall.project_id == project_id))
     if principal.project_role not in ("OWNER", "ADMIN"):
         query = query.where(Task.user_id == principal.user_id)
     if stage:
@@ -75,6 +78,15 @@ def project_model_calls(project_id: str, stage: str | None = None, model: str | 
     if model:
         provider, _, model_id = model.partition("/")
         query = query.where(ModelCall.provider_id == provider, ModelCall.model_id == model_id)
+    if locality:
+        if locality.upper() not in ("LOCAL", "CENTRAL"):
+            raise HTTPException(422, "locality must be LOCAL or CENTRAL")
+        query = query.where(ModelCall.execution_class == locality.upper())
+    if status:
+        if status.lower() == "failed":
+            query = query.where(ModelCall.status != "SUCCEEDED")
+        else:
+            query = query.where(ModelCall.status == status.upper())
     rows = db.execute(query.order_by(ModelCall.started_at.desc()).limit(max(1, min(limit, 500)))).all()
     return {"calls": [_call_view(call, usage) for call, usage in rows]}
 

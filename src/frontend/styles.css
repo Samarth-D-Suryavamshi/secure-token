@@ -1659,3 +1659,28 @@ tr.clickable:hover, tr.clickable:focus { background: var(--bg-surface-hover); ou
 .design-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; }
 .design-card figcaption { padding: 8px 10px; font-size: 12px; line-height: 1.4; }
 
+
+
+/* Notifications popup: theme colours in light and dark mode */
+.notification-panel {
+  position: absolute; right: 0; top: 100%; z-index: 50; width: 360px; max-height: 420px; overflow-y: auto;
+  background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-medium);
+  border-radius: 8px; padding: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
+}
+.notification-panel .notification-body { font-size: 12px; color: var(--text-secondary); }
+.notification-panel .notification-meta { font-size: 11px; display: flex; gap: 8px; align-items: center; color: var(--text-muted); }
+
+/* Sidebar: the whole column scrolls, and recent tasks always keep room */
+.gemini-sidebar { overflow-y: auto; overflow-x: hidden; }
+.sidebar-history { flex: 1 0 auto; min-height: 160px; overflow: visible; }
+.history-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* Generated documents */
+.document-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.document-actions { margin-left: auto; display: flex; gap: 6px; }
+.btn-small { padding: 4px 10px; font-size: 12px; text-decoration: none; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--text-accent-strong, var(--border-focus)); cursor: pointer; font-weight: 600; text-align: left; }
+
+/* Field hints: where to find an id or key */
+.field-hint { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.field::placeholder, input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: .8; font-style: italic; }

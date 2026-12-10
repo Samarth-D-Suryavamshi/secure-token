@@ -111,8 +111,11 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   const [childPending, setChildPending] = useState<string | null>(null);
   const [childPoke, setChildPoke] = useState(0);
   const [showActivity, setShowActivity] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  // Which task is being analysed right now (the indicator belongs to that task's thread only), and the last
+  // analysis failure per task.
+  const [analyzingTaskId, setAnalyzingTaskId] = useState<string | null>(null);
+  const [analysisErrors, setAnalysisErrors] = useState<Record<string, string>>({});
+  const [pageRefresh, setPageRefresh] = useState(0);
   const [chatLog, setChatLog] = useState<ChatMessage[]>([]);
   const [threadPoke, setThreadPoke] = useState(0);
   const [pendingText, setPendingText] = useState<string | null>(null);
@@ -274,17 +277,15 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
     setShowActivity(false);
     setChildText("");
     setChildAttachments([]);
+    // Nothing from the previous task may show in the next one's thread.
     setVersions([]);
     setFindings([]);
     setQuestions([]);
-    if (!taskId) {
-      setVersions([]);
-      setFindings([]);
-      setQuestions([]);
-      setSnapshots([]);
-      setReconstruction(null);
-      setToolOperations([]);
-    }
+    setSnapshots([]);
+    setReconstruction(null);
+    setToolOperations([]);
+    setShowToolRunner(false);
+    setChildPending(null);
   }, []);
 
   useEffect(() => {
@@ -464,8 +465,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
       return;
     }
     setSubmitting(true);
-    setAnalyzing(true);
-    setAnalysisError(null);
+    let analysedTaskId: string | null = null;
     const run = newRun();
     runRef.current = run;
     try {
@@ -505,6 +505,9 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         if (rejected.length) notify(rejected.map((f) => `${f.file_name}: ${f.rejection_reason}`).join("; "), true);
       }
       handleSelectTask(created.task_id);
+      analysedTaskId = created.task_id;
+      setAnalyzingTaskId(created.task_id);
+      setAnalysisErrors((errors) => { const next = { ...errors }; delete next[created.task_id]; return next; });
       const analysis = await api<{ executable: boolean; kind: string; markdown: string }>(
         `/api/tasks/${created.task_id}/analyze-review?allow_no_repo=true`, { method: "POST", ...run.init });
       await refreshAll();
@@ -516,15 +519,30 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         notify("Stopped. The task is kept; open it and choose Analyze again when you are ready.");
       } else {
         const msg = err instanceof Error ? err.message : "Repository analysis or model review failed";
-        setAnalysisError(msg);
+        if (analysedTaskId) {
+          const failedTask = analysedTaskId;
+          setAnalysisErrors((errors) => ({ ...errors, [failedTask]: msg }));
+        }
         notify(msg, true);
       }
       await refreshAll();
     } finally {
       runRef.current = null;
       setSubmitting(false);
-      setAnalyzing(false);
+      setAnalyzingTaskId(null);
     }
+  };
+
+  /** The top-bar Refresh: projects, tasks and session, the open task, the notifications and the open page. */
+  const refreshEverything = async () => {
+    await refreshAll();
+    if (activeTask) await loadTaskData(activeTask.task_id, activeTask.user_id);
+    window.dispatchEvent(new Event("st:refresh"));
+    setThreadPoke((n) => n + 1);
+    setChildPoke((n) => n + 1);
+    setFeedPoke((n) => n + 1);
+    setPageRefresh((n) => n + 1);
+    notify("Refreshed.");
   };
 
   /** Stop button: abandons the model call this screen is waiting on, and stops the active task's agents. */
@@ -611,7 +629,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
             <button
               type="button"
               className="icon-btn"
-              onClick={() => void refreshAll()}
+              onClick={() => void refreshEverything()}
               title="Refresh"
               aria-label="Refresh workspace"
             >
@@ -648,10 +666,14 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                               pendingText={pendingText} activeTaskId={activeTask?.task_id ?? null}
                               onOpenTask={(taskId) => handleSelectTask(taskId)}
                               emptyState={<CopilotStream
+                can={can}
+                displayName={session.account.display_name}
+                recentTasks={tasks.filter((t) => t.project_id === activeProject.project_id).slice(0, 3)}
+                onOpenTask={(taskId) => handleSelectTask(taskId)}
                 activeProject={activeProject}
                 activeTask={null}
-                analyzing={analyzing}
-                analysisError={analysisError}
+                analyzing={false}
+                analysisError={null}
                 versions={versions}
                 findings={findings}
                 questions={questions}
@@ -669,10 +691,12 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                 onNotify={notify}
               />} />
                 ) : <CopilotStream
+                can={can}
+                displayName={session.account.display_name}
                 activeProject={activeProject}
                 activeTask={null}
-                analyzing={analyzing}
-                analysisError={analysisError}
+                analyzing={false}
+                analysisError={null}
                 versions={versions}
                 findings={findings}
                 questions={questions}
@@ -730,10 +754,12 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                 </header>
                 <main className="copilot-scroll">
                   <CopilotStream
+                key={activeTask.task_id}
+                can={can}
                 activeProject={activeProject}
                 activeTask={activeTask}
-                analyzing={analyzing}
-                analysisError={analysisError}
+                analyzing={analyzingTaskId === activeTask.task_id}
+                analysisError={analysisErrors[activeTask.task_id] ?? null}
                 versions={versions}
                 findings={findings}
                 questions={questions}
@@ -789,7 +815,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                             selectedProjectId={activeProject?.project_id ?? ""}
                             onSelectProject={selectProject} onRefresh={refreshAll} onNotify={notify} />
             ) : (
-              <ConsoleView view={view} props={{
+              <ConsoleView key={`${view}-${pageRefresh}`} view={view} props={{
                 session, role: activeRole, activeProject, tasks, activeTask,
                 onSelectTask: handleSelectTask, onNavigate: setRequestedView, onNotify: notify,
               }} />
