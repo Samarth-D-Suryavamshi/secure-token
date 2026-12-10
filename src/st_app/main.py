@@ -163,6 +163,8 @@ async def lifespan(_app: FastAPI):
     from .deployment import verify_deployment
     with SessionLocal() as db:
         verify_deployment(db)
+    from .mailer import warn_if_misconfigured
+    warn_if_misconfigured()
     yield
     stop_local_services()
 

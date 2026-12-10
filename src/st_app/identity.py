@@ -862,3 +862,67 @@ def authorize_agent_tool(db: Session, grant_id: str, project_id: str, task_id: s
     if tool_name not in (grant.allowed_tools or []):
         raise IdentityError(403, "AGENT_TOOL_NOT_GRANTED")
     return grant
+
+
+EMAIL_CHANGE_TTL_SECONDS = 24 * 3600
+
+
+def _email_change_signature(user_id: str, new_email: str, expires: int, current_email: str) -> str:
+    import hashlib
+    import hmac
+
+    from .crypto_primitives import _data_key
+
+    # Bound to the current address: once the change is applied the same link stops working (single use).
+    return hmac.new(_data_key(), f"email|{user_id}|{new_email}|{expires}|{current_email}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def request_email_change(db: Session, user_id: str, new_email: str, password: str) -> str:
+    """Send a confirmation link to the NEW address; the account changes only when that link is opened."""
+    import base64
+
+    from . import mailer
+
+    user = db.get(UserAccount, user_id)
+    credential = db.scalar(select(AuthCredential).where(AuthCredential.user_id == user_id))
+    if user is None or credential is None or not verify_password(credential.password_hash, password):
+        raise IdentityError(403, "REAUTH_FAILED", "The password is not correct")
+    normalized = normalize_email(new_email)
+    if "@" not in normalized or len(normalized) > 254:
+        raise IdentityError(422, "INVALID_EMAIL", "Enter a valid email address")
+    if normalized == (user.email or ""):
+        raise IdentityError(409, "SAME_EMAIL", "That is already your email address")
+    if db.scalar(select(UserAccount).where(UserAccount.email == normalized)):
+        raise IdentityError(409, "EMAIL_IN_USE", "Another account already uses that address")
+    expires = int(utcnow().timestamp()) + EMAIL_CHANGE_TTL_SECONDS
+    encoded = base64.urlsafe_b64encode(normalized.encode()).decode().rstrip("=")
+    token = f"{user_id}.{encoded}.{expires}.{_email_change_signature(user_id, normalized, expires, user.email or '')}"
+    result = mailer.send(normalized, "Confirm your new Secure Token email address",
+                         f"Someone asked to use {normalized} for the Secure Token account of {user.display_name}.\n\n"
+                         f"Confirm the change:\n{mailer.app_url()}/?confirm-email={token}\n\n"
+                         "The link expires in 24 hours. If this was not you, ignore this email.\n")
+    security_event(db, "EMAIL_CHANGE_REQUESTED", outcome="ALLOW", actor_id=user_id,
+                   metadata={"delivery": result.status})
+    return result.status
+
+
+def confirm_email_change(db: Session, token: str) -> str:
+    import base64
+    import hmac
+
+    try:
+        user_id, encoded, expires_raw, signature = token.split(".", 3)
+        new_email = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
+        expires = int(expires_raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise IdentityError(400, "INVALID_TOKEN", "This confirmation link is not valid") from exc
+    user = db.get(UserAccount, user_id)
+    if user is None or expires < int(utcnow().timestamp()) or not hmac.compare_digest(
+            signature, _email_change_signature(user_id, new_email, expires, user.email or "")):
+        raise IdentityError(400, "INVALID_TOKEN", "This confirmation link is not valid or has expired")
+    if db.scalar(select(UserAccount).where(UserAccount.email == new_email, UserAccount.user_id != user_id)):
+        raise IdentityError(409, "EMAIL_IN_USE", "Another account already uses that address")
+    user.email = new_email
+    security_event(db, "EMAIL_CHANGED", outcome="ALLOW", actor_id=user_id)
+    return new_email

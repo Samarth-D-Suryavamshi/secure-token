@@ -130,6 +130,16 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
     setBanner({ text, isError });
   }, []);
 
+  // A signed-in user opening the "confirm your new email" link (the signed-out case is handled by AuthGate).
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get("confirm-email");
+    if (!token || !session) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    api<{ email: string }>("/api/v1/auth/email-change/confirm", { method: "POST", body: JSON.stringify({ token }) })
+      .then((r) => notify(`Your email is now ${r.email}.`))
+      .catch((err) => notify(err instanceof Error ? err.message : "This confirmation link is not valid", true));
+  }, [session, notify]);
+
   const refreshAll = useCallback(async () => {
     try {
       const [projectList, taskList] = await Promise.all([

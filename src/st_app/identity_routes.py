@@ -610,3 +610,34 @@ def security_events(project_id: str, principal: Principal = Depends(current_prin
          "occurred_at": e.occurred_at}
         for e in rows
     ]
+
+
+class EmailChangeIn(BaseModel):
+    new_email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class EmailConfirmIn(BaseModel):
+    token: str = Field(min_length=10, max_length=2048)
+
+
+@router.post("/me/email", status_code=202)
+def change_email(payload: EmailChangeIn, principal: Principal = Depends(current_principal),
+                 db: Session = Depends(get_db)):
+    delivery = svc.request_email_change(db, principal.user_id, payload.new_email, payload.password)
+    db.commit()
+    return {"status": "CONFIRMATION_SENT", "delivery": delivery}
+
+
+@router.post("/auth/email-change/confirm")
+def confirm_email(payload: EmailConfirmIn, db: Session = Depends(get_db)):
+    email = svc.confirm_email_change(db, payload.token)
+    db.commit()
+    return {"status": "EMAIL_CHANGED", "email": email}
+
+
+@router.get("/email-status")
+def email_status(principal: Principal = Depends(current_principal)):
+    from . import mailer
+
+    return mailer.status()

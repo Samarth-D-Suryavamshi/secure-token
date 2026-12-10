@@ -8,6 +8,7 @@ always correct. The existing project owner (you) is kept as-is and is never give
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -30,7 +31,11 @@ from st_app.pool.auth import ProviderActor, bootstrap_organization, create_user
 from st_app.pool.db import auth_lookup_scope, tenant_scope
 from st_app.pool.models import ProviderCredential, ProviderRoleGrant, ProviderUser
 
-DOMAIN = "demo.securetoken.local"
+# Demo addresses cannot receive mail. To get real mail, either set ST_DEMO_EMAIL_DOMAIN to a domain you receive
+# mail for, or ST_DEMO_EMAIL_INBOX=you@gmail.com: every demo account becomes you+<name>@gmail.com, which Gmail
+# delivers to your one inbox. (Changing either creates new demo accounts on the next seed.)
+DOMAIN = os.getenv("ST_DEMO_EMAIL_DOMAIN", "").strip() or "demo.securetoken.local"
+INBOX = os.getenv("ST_DEMO_EMAIL_INBOX", "").strip()
 
 
 def _people(prefix: str, name: str, role: str, count: int, first_names: list[str]) -> list[tuple[str, str, str, str]]:
@@ -63,6 +68,9 @@ PROVIDER_USERS = [  # (local part, display name, roles, password)
 
 
 def _email(local: str) -> str:
+    if "@" in INBOX:
+        user, _, host = INBOX.partition("@")
+        return f"{user}+{local}@{host}".lower()
     return f"{local}@{DOMAIN}"
 
 

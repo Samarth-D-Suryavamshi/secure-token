@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { SparkleIcon } from "./Icons";
 
@@ -37,6 +37,14 @@ export function AuthGate({ title = "Secure Token", onAuthenticated }: AuthGatePr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const confirmToken = params.get("confirm-email") || "";
+  useEffect(() => {
+    if (!confirmToken) return;
+    api<{ email: string }>("/api/v1/auth/email-change/confirm", { method: "POST", body: JSON.stringify({ token: confirmToken }) })
+      .then((r) => setNotice(`Your email is now ${r.email}. Sign in with it.`))
+      .catch((err) => setError(err instanceof Error ? err.message : "This confirmation link is not valid"))
+      .finally(() => window.history.replaceState(null, "", window.location.pathname));
+  }, [confirmToken]);
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

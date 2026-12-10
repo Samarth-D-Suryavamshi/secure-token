@@ -1,6 +1,7 @@
 import { ActiveDrawer, RoutingDecision } from "../types";
 import { Session } from "./AuthGate";
 import { CloseIcon, SettingsIcon } from "./Icons";
+import { EmailSettings } from "./EmailSettings";
 import { MfaEnrollment } from "./MfaEnrollment";
 import { ModelStatus } from "./ModelStatus";
 
@@ -54,6 +55,7 @@ export function TopBarDrawers({
                   {session.account.totp_enabled ? <span className="badge ok">MFA on</span> : <span className="badge warn">MFA off</span>}
                 </div>
                 <p className="muted-text">{session.account.display_name} · {session.account.email}</p>
+                <EmailSettings email={session.account.email} onNotify={onNotify} />
                 {!session.account.totp_enabled && (
                   <>
                     <p className="muted-text">Owners and admins need two-factor authentication to change roles, agents and grants.</p>
