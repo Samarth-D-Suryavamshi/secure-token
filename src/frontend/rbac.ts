@@ -6,7 +6,7 @@
 export type Role = "OWNER" | "ADMIN" | "REVIEWER" | "MEMBER" | "VIEWER";
 export type View =
   | "overview" | "workspace" | "tasks" | "approvals" | "projects" | "team" | "agents" | "usage" | "security" | "insurance"
-  | "feedback" | "inbox";
+  | "feedback" | "inbox" | "studio";
 
 export type Capabilities = {
   createTask: boolean;
@@ -89,7 +89,7 @@ export function consoleFor(role: Role | null | undefined): Console {
         groups: [
           { label: null, items: [item("overview", "Overview")] },
           { label: "Work", items: [item("workspace", "Agent workspace"), item("tasks", "Task board"),
-                                   item("approvals", "Approvals")] },
+                                   item("approvals", "Approvals"), item("studio", "Studio")] },
           { label: "Organization", items: [item("projects", "Projects"), item("team", "Team & roles"),
                                            item("agents", "Agents")] },
           { label: "Governance", items: [item("usage", "Usage & spend"), item("security", "Security"),
@@ -104,7 +104,7 @@ export function consoleFor(role: Role | null | undefined): Console {
         groups: [
           { label: null, items: [item("overview", "Overview")] },
           { label: "Delivery", items: [item("tasks", "Task board"), item("approvals", "Approvals queue"),
-                                       item("workspace", "Agent workspace")] },
+                                       item("workspace", "Agent workspace"), item("studio", "Studio")] },
           { label: "People", items: [item("team", "Team"), item("agents", "Agents")] },
           { label: "Oversight", items: [item("usage", "Usage"), item("security", "Security"),
                                         item("feedback", "Feedback"), item("inbox", "Escalations"),
@@ -116,7 +116,7 @@ export function consoleFor(role: Role | null | undefined): Console {
         kind: "Member", name: "My work", home: "workspace",
         tagline: "Work with agents on your tasks, review plans, and follow your own usage.",
         groups: [
-          { label: null, items: [item("workspace", "Agent workspace"), item("overview", "Home")] },
+          { label: null, items: [item("workspace", "Agent workspace"), item("overview", "Home"), item("studio", "Studio")] },
           { label: "My work", items: [item("tasks", "My tasks"), item("approvals", "Reviews & plans"),
                                       item("usage", "My usage"), item("feedback", "My feedback"),
                                       item("inbox", "Reports & appeals")] },
@@ -130,7 +130,7 @@ export function consoleFor(role: Role | null | undefined): Console {
         tagline: "Review and approve specs, snapshots and agent changes. You do not start or change work.",
         groups: [
           { label: null, items: [item("approvals", "Review queue"), item("overview", "Home"),
-                                 item("workspace", "Task threads")] },
+                                 item("workspace", "Task threads"), item("studio", "Designs")] },
           { label: "Work", items: [item("tasks", "Tasks"), item("usage", "Usage"), item("feedback", "My feedback"),
                                    item("inbox", "Reports & appeals")] },
           { label: "Project", items: [item("team", "Team directory"), item("agents", "Agents"),
@@ -142,7 +142,7 @@ export function consoleFor(role: Role | null | undefined): Console {
         kind: "Viewer", name: "Reports", home: "overview",
         tagline: "Read-only reporting on tasks, delivered artifacts and usage.",
         groups: [
-          { label: null, items: [item("overview", "Overview"), item("workspace", "Task threads")] },
+          { label: null, items: [item("overview", "Overview"), item("workspace", "Task threads"), item("studio", "Designs")] },
           { label: "Reports", items: [item("tasks", "Tasks"), item("approvals", "Artifacts & snapshots"),
                                       item("usage", "Usage"), item("feedback", "My feedback"),
                                       item("inbox", "Reports & requests"), item("projects", "Projects")] },

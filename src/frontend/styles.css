@@ -1601,3 +1601,10 @@ tr.clickable:hover, tr.clickable:focus { background: var(--bg-surface-hover); ou
 .task-card-outcome { font-size: 0.82rem; color: var(--text-secondary, inherit); margin: 4px 0 2px; }
 .kpi-detail { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; }
 .queue-row { justify-content: space-between; align-items: center; margin-bottom: 8px; }
+
+/* Studio: generated designs */
+.design-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.design-card { margin: 0; border: 1px solid var(--border, #d0d7de); border-radius: 8px; overflow: hidden; background: var(--surface, #fff); }
+.design-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; }
+.design-card figcaption { padding: 8px 10px; font-size: 12px; line-height: 1.4; }
+

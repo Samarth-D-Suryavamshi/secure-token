@@ -28,6 +28,7 @@ from .core_llm import (
 )
 from .database import get_db, verify_migrations
 from .evaluation import evaluate_execution
+from .generation_routes import router as generation_router
 from .harness_routes import router as harness_router
 from .quality_routes import router as quality_router
 from .review_routes import router as review_router
@@ -204,6 +205,7 @@ app.include_router(workspace_router)
 app.include_router(threads_router)
 app.include_router(services_router)
 app.include_router(role_ops_router)
+app.include_router(generation_router)
 app.include_router(retired_router)
 
 

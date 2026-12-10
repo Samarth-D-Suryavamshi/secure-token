@@ -36,8 +36,8 @@ describe("escalation chain", () => {
   it("routes viewers, members and reviewers to admins, admins to the owner, and the owner nowhere", () => {
     expect(ROLES.map((r) => escalationTarget(r))).toEqual([null, "OWNER", "ADMIN", "ADMIN", "ADMIN"]);
   });
-  it("gives every role an inbox", () => {
-    for (const role of ROLES) expect(viewsFor(role)).toContain("inbox");
+  it("gives every role an inbox and the studio", () => {
+    for (const role of ROLES) expect(viewsFor(role)).toEqual(expect.arrayContaining(["inbox", "studio"]));
   });
 });
 
