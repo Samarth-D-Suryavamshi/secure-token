@@ -43,7 +43,7 @@ $env:ST_RUN_E2E = "1"; .\scripts\check.ps1     # plus Playwright browser journey
 
 ## Database
 
-PostgreSQL is the only supported database; Alembic owns the schema (head `e5a1c7d3b902`). `scripts/start.ps1`
+PostgreSQL is the only supported database; Alembic owns the schema (head `a2d4f6b8c015`). `scripts/start.ps1`
 migrates before starting the API. Revision `c7a1e5d2f903` creates the `st_pool_rls` role, so the first upgrade
 must run as a role allowed to `CREATE ROLE`. To rebuild a broken local database (deletes local data):
 `pwsh scripts/reset_dev_db.ps1 -Confirm`.
