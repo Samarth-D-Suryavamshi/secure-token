@@ -4,6 +4,7 @@ export const AGENT_ROLES = ["CONTEXT_CURATOR", "REVIEWER", "TESTER", "IMPLEMENTE
 export const COMMANDS: Suggestion[] = [
   { label: "/help", insert: "/help", hint: "List what you can type here (@file, #tool, @agent, \"quoted text\")" },
   { label: "/service", insert: "/service ", hint: "List, start or stop this project's local services (owners and admins)" },
+  { label: "/design", insert: "/design diagram ", hint: "Generate a diagram, icon, logo, illustration, mockup or chart here in the thread" },
   { label: "/tool", insert: "/tool ", hint: "Run one tool on the active task: /tool read_file {\"path\": \"src/app.py\"}" },
 ];
 
@@ -35,4 +36,31 @@ export function activeToken(text: string, caret: number): { token: string; start
   const before = text.slice(0, caret);
   const match = /(^|\s)([@/#][^\s]*)$/.exec(before);
   return match ? { token: match[2], start: caret - match[2].length } : null;
+}
+
+/** "/tool name {json}" or the short form "/tool read_file D:\path\file.md". Windows backslashes are accepted in
+ *  JSON too ({"path":"D:\docs\a.md"} or with doubled quotes). Throws an Error with a message for the user. */
+export function parseToolCommand(text: string): { name: string; args: Record<string, unknown> } | null {
+  const match = /^\/tool\s+(\w+)\s*([\s\S]*)$/.exec(text.trim());
+  if (!match) return null;
+  const name = match[1];
+  const rest = match[2].trim();
+  if (!rest) return { name, args: {} };
+  if (!rest.startsWith("{")) {
+    // Short form: the rest is a path (quotes optional).
+    return { name, args: { path: rest.replace(/^["']+|["']+$/g, "") } };
+  }
+  const attempts = [rest,
+    // Lone backslashes (Windows paths) become escaped ones; valid escapes like \n stay.
+    rest.replace(/\\(?!["\\/bfnrtu])/g, "\\\\"),
+    rest.replace(/\\/g, "\\\\"),
+    // {"path":""D:\x""} - doubled quotes around a pasted, already-quoted path.
+    rest.replace(/:\s*""([^"]*)""/g, ':"$1"').replace(/\\/g, "\\\\")];
+  for (const attempt of attempts) {
+    try {
+      const parsed: unknown = JSON.parse(attempt);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { name, args: parsed as Record<string, unknown> };
+    } catch { /* try the next repair */ }
+  }
+  throw new Error(`The arguments are not valid JSON. Try: /tool ${name} {"path": "src/app.py"} or /tool ${name} src/app.py`);
 }

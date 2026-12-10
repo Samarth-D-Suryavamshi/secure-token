@@ -8,6 +8,7 @@ httpx==0.29.0
 jsonschema==4.26.0
 psycopg[binary]==3.3.9
 pydantic==2.14.4
+fpdf2==2.9.0
 pypdf==5.9.0
 SQLAlchemy==2.1.10
 uvicorn==0.55.0

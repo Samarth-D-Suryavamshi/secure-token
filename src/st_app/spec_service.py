@@ -23,7 +23,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from . import code_index, core_llm, research
+from . import code_index, core_llm, input_text, research
 from .cancellation import RunCancelled
 from .context_service import ContextError, index_repository
 from .gateway import CallRequest, GatewayError
@@ -248,6 +248,7 @@ def build_prompt(raw_request: str, analysis: Analysis, repo_context: dict, revis
             + "\nThe server adds the located code, impact map, agent workflow and sources itself: do not write "
               "them. Do not include raw internal hashes or secrets.\n\n"
               f"User request:\n{raw_request}\n\n"
+              f"{input_text.prompt_block(repo_context.get('attachments') or [])}"
               f"Located code (from the code index):\n{located}\n\n"
               f"Impact (files that use the located symbols):\n{impact}\n\n"
               f"Planned agent workflow:\n{workflow}\n\n"

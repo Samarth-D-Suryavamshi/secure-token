@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -190,11 +191,18 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
 
 @router.post("/auth/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    svc.logout(db, _resolved(request).session, _ctx(request))
+    """Sign out, and stop the user's running work: agent steps on their tasks and their in-flight requests."""
+    from .cancellation import cancel_user_runs
+    from .harness_routes import stop_user_work
+
+    resolved = _resolved(request)
+    stopped = stop_user_work(db, resolved.session.user_id)
+    cancel_user_runs(resolved.session.user_id)
+    svc.logout(db, resolved.session, _ctx(request))
     db.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.delete_cookie(CSRF_COOKIE, path="/")
-    return {"status": "LOGGED_OUT"}
+    return {"status": "LOGGED_OUT", "stopped_steps": len(stopped)}
 
 
 @router.post("/auth/invitations/accept")
@@ -499,7 +507,8 @@ def list_agents(project_id: str, principal: Principal = Depends(require_project_
         {"agent_id": a.agent_id, "agent_name": a.agent_name, "agent_type": a.agent_type, "status": a.status,
          "custom": bool(a.instructions_md),
          "instructions": a.instructions_md if principal.role in ("OWNER", "ADMIN") else None}
-        for a in db.scalars(select(AgentIdentity).where(AgentIdentity.project_id == project_id))
+        for a in db.scalars(select(AgentIdentity).where(AgentIdentity.project_id == project_id,
+                                                        AgentIdentity.status != "RETIRED"))
     ]
 
 
@@ -522,6 +531,30 @@ def set_agent_instructions(project_id: str, agent_id: str, payload: AgentInstruc
                                        payload.instructions)
     db.commit()
     return {"agent_id": agent.agent_id, "custom": bool(agent.instructions_md)}
+
+
+@router.delete("/projects/{project_id}/agents/{agent_id}")
+def retire_agent(project_id: str, agent_id: str,
+                 principal: Principal = Depends(require_project_role("OWNER", "ADMIN")),
+                 db: Session = Depends(get_db)):
+    """Delete a custom agent. It is retired, not erased: past runs, grants and audit rows still name it. Its open
+    grants are revoked so it can do nothing more. Built-in agents (no custom instructions) cannot be deleted."""
+    from .identity import audit
+
+    agent = db.get(AgentIdentity, agent_id)
+    if agent is None or agent.project_id != project_id or agent.status == "RETIRED":
+        raise HTTPException(404, "agent not found")
+    if not agent.instructions_md:
+        raise HTTPException(409, "built-in agents cannot be deleted; only custom agents can")
+    agent.status = "RETIRED"
+    now = datetime.now(UTC)
+    for grant in db.scalars(select(AgentGrant).where(AgentGrant.agent_id == agent_id,
+                                                     AgentGrant.revoked_at.is_(None))):
+        grant.revoked_at = now
+    audit(db, "AGENT_RETIRED", "agent", agent_id, actor_id=principal.user_id, project_id=project_id,
+          metadata={"agent_name": agent.agent_name})
+    db.commit()
+    return {"agent_id": agent_id, "status": "RETIRED"}
 
 
 def _grant_out(grant: AgentGrant) -> dict:

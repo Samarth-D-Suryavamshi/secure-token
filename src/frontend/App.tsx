@@ -1,3 +1,4 @@
+import { AGENT_ROLES, parseToolCommand } from "./components/composerUtils";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { newRun, wasStopped, type Run } from "./runs";
@@ -318,9 +319,10 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
            "- 📎 Attach adds files (text, code, PDF, DOCX, images, ZIP; 25 MB each)."].join("\n"), text, where);
       return true;
     }
-    const tool = /^\/tool\s+(\w+)\s*(\{[\s\S]*\})?$/.exec(text);
-    if (tool) {
-      const args = tool[2] ? JSON.parse(tool[2]) : {};
+    const parsedTool = parseToolCommand(text);
+    if (parsedTool) {
+      const tool = ["", parsedTool.name] as const;
+      const args = parsedTool.args;
       const result = task
         ? await api<{ status: string; output?: unknown }>("/api/tools/execute", {
           method: "POST", body: JSON.stringify({ task_id: task.task_id, user_id: session.account.user_id,
@@ -330,6 +332,22 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
       const output = typeof result.output === "string" ? result.output : JSON.stringify(result.output ?? "", null, 2);
       say(`\`${tool[1]}\` → **${result.status.toLowerCase()}**\n\n\`\`\`\n${output.slice(0, 4000)}\n\`\`\``, text, where);
       if (task) await loadTaskData(task.task_id, task.user_id);
+      return true;
+    }
+    const design = /^\/design\s+(diagram|icon|logo|illustration|mockup|chart)\s+([\s\S]{5,})$/i.exec(text);
+    if (/^\/design\b/i.test(text) && !design) {
+      say("Use `/design <kind> <brief>`, kind one of diagram, icon, logo, illustration, mockup, chart. "
+          + "Example: `/design diagram login -> dashboard -> settings`.", text, where);
+      return true;
+    }
+    if (design) {
+      if (!activeProject) { notify("Open a project first.", true); return true; }
+      const made = await api<{ artifact_id: string; fallback_reason: string | null }>(
+        `/api/v1/projects/${activeProject.project_id}/designs`, {
+          method: "POST", body: JSON.stringify({ kind: design[1].toUpperCase(), brief: design[2].trim(),
+                                                 task_id: task?.task_id ?? null }) });
+      const url = `/api/v1/projects/${activeProject.project_id}/designs/${made.artifact_id}/content`;
+      say(`**${design[1].toLowerCase()}** generated${made.fallback_reason ? " (as SVG)" : ""}.\n\n![${design[2].trim().slice(0, 60)}](${url})\n\n[Open full size](${url}) · it is also listed under Designs.`, text, where);
       return true;
     }
     const service = /^\/service(?:\s+(list|start|stop|logs))?(?:\s+([a-z0-9-]+))?\s*$/.exec(text);
@@ -365,8 +383,8 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         return true;
       }
       const run = await api<{ role: string; write_paths: string[] }>(`/api/v1/tasks/${task.task_id}/agent-runs`, {
-        method: "POST", body: JSON.stringify(/^[A-Z_]+$/.test(agent[1])
-          ? { role: agent[1], instruction: agent[2] } : { agent_name: agent[1], instruction: agent[2] }) });
+        method: "POST", body: JSON.stringify(AGENT_ROLES.includes(agent[1].toUpperCase())
+          ? { role: agent[1].toUpperCase(), instruction: agent[2] } : { agent_name: agent[1], instruction: agent[2] }) });
       setFeedPoke((n) => n + 1);
       setShowActivity(true);
       say(`Asked the **${run.role.toLowerCase().replace(/_/g, " ")}** agent. Its steps show under "See agent activity".`
@@ -432,9 +450,16 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   /** A message in the workspace thread. It never waits for the model: questions are answered and work becomes
    *  task cards in the background, so the next message can be typed at once. */
   const handleSubmitPrompt = async () => {
-    const text = promptText.trim();
+    let text = promptText.trim();
     if ((!text && attachments.length === 0) || submitting) return;
-    if (text.startsWith("/") || text.startsWith("@agent:")) {
+    // "@agent:NAME do X" in the workspace: there is no task yet, so the request itself starts one (or is answered
+    // in chat if it is a question). The named agent is then asked in that task's thread once its spec is approved.
+    const mention = /^@agent:([\w-]+)\s+([\s\S]+)$/.exec(text);
+    if (mention) {
+      notify(`No task is open, so this starts one. Ask @agent:${mention[1]} in the task's thread once its spec is approved.`);
+      text = mention[2].trim();
+    }
+    if (text.startsWith("/")) {
       setSubmitting(true);
       try {
         if (await runCommand(text, null)) { setPromptText(""); return; }
@@ -563,6 +588,10 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
   };
 
   const signOut = async () => {
+    // Signing out stops your running work; say so first when there is any.
+    const running = await api<{ running_tasks: number }>("/api/v1/me/running-work").catch(() => ({ running_tasks: 0 }));
+    if (running.running_tasks > 0 && !window.confirm(
+      `Signing out stops ${running.running_tasks} running task${running.running_tasks === 1 ? "" : "s"}. Sign out anyway?`)) return;
     try {
       await api("/api/v1/auth/logout", { method: "POST" });
     } finally {
@@ -751,6 +780,10 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                   <button type="button" className="thread-back" onClick={() => handleSelectTask(null)}>
                     ← Back to the workspace thread</button>
                   <div className="task-pane-title">{activeTask.raw_request.split("\n")[0].slice(0, 140)}</div>
+                  {can.createTask && !["COMPLETED", "ANSWERED", "FAILED", "CANCELLED", "REJECTED", "CLOSED"].includes(activeTask.state) && (
+                    <button type="button" className="btn-secondary btn-small" title="Stop every agent step still running on this task"
+                            onClick={() => void stopWork()}>Stop task</button>
+                  )}
                 </header>
                 <main className="copilot-scroll">
                   <CopilotStream
@@ -840,6 +873,7 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
         onDecideRoute={decideRoute}
         onRefresh={refreshAll}
         onNotify={notify}
+        projectId={activeProject?.project_id ?? null}
       />
     </div>
   );

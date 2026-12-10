@@ -1695,3 +1695,6 @@ tr.clickable:hover, tr.clickable:focus { background: var(--bg-surface-hover); ou
 .combobox-list li span { color: var(--text-muted); }
 .combobox-list li.active, .combobox-list li:hover { background: var(--bg-surface-hover); }
 .combobox-list .combobox-empty { cursor: default; color: var(--text-muted); }
+
+.md-image { display: block; max-width: 100%; max-height: 420px; margin: 8px 0; border-radius: 8px;
+  border: 1px solid var(--border-subtle); background: #fff; }

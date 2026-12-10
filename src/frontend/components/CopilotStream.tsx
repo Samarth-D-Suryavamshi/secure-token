@@ -17,6 +17,7 @@ import {
 import { WorkingIndicator } from "./ChatThread";
 import { capabilities, type Capabilities } from "../rbac";
 import { DocumentList } from "./DocumentList";
+import { parseToolCommand } from "./composerUtils";
 import { SparkleIcon, TerminalIcon } from "./Icons";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { EvaluationChecksEditor } from "./EvaluationChecksEditor";
@@ -314,7 +315,7 @@ export function CopilotStream({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const args = JSON.parse(String(form.get("arguments") || "{}")) as Record<string, unknown>;
+      const args = parseToolCommand(`/tool x ${String(form.get("arguments") || "{}")}`)?.args ?? {};
       const res = await api<ToolExecutionResult>("/api/tools/execute", {
         method: "POST",
         body: JSON.stringify({

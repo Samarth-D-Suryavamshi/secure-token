@@ -41,3 +41,19 @@ describe("activeToken parsing", () => {
     expect(r?.token).toBe("#read");
   });
 });
+
+import { parseToolCommand } from "./composerUtils";
+
+describe("parseToolCommand", () => {
+  it("accepts Windows paths in JSON, doubled quotes and the short form", () => {
+    expect(parseToolCommand('/tool read_file {"path":"D:\\The journey\\a.md"}')?.args.path).toBe("D:\\The journey\\a.md");
+    expect(parseToolCommand('/tool read_file {"path":""D:\\x\\b.md""}')?.args.path).toBe("D:\\x\\b.md");
+    expect(parseToolCommand("/tool read_file src/app.py")?.args.path).toBe("src/app.py");
+    expect(parseToolCommand('/tool list_directory {"path":"."}')).toEqual({ name: "list_directory", args: { path: "." } });
+    expect(parseToolCommand("/tool list_directory")).toEqual({ name: "list_directory", args: {} });
+  });
+  it("explains broken JSON and ignores non-commands", () => {
+    expect(() => parseToolCommand('/tool read_file {"path": ')).toThrow(/not valid JSON/);
+    expect(parseToolCommand("hello")).toBeNull();
+  });
+});

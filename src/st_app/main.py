@@ -53,7 +53,7 @@ from .threads import router as threads_router
 async def evaluate_task_with_ollama(requirement, manifest, tool_evidence, *, ctx: ModelContext):
     """Advisory, metered task evaluator (replaceable in tests)."""
     return await task_evaluator(ctx)(requirement, manifest, tool_evidence)
-from . import spec_service
+from . import doc_service, spec_service
 from .authz import (
     Principal,
     current_principal,
@@ -111,6 +111,7 @@ from .models import (
 from .pool.auth import PoolError
 from .pool.routes import router as pool_router
 from .repo_analysis import RepoAnalysisError, analyze_repository
+from .reports import router as reports_router
 from .schemas import (
     ApprovalRequest,
     ClaimEvaluationOut,
@@ -234,6 +235,7 @@ async def pool_exception_handler(_request: Request, exc: PoolError):
 
 
 app.include_router(identity_router)
+app.include_router(reports_router)
 app.include_router(pool_router)
 app.include_router(core_pool_router)
 app.include_router(telemetry_router)
@@ -1695,8 +1697,10 @@ def analyze_and_generate_review(task_id: str, allow_no_repo: bool = False, db: S
         }
 
     try:
+        from .input_text import task_attachments_text
         from .workspace_routes import tagged_paths
 
+        repo_context = {**repo_context, "attachments": task_attachments_text(db, task_id, task_user_id)}
         analysis = spec_service.analyze(db, project_id=project_id, task_id=task_id, raw_request=raw_request,
                                         repo_context=repo_context, actor_id=task_user_id,
                                         explicit_paths=tagged_paths(db, task_id))
@@ -1869,8 +1873,10 @@ def reevaluate_review(
         repo_context = {"repository_path": None, "branch": None, "commit": None, "extracted_files": [],
                         "skipped_files": [], "is_empty": True}
     try:
+        from .input_text import task_attachments_text
         from .workspace_routes import tagged_paths
 
+        repo_context = {**repo_context, "attachments": task_attachments_text(db, task_id, payload.actor_user_id)}
         analysis = spec_service.analyze(db, project_id=project_id, task_id=task_id, raw_request=raw_request,
                                         repo_context=repo_context, actor_id=payload.actor_user_id,
                                         explicit_paths=tagged_paths(db, task_id), revision=revision,
@@ -1955,36 +1961,6 @@ def reevaluate_review(
     return successor
 
 
-def _template_documents_from_requirement(requirement: Requirement, version: RequirementVersion) -> list[dict]:
-    """Deterministic, source-bound documents for the approved R2 requirement contract."""
-    criteria = (version.formal_spec_json or {}).get("acceptance_criteria") or []
-    ac_lines = "\n".join(
-        f"- {item.get('criterion_code', 'AC')}: {item.get('description', '')}"
-        for item in criteria if isinstance(item, dict)
-    ) or "- See the approved requirement contract."
-    source = f"Based on approved requirement v1.{version.version_no - 1}."
-    spec = version.formal_spec_json or {}
-    kind = spec.get("task_kind") or "BUILD"
-    if kind in ("FIX", "CHANGE"):
-        title = "Fix spec" if kind == "FIX" else "Change spec"
-        return [
-            {"document_type": "SPEC", "content_markdown": f"# {title} — {requirement.title}\n\n{source}\n\n"
-                                                          f"{version.description}\n"},
-            {"document_type": "WORKFLOW", "content_markdown": spec_service.workflow_markdown(spec.get("workflow") or [])
-                + f"\n## Acceptance criteria\n\n{ac_lines}\n"},
-        ]
-    return [
-        {"document_type": "PRD", "content_markdown": (
-            f"# PRD — {requirement.title}\n\n{source}\n\n## Scope\n\n{version.description}\n\n"
-            f"## Acceptance criteria\n\n{ac_lines}\n")},
-        {"document_type": "ARCHITECTURE", "content_markdown": (
-            f"# System Architecture — {requirement.title}\n\n{source}\n\n"
-            "Aligned with approved scope and repository findings.\n")},
-        {"document_type": "SDD", "content_markdown": (
-            f"# Software Design Document — {requirement.title}\n\n{source}\n\n## Verification\n\n{ac_lines}\n")},
-    ]
-
-
 @app.post("/api/tasks/{task_id}/generate-documents")
 def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
@@ -2001,25 +1977,37 @@ def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
     if not latest or latest.approval_state != "APPROVED" or latest.readiness_state != "R2":
         raise HTTPException(409, "document generation blocked: current requirements review version must be approved at R2")
 
-    # Spec 07: documents are deterministic templates bound to the approved R2 contract - no model call that can
-    # time out or 502 after the user has already approved the requirement.
     review = db.scalars(select(RequirementsReview).where(
         RequirementsReview.task_id == task_id, RequirementsReview.state == "ACCEPTED",
     ).order_by(RequirementsReview.version_no.desc())).first()
-    docs = _template_documents_from_requirement(requirement, latest)
+    spec = dict(latest.formal_spec_json or {})
+    kind = spec.get("task_kind") or "BUILD"
+    if kind in ("QUESTION", "RESEARCH"):
+        raise HTTPException(409, "no documents: questions and research are answered in the thread")
+    project_id = task.project_id
 
+    def write(prompt: str, task_class: str, max_tokens: int, validator) -> str:
+        return spec_service._call(project_id, task_id, prompt=prompt, stage="ARTIFACT_GENERATION",
+                                  task_class=task_class, role="REQUIREMENT_ANALYST", template="task-document/v1",
+                                  max_tokens=max_tokens, validator=validator)
+
+    written = doc_service.generate(kind=kind, title=requirement.title, spec_markdown=latest.description or "",
+                                   spec=spec, source=f"Based on approved requirement v1.{latest.version_no - 1}.",
+                                   write=write)
     docs_payload: dict[str, str] = {}
+    meta: dict[str, dict] = {}
     rows: list[ProjectDocument] = []
-    for doc in docs:
-        content = doc["content_markdown"]
-        dtype = doc["document_type"]
+    for dtype, doc in written.items():
+        content = doc["markdown"]
         docs_payload[dtype.lower()] = content
+        meta[dtype.lower()] = {"written_by_model": doc["written_by_model"], "error": doc["error"],
+                               "sha256": sha256_bytes(content.encode("utf-8"))}
         if review is not None:
             rows.append(ProjectDocument(review_id=review.review_id, document_type=dtype,
-                content_markdown=content, content_sha256=sha256_bytes(content.encode("utf-8")), state="DRAFT"))
+                content_markdown=content, content_sha256=meta[dtype.lower()]["sha256"], state="DRAFT"))
     db.add_all(rows)
-    spec = dict(latest.formal_spec_json or {})
     spec["generated_documents"] = docs_payload
+    spec["generated_documents_meta"] = meta
     spec["documents_accepted"] = False
     latest.formal_spec_json = spec
     task.state = "DOCUMENTS_GENERATED"

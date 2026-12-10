@@ -134,3 +134,14 @@ class RunIdMiddleware:
         finally:
             _current.reset(token)
             end(run_id)
+
+
+def cancel_user_runs(user_id: str) -> int:
+    """Sign-out: stop every in-flight API request this user started (in this process)."""
+    with _lock:
+        count = 0
+        for row in _runs.values():
+            if row["user_id"] == user_id and not row["ended"] and not row["cancelled"]:
+                row["cancelled"] = True
+                count += 1
+        return count

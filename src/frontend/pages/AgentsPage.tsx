@@ -137,7 +137,16 @@ export function AgentsSection({ projectId, role, onNotify }: { projectId: string
               }}>
                 <textarea className="field" name="instructions" rows={6} maxLength={MAX_INSTRUCTIONS}
                           defaultValue={a.instructions ?? ""} aria-label={`Instructions for ${a.agent_name}`} />
-                <button type="submit" className="btn-secondary btn-sm">Save instructions</button>
+                <div className="btn-row">
+                  <button type="submit" className="btn-secondary btn-sm">Save instructions</button>
+                  <button type="button" className="btn-danger btn-sm" onClick={() => {
+                    if (!window.confirm(`Delete the custom agent ${a.agent_name}? Its open grants are revoked; its past runs stay in the history.`)) return;
+                    void api(`/api/v1/projects/${projectId}/agents/${a.agent_id}`, { method: "DELETE" })
+                      .then(() => { onNotify(`${a.agent_name} deleted`); return load(); })
+                      .catch((err) => onNotify(err instanceof Error ? err.message : "Delete failed", true));
+                  }}>Delete agent</button>
+                </div>
+                <p className="field-hint">Tag it in a task's thread as <code>@agent:{a.agent_name.replace(/ /g, "-")}</code>.</p>
               </form>
             </details>
           ))}
