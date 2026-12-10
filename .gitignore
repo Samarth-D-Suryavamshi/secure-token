@@ -33,3 +33,6 @@ logs/
 
 # Original design specifications: kept locally, not published
 st-specs/
+
+# Word documents: kept locally, not published
+*.docx
