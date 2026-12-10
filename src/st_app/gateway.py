@@ -25,6 +25,7 @@ from typing import Any, Protocol
 import httpx
 from sqlalchemy.orm import Session
 
+from . import model_quota
 from .cancellation import RunCancelled, current_check
 from .database import SessionLocal
 from .models import ModelCall, TokenUsageSnapshot, utcnow
@@ -169,6 +170,23 @@ class ProviderGateway:
         delay = base * (1 - JITTER + 2 * JITTER * self._jitter())
         return max(delay, retry_after) if retry_after is not None else delay
 
+    def _note_quota(self, model: ModelRegistry, exc: Exception, retry_after: float | None,
+                    req: CallRequest) -> bool:
+        """Record a 429 (cool the model down) or 402 (provider out of credit). True: hand over without waiting."""
+        if not isinstance(exc, httpx.HTTPStatusError):
+            return False
+        code = exc.response.status_code
+        if code == 402:
+            with self._session_factory() as db:
+                model_quota.out_of_credit(db, model.provider)
+                db.commit()
+            return False
+        if code == 429:
+            model_quota.cool_down(model.model_key, retry_after)
+            others = [k for k in req.preferred_model_keys if k != model.model_key]
+            return bool(others) and any(model_quota.available(k) for k in others)
+        return False
+
     # ------------------------------------------------------------------ persistence
     def _route(self, req: CallRequest, est_in: int, fallback_from: RouteDecision | None = None,
                fallback_reason: str | None = None) -> tuple[RouteDecision, ModelRegistry]:
@@ -276,6 +294,7 @@ class ProviderGateway:
             call_id = self._start(req, decision, model, prompt, attempt_no, parent, key)
             attempts.append(call_id)
             started = time.monotonic()
+            model_quota.admit(model.model_key)  # counts against the free-tier RPM/RPD window
             try:
                 payload = self._infer_stoppable(
                     partial(self._adapter(model.provider).infer, prompt=prompt, model=model.model_key,
@@ -292,6 +311,9 @@ class ProviderGateway:
                                    route_decision_id=decision.route_decision_id) from stopped
             except Exception as exc:
                 status, error_class, transient, retry_after = classify_exception(exc)
+                skip_wait = self._note_quota(model, exc, retry_after, req)
+                if skip_wait:
+                    transient = False  # another model can take this task class now: do not sleep on this one
                 usage = self._finish(call_id, status=status, error_class=error_class, payload=None,
                                      provider=model.provider, est_in=est_in, max_out=req.max_output_tokens,
                                      started=started)
@@ -348,5 +370,8 @@ def register_model(db: Session, *, provider: str, model_key: str, version: str, 
                             structured_output=structured_output, tool_call_support=tool_call_support,
                             benchmark_profile=benchmark_profile or {}, tokenizer_id=tokenizer_id)
         db.add(row)
+        db.flush()
+    elif benchmark_profile and not row.benchmark_profile:
+        row.benchmark_profile = benchmark_profile  # seed priors once; a learned profile is never overwritten
         db.flush()
     return row

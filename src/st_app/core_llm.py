@@ -16,6 +16,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from . import model_quota, model_roster
 from .cancellation import RunCancelled
 from .database import SessionLocal
 from .gateway import (
@@ -68,29 +69,65 @@ def ensure_local_model_registered() -> None:
 
 
 def ensure_central_models_registered() -> None:
-    """Register every central provider whose API key is configured (idempotent)."""
+    """Register every central provider whose API key is configured, plus its specialist roster models (idempotent).
+
+    Roster models carry their public-benchmark priors as the starting quality profile; a model already registered
+    keeps the profile ST has learned for it (``routing.record_outcome``).
+    """
     configured = [p for p in CENTRAL_PROVIDERS.values() if p.configured()]
     if not configured:
         return
+    names = {p.name for p in configured}
     with SessionLocal() as db:
         for provider in configured:
+            entry = model_roster.by_key(provider.model_key())
             register_model(
                 db, provider=provider.name, model_key=provider.model_key(), version=provider.model_key(),
                 locality="CENTRAL", context_window=provider.context_window,
                 max_output_tokens=provider.max_output_tokens,
                 data_classes=CENTRAL_DATA_CLASSES,  # TASK_RESTRICTED / SENSITIVE data never leaves the machine
-                capabilities=["text", "structured_output"], structured_output=True, tokenizer_id=None)
+                capabilities=["text", "structured_output"], structured_output=True, tokenizer_id=None,
+                benchmark_profile=model_roster.benchmark_profile(entry) if entry else None)
+        for entry in model_roster.entries():
+            if entry.provider in names:
+                register_model(
+                    db, provider=entry.provider, model_key=entry.model_key, version=entry.model_key,
+                    locality="CENTRAL", context_window=entry.context_window,
+                    max_output_tokens=entry.max_output_tokens, data_classes=CENTRAL_DATA_CLASSES,
+                    capabilities=["text", "structured_output"], structured_output=True, tokenizer_id=None,
+                    benchmark_profile=model_roster.benchmark_profile(entry))
         db.commit()
 
 
-def model_chain() -> list[str]:
-    """Model keys to try in order (ST_LLM_PROVIDER, then ST_LLM_FALLBACKS), skipping unconfigured providers."""
+def specialist_routing_enabled() -> bool:
+    return (os.getenv("ST_SPECIALIST_ROUTING") or "true").strip().lower() not in ("0", "false", "no", "off")
+
+
+def model_chain(task_class: str | None = None, *, author_model_key: str | None = None) -> list[str]:
+    """Model keys to try, in order.
+
+    Without a task class: ST_LLM_PROVIDER, then ST_LLM_FALLBACKS, skipping unconfigured providers.
+    With one (and specialist routing on): first the roster's specialists for that task class on configured
+    providers, best public-benchmark prior first, skipping models cooling down after a 429 or at their free-tier
+    limit; then the operator chain. For judge classes (EVALUATE, REVIEW) models of the author's family are left
+    out, so no model grades its own family's work.
+    """
     keys: list[str] = []
+    if task_class and specialist_routing_enabled():
+        configured = {name for name, p in CENTRAL_PROVIDERS.items() if p.configured()}
+        author_family = model_roster.family_of(author_model_key) if author_model_key else None
+        for entry in model_roster.ranked(task_class, configured=configured, author_family=author_family):
+            if model_quota.available(entry.model_key) and entry.model_key not in keys:
+                keys.append(entry.model_key)
     for name in provider_chain():
-        if name == LOCAL:
-            keys.append(local_model_key())
-        elif CENTRAL_PROVIDERS[name].configured():
-            keys.append(CENTRAL_PROVIDERS[name].model_key())
+        key = local_model_key() if name == LOCAL else (
+            CENTRAL_PROVIDERS[name].model_key() if CENTRAL_PROVIDERS[name].configured() else None)
+        if key and key not in keys and model_quota.available(key):
+            if task_class in model_roster.JUDGE_CLASSES and author_model_key and key != local_model_key():
+                fam = model_roster.family_of(key)
+                if fam and fam == model_roster.family_of(author_model_key):
+                    continue
+            keys.append(key)
     return keys or [local_model_key()]
 
 
@@ -117,7 +154,8 @@ def _strip_reasoning(text: str) -> str:
 async def generate(ctx: ModelContext, *, stage: str, task_class: str, prompt: str, call_role: str,
                    schema: dict | None = None, temperature: float = 0.0, max_output_tokens: int = 4096,
                    risk_class: str = "STANDARD", template_version: str,
-                   validator: Callable[[str], bool] | None = None) -> CallResult:
+                   validator: Callable[[str], bool] | None = None,
+                   author_model_key: str | None = None) -> CallResult:
     ensure_local_model_registered()
     ensure_central_models_registered()
 
@@ -139,13 +177,16 @@ async def generate(ctx: ModelContext, *, stage: str, task_class: str, prompt: st
         validator=schema_ok if schema else (validator or (lambda text: bool(_strip_reasoning(text)))),
         budget=ctx.budget, preflight=list(ctx.preflight))
     errors: list[str] = []
-    remaining = list(model_chain())
+    remaining = list(model_chain(task_class, author_model_key=author_model_key))
+    failed_keys: list[str] = []
     while remaining:
         # The router scores every configured provider that passes the hard gates (quality, token efficiency,
         # latency, availability, context fit, small bonus for operator order) and picks the best. When that call
         # fails for a provider reason, the model leaves the set and the next best is chosen.
         try:
-            return await asyncio.to_thread(GATEWAY.call, replace(request, preferred_model_keys=list(remaining)))
+            return await asyncio.to_thread(GATEWAY.call, replace(
+                request, preferred_model_keys=list(remaining),
+                excluded_model_keys=sorted(set(request.excluded_model_keys) | set(failed_keys))))
         except GatewayError as exc:
             if exc.error_class == "CANCELLED":
                 raise RunCancelled("stopped by the user") from exc
@@ -154,6 +195,7 @@ async def generate(ctx: ModelContext, *, stage: str, task_class: str, prompt: st
             if exc.error_class in NO_FAILOVER or failed not in remaining:
                 break  # nothing left to try: routing refused the whole set, or the failure is not the provider's
             remaining.remove(failed)
+            failed_keys.append(failed)  # the router must not pick it again (preference alone does not exclude)
     raise ValueError("; ".join(errors) or "no model configured")
 
 

@@ -96,3 +96,13 @@ def postgres_engine():
 def pytest_sessionfinish(session, exitstatus):
     app_engine.dispose()
     _drop_schema(_session_schema, _session_admin_engine)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_quota():
+    """Free-tier cooldowns and request counters are per process; start every test with none."""
+    from src.st_app import model_quota
+
+    model_quota.reset()
+    yield
+    model_quota.reset()

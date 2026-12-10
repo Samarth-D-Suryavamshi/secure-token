@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import model_quota
 from .models import utcnow
 from .telemetry_models import (
     DATA_CLASSES,
@@ -91,6 +92,8 @@ def _gate(model: ModelRegistry, req: RouteRequest, policy: dict, now: datetime,
         return "DISABLED_OR_EXPIRED"
     if model.availability_state == "UNAVAILABLE":
         return "UNAVAILABLE"
+    if req.pinned_model_key != model.model_key and not model_quota.available(model.model_key):
+        return "FREE_TIER_LIMIT_OR_COOLDOWN"  # rate limited (429) or at its roster RPM/RPD; another model serves
     if req.data_class not in (model.data_class_allowlist or []):
         return "DATA_CLASS_NOT_APPROVED"
     missing = set(req.capabilities) - set(model.capabilities or [])

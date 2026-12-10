@@ -106,7 +106,7 @@ def _call(project_id: str, task_id: str, *, prompt: str, stage: str, task_class:
     core_llm.ensure_local_model_registered()
     core_llm.ensure_central_models_registered()
     errors: list[str] = []
-    for model_key in core_llm.model_chain():
+    for model_key in core_llm.model_chain(task_class):
         try:
             return core_llm.GATEWAY.call(CallRequest(
                 project_id=project_id, task_id=task_id, stage=stage, task_class=task_class, call_role=role,
