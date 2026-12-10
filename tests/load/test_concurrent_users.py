@@ -117,7 +117,10 @@ def test_fifty_users_at_once(server, tmp_path: Path):
 
 def test_many_members_write_one_project_at_once(server, tmp_path: Path):
     """Contention on shared rows: 20 members of one project create tasks concurrently."""
-    from tests.integration.test_identity_rbac import enroll_totp_and_reauth, invite_and_join
+    from tests.integration.test_identity_rbac import (
+        enroll_totp_and_reauth,
+        invite_and_join,
+    )
     from tests.support import user_client
 
     owner = user_client(app, "Shared Owner")

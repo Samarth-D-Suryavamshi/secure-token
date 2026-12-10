@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import threading
 import time
@@ -19,6 +20,7 @@ from contextlib import contextmanager
 
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from . import core_llm, lean
 from .agent_catalog import active_grant
@@ -61,6 +63,8 @@ from .harness_models import (
 from .tool_names import MUTATING_TOOLS
 from .tools import ARGUMENT_TYPES, ToolError
 from .usage import estimate_tokens
+
+log = logging.getLogger("st.worker")
 
 MAX_AGENT_STEPS = 6
 HEARTBEAT_SECONDS = 20.0
@@ -331,16 +335,25 @@ def _stop_requested(plan_task_id: str, every: float = 1.0):
 
 
 @contextmanager
-def _keep_alive(plan_task_id: str, agent_run_id: str, worker_id: str, every: float | None = None):
+def _keep_alive(plan_task_id: str, agent_run_id: str, worker_id: str, every: float | None = None,
+                max_seconds: float | None = None):
     """Renew the task and agent-run leases while a slow external model call is in flight (a local model can take
     minutes; leases are 60 s). Renewal is fenced: it only extends a lease this worker still holds and that has not
     expired, so it never resurrects a task that was cancelled, recovered or reassigned. If renewal fails, it stops and
     the next preflight refuses the call."""
     interval = every or HEARTBEAT_SECONDS
+    limit = max_seconds if max_seconds is not None else float(os.getenv("ST_MAX_CALL_SECONDS", "900"))
+    deadline = time.monotonic() + limit
     stop = threading.Event()
 
     def beat() -> None:
         while not stop.wait(interval):
+            if time.monotonic() >= deadline:
+                # A call that never returns must not hold its task forever: stop renewing so the lease expires
+                # and recovery hands the task to another worker.
+                log.warning("lease renewal stopped for %s after %.0f s without the call returning",
+                            plan_task_id, limit)
+                return
             try:
                 with SessionLocal() as session:
                     heartbeat(session, session.get_one(PlanTask, plan_task_id), worker_id)
@@ -348,6 +361,8 @@ def _keep_alive(plan_task_id: str, agent_run_id: str, worker_id: str, every: flo
                     session.commit()
             except HarnessError:
                 return
+            except SQLAlchemyError:  # a transient database error: try again at the next beat, do not die
+                log.warning("lease renewal for %s failed; retrying", plan_task_id, exc_info=True)
 
     thread = threading.Thread(target=beat, name=f"lease-{plan_task_id[:8]}", daemon=True)
     thread.start()
