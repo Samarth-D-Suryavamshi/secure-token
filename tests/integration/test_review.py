@@ -103,3 +103,37 @@ def test_snapshot_accept_is_superseded_when_hash_changes(ctx):
         assert not r.is_approved(db, "SNAPSHOT", snap.project_snapshot_id, "f" * 64)
         assert r.review_status(db, "SNAPSHOT", snap.project_snapshot_id, "f" * 64) == "SUPERSEDED"
         assert db.scalar(select(ReviewDecision.sequence_no)) == 1
+
+
+def test_two_reviewers_deciding_at_the_same_instant(ctx):
+    """Real race (separate sessions, released together): exactly one decision lands, the other is a clean
+    STALE_REVIEW_STATE, never a duplicate sequence number or a database error."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    plan_task_id = _ready_for_review(ctx)
+    reviewers = [provision_user(f"Racer {i}")[0] for i in range(4)]
+    with SessionLocal() as db:
+        current = r.plan_task_hash(db, db.get(h.PlanTask, plan_task_id))
+    barrier = threading.Barrier(len(reviewers))
+
+    def decide(user_id):
+        with SessionLocal() as db:
+            barrier.wait(timeout=30)
+            try:
+                r.decide(db, task_id=ctx["task_id"], object_type="PLAN_TASK", object_id=plan_task_id,
+                         object_hash=current, decision="DEFER", expected_sequence=0, actor_user_id=user_id,
+                         actor_role="MEMBER", reason="race")
+                db.commit()
+                return "OK"
+            except h.HarnessError as error:
+                db.rollback()
+                return error.code
+
+    with ThreadPoolExecutor(max_workers=len(reviewers)) as pool:
+        outcomes = list(pool.map(decide, reviewers))
+    assert outcomes.count("OK") == 1, outcomes
+    assert set(outcomes) - {"OK"} <= {"STALE_REVIEW_STATE"}, outcomes
+    with SessionLocal() as db:
+        rows = db.scalars(select(ReviewDecision).where(ReviewDecision.object_id == plan_task_id)).all()
+    assert len(rows) == 1 and rows[0].sequence_no == 1
