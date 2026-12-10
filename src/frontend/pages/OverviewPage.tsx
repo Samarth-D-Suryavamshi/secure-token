@@ -52,6 +52,26 @@ export function OverviewPage({ session, role, activeProject, tasks, onSelectTask
                   title={role === "MEMBER" ? `Welcome back, ${session.account.display_name}` : "Overview"}
                   description={console.tagline} />
 
+      <Section title="Reports" badge="download">
+        <p className="field-hint">The project report covers every task, its outcome and model usage. Each task's own report
+          (requirement, documents, plan, evaluation, usage) is in the list below.</p>
+        <div className="btn-row">
+          <a className="btn-secondary" href={`/api/v1/projects/${activeProject.project_id}/report?format=pdf`} download>Project report (PDF)</a>
+          <a className="btn-secondary" href={`/api/v1/projects/${activeProject.project_id}/report?format=md`} download>Project report (Markdown)</a>
+        </div>
+        <DataTable label="Task reports" rows={projectTasks.slice(0, 8)} rowKey={(t) => t.task_id}
+                   empty="No tasks yet."
+                   columns={[
+                     { key: "req", header: "Task", primary: true, render: (t) => t.raw_request.slice(0, 80) },
+                     { key: "state", header: "Status", render: (t) => <StatusBadge status={t.state} /> },
+                     { key: "dl", header: "Report", render: (t) => (
+                       <span className="btn-row">
+                         <a href={`/api/tasks/${t.task_id}/report?format=pdf`} download>PDF</a>
+                         <a href={`/api/tasks/${t.task_id}/report?format=md`} download>Markdown</a>
+                       </span>) },
+                   ]} />
+      </Section>
+
       {role === "MEMBER" ? (
         <>
           <div className="stat-grid">
