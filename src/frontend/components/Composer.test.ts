@@ -15,16 +15,7 @@ describe("#tool suggestions", () => {
   });
 });
 
-describe("activeToken parsing", () => {
-  it("parses @agent: token", () => {
-    const r = activeToken("hello @agent:car", 16);
-    expect(r?.token).toBe("@agent:car");
-  });
-  it("parses # tool token", () => {
-    const r = activeToken("run #read", 8);
-    expect(r?.token).toBe("#read");
-  });
-});
+describe("@agent suggestions", () => {
   const custom = [{ name: "careful-implementer", type: "IMPLEMENTER" }];
 
   it("offers custom agents first, then the built-in roles", () => {
@@ -37,5 +28,16 @@ describe("activeToken parsing", () => {
     expect(agentSuggestions("@agent:care", custom).map((s) => s.label)).toEqual(["@agent:careful-implementer"]);
     expect(agentSuggestions("@tes", custom).map((s) => s.label)).toEqual(["@agent:TESTER"]);
     expect(agentSuggestions("@zzz", custom)).toEqual([]);
+  });
+});
+
+describe("activeToken parsing", () => {
+  it("parses @agent: token", () => {
+    const r = activeToken("hello @agent:car", 16);
+    expect(r?.token).toBe("@agent:car");
+  });
+  it("parses # tool token", () => {
+    const r = activeToken("run #read", 9);
+    expect(r?.token).toBe("#read");
   });
 });

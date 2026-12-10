@@ -43,8 +43,8 @@ DDL = [
     )""",
     "CREATE INDEX ix_conversation_message_task ON conversation_message (task_id)",
     "ALTER TABLE project_membership DROP CONSTRAINT IF EXISTS ck_project_membership_role",
-    "ALTER TABLE project_membership ADD CONSTRAINT ck_project_membership_role "
-    "CHECK (role IN ('OWNER','ADMIN','REVIEWER','MEMBER','VIEWER'))",
+    ("ALTER TABLE project_membership ADD CONSTRAINT ck_project_membership_role "
+    "CHECK (role IN ('OWNER','ADMIN','REVIEWER','MEMBER','VIEWER'))"),
     "ALTER TABLE agent_identity ADD COLUMN instructions_md TEXT",
     "ALTER TABLE plan_task ADD COLUMN attempt_model_keys JSON NOT NULL DEFAULT '[]'",
     "ALTER TABLE core_pool_integration ADD COLUMN reported_reserve_balance NUMERIC(18, 4)",
@@ -66,7 +66,7 @@ def downgrade() -> None:
                       "ALTER TABLE agent_identity DROP COLUMN IF EXISTS instructions_md",
                       "UPDATE project_membership SET role = 'MEMBER' WHERE role = 'REVIEWER'",
                       "ALTER TABLE project_membership DROP CONSTRAINT IF EXISTS ck_project_membership_role",
-                      "ALTER TABLE project_membership ADD CONSTRAINT ck_project_membership_role "
-                      "CHECK (role IN ('OWNER','ADMIN','MEMBER','VIEWER'))",
+                      ("ALTER TABLE project_membership ADD CONSTRAINT ck_project_membership_role "
+                      "CHECK (role IN ('OWNER','ADMIN','MEMBER','VIEWER'))"),
                       "DROP TABLE IF EXISTS conversation_message", "DROP TABLE IF EXISTS conversation"):
         execute(statement)
