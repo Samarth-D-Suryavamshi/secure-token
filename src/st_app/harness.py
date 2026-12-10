@@ -57,7 +57,8 @@ from .tools import KNOWLEDGE_TOOL_NAMES, TOOL_REGISTRY
 LEASE = timedelta(seconds=60)
 HEARTBEAT_SECONDS = 10
 LOCK_LEASE = timedelta(minutes=10)
-DEFAULT_TASK_BUDGET = {"central_token_budget": 30_000, "local_token_budget": 15_000, "model_call_budget": 20,
+# local: room for a full agent loop (~5k-token steps) on an on-machine model; central (paid) stays tighter
+DEFAULT_TASK_BUDGET = {"central_token_budget": 30_000, "local_token_budget": 40_000, "model_call_budget": 20,
                        "tool_call_budget": 100, "wall_clock_seconds": 1800}
 RESERVE_RATIO = 0.20
 RESERVE_STAGES = ("EVALUATION", "DIAGNOSIS", "CORRECTION")

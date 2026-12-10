@@ -155,6 +155,10 @@ class ScriptedEngineer:
         return openai_ok(text_out=json.dumps(self.decide(prompt)))
 
     def decide(self, prompt: str) -> dict:
+        if prompt.startswith("# You are the reviewer"):  # lean review: one call over the merged diff
+            files = re.findall(r"^\+\+\+ b/(\S+)", prompt, flags=re.MULTILINE)
+            return {"summary": f"change confined to {', '.join(files) or 'nothing'}; matches the request",
+                    "approve": True, "unmapped_changes": [], "criteria_without_evidence": [], "concerns": []}
         objective = _section(prompt, "# Task\n", "\nAllowed tools")
         latest = _section(prompt, "Latest tool output (redacted, truncated):\n", "\nReply with JSON")
         if "Reproduce the reported defect" in objective:
@@ -166,7 +170,7 @@ class ScriptedEngineer:
                 if "total // per_page" in latest else "unclear"
             return {"actions": [], "summary": f"Root cause in src/pager.py page_count: {cause}.", "done": True}
         if "Apply the minimal fix" in objective:
-            if "[read_file]" not in latest:
+            if "[read_file]" not in latest or latest.rfind("[verification]") > latest.rfind("[read_file]"):
                 return {"actions": [{"tool": "read_file", "arguments": {"path": "src/pager.py"}}],
                         "summary": "reading the file to patch", "done": False}
             line = re.search(r"return [^\n]*per_page[^\n]*", latest.split("def page_count", 1)[-1])
@@ -405,7 +409,9 @@ def test_uc3_debug_journey_fixes_a_real_failing_test(tmp_path, engineer, monkeyp
     assert "(total + per_page - 1) // per_page" in (team["repo"] / "src" / "pager.py").read_text()
 
     fix_prompts = [p for p in model.prompts if "Apply the minimal fix" in p]
-    assert "floor division" in fix_prompts[0]  # discovery findings arrived through the handoff
+    # Discovery reproduced the failure with the real test command (no model call) and handed over the evidence:
+    assert "Reproduce:" in fix_prompts[0] and "test_pager" in fix_prompts[0] and "AssertionError" in fix_prompts[0]
+    assert not [p for p in model.prompts if "Reproduce the reported defect" in p]  # no model call for discovery
     with SessionLocal() as db:
         handoffs = db.scalars(select(AgentHandoff).where(AgentHandoff.plan_id == plan["plan_id"])).all()
         assert {h.status for h in handoffs} == {"ACCEPTED"} and len(handoffs) == 3  # discover->fix->review->verify
@@ -469,7 +475,7 @@ class SloppyEngineer(ScriptedEngineer):
     """First step uses wrong argument names, as qwen3:4b did live ({"query": ...} for search_code)."""
 
     def decide(self, prompt: str) -> dict:
-        if "Reproduce the reported defect" in prompt and "rejected:" not in prompt and "[read_file]" not in prompt:
+        if "Apply the minimal fix" in prompt and "rejected:" not in prompt and "[read_file]" not in prompt:
             return {"actions": [{"tool": "search_code", "arguments": {"query": "page_count"}}],
                     "summary": "searching", "done": False}
         return super().decide(prompt)
@@ -516,6 +522,10 @@ class FileOpsEngineer(ScriptedEngineer):
     file, an exact edit, a move into place, and a scratch file it creates and deletes."""
 
     def decide(self, prompt: str) -> dict:
+        if prompt.startswith("# You are the reviewer"):  # lean review: one call over the merged diff
+            files = re.findall(r"^\+\+\+ b/(\S+)", prompt, flags=re.MULTILINE)
+            return {"summary": f"change confined to {', '.join(files) or 'nothing'}; matches the request",
+                    "approve": True, "unmapped_changes": [], "criteria_without_evidence": [], "concerns": []}
         objective = _section(prompt, "# Task\n", "\nAllowed tools")
         if objective.startswith("Implement module todo"):
             draft = TODO_APP.replace('"""Command-line todo list persisted to a JSON file."""', '"""DRAFT"""')
@@ -565,7 +575,32 @@ def test_uc4b_agents_create_edit_move_and_delete_files_and_the_merge_reflects_it
 
 
 # ------------------------------------------------------------------ UC5: failure, retry, correction
-def test_uc5_a_wrong_patch_fails_verification_and_the_bounded_retry_recovers(tmp_path, engineer):
+def test_uc5_a_wrong_patch_is_caught_by_the_in_loop_check_and_corrected_in_the_same_attempt(tmp_path, engineer):
+    """Lean execution: the step's own test command runs right after an edit; a failure is shown to the agent,
+    which corrects it without a new attempt (no context rebuilt, nothing wrong ever merged)."""
+    model = engineer(ScriptedEngineer(wrong_first_fix=True))
+    team = onboard(tmp_path, "bugfix-repo")
+    seeded = seed_task(team, DEBUG_REQUEST, DEBUG_SPEC, [("AC-1", "all pager tests pass")])
+    approve_snapshot_and_artifacts(team, seeded)
+    provision_agents(team, ["CONTEXT_CURATOR", "IMPLEMENTER", "TESTER"], seeded["task_id"])
+    plan = auto_plan(team, seeded["task_id"])
+
+    rows = drive(team, seeded["task_id"], plan["plan_id"])
+    assert model.fix_attempts == 2
+    fix = rows["fix"]
+    assert fix.state == "SUCCEEDED" and fix.attempt_no == 1
+    assert run_unittests(team["repo"]) == 0
+    fix_prompts = [p for p in model.prompts if "Apply the minimal fix" in p]
+    assert any("[verification]" in p and "exit 1" in p for p in fix_prompts)  # the failure was shown, with evidence
+    with SessionLocal() as db:
+        states = db.scalars(text("SELECT to_state FROM task_event WHERE plan_task_id = :t AND to_state IS NOT NULL"),
+                            {"t": fix.plan_task_id}).all()
+    assert "RETRY_WAIT" not in states
+
+
+def test_uc5_without_lean_a_wrong_patch_fails_verification_and_the_bounded_retry_recovers(tmp_path, engineer,
+                                                                                          monkeypatch):
+    monkeypatch.setenv("ST_LEAN_EXECUTION", "false")
     model = engineer(ScriptedEngineer(wrong_first_fix=True))
     team = onboard(tmp_path, "bugfix-repo")
     seeded = seed_task(team, DEBUG_REQUEST, DEBUG_SPEC, [("AC-1", "all pager tests pass")])

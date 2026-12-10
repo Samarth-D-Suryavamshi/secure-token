@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from . import core_llm
+from . import core_llm, lean
 from .agent_catalog import active_grant
 from .agents import (
     accept_handoff,
@@ -58,7 +58,9 @@ from .harness_models import (
     PlanTask,
     PlanTaskDependency,
 )
+from .tool_names import MUTATING_TOOLS
 from .tools import ARGUMENT_TYPES, ToolError
+from .usage import estimate_tokens
 
 MAX_AGENT_STEPS = 6
 HEARTBEAT_SECONDS = 20.0
@@ -80,7 +82,9 @@ def _valid_actions(text_: str) -> bool:
                 for a in data["actions"][:10])
 
 
-def verify(db, task: PlanTask, worker_id: str, agent_run_id: str | None = None) -> PlanTask:
+def verify(db, task: PlanTask, worker_id: str, agent_run_id: str | None = None, prior: dict | None = None) -> PlanTask:
+    """Run the step's verification command and record the evidence. `prior` is a passing run of the same command
+    made after the step's last change (lean in-loop check): it is the evidence, so the tests do not run twice."""
     command = task.verification or {}
     if not command.get("command"):
         return record_verification(db, task, worker_id=worker_id, passed=True,
@@ -89,10 +93,14 @@ def verify(db, task: PlanTask, worker_id: str, agent_run_id: str | None = None) 
     if tool not in task.allowed_tools:
         task.allowed_tools = [*task.allowed_tools, tool]  # verification is coordinator-run, not agent-chosen
         db.flush()
-    executable, *arguments = str(command["command"]).split()
-    result = run_tool(db, task, worker_id=worker_id, tool_name=tool,
-                      arguments={"executable": executable, "arguments": arguments + list(command.get("arguments", [])),
-                                 "timeout_seconds": int(command.get("timeout_seconds", 300))})
+    if prior is not None:
+        result = prior
+    else:
+        executable, *arguments = str(command["command"]).split()
+        result = run_tool(db, task, worker_id=worker_id, tool_name=tool,
+                          arguments={"executable": executable,
+                                     "arguments": arguments + list(command.get("arguments", [])),
+                                     "timeout_seconds": int(command.get("timeout_seconds", 300))})
     db.refresh(task)
     exit_code = result["output"].get("exit_code")
     evidence = {"method": "COMMAND", "command": command["command"], "exit_code": exit_code,
@@ -134,19 +142,32 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
     pin, excluded = attempt_model(task)
     recorded = False
     persona = agent_persona(db, task)
+    # Lean: after any step that changed files, run the step's own check at once. A pass ends the loop (no extra
+    # "run the tests" and "I'm done" turns); a fail is shown to the agent instead of ending the attempt.
+    lean_mode = lean.enabled()
+    checkable = lean_mode and bool((task.verification or {}).get("command"))
+    verified: dict | None = None  # a passing in-loop check with no change after it
     for step in range(MAX_AGENT_STEPS):
         checkpoint(db, task, worker_id)
         db.commit()  # lease/heartbeat durable and row locks released before the external model call
         latest = "\n".join(excerpts[-3:]) or "none"
+        history = (", ".join(f"{o['tool']}:{o.get('status') or o.get('refused')}" for o in observations[-10:]) or "none"
+                   if lean_mode else json.dumps(observations[-6:]))  # hashes mean nothing to the model
         prompt = (f"{persona}{packet['text']}\n\n# Task\n{task.objective}\n"
                   f"Allowed tools and their arguments:\n{_tool_signatures(task.allowed_tools)}\n"
                   f"Write paths: {', '.join(task.write_paths) or 'none (read-only)'}\n"
                   "Shared memory: use recall/find_symbol/index_search before reading whole files, and remember "
                   "facts or decisions the next agent will need (no secrets, no file contents).\n"
                   f"Findings handed off by prerequisite tasks: {json.dumps(findings) if findings else 'none'}\n"
-                  f"Previous tool results: {json.dumps(observations[-6:])}\n"
+                  f"Previous tool results: {history}\n"
                   f"Latest tool output (redacted, truncated):\n{latest}\n"
                   "Reply with JSON {\"actions\": [{\"tool\": str, \"arguments\": {}}], \"summary\": str, \"done\": bool}.")
+        # Where this step's prompt tokens go (estimates), so the benchmark and the audit show which layer costs what.
+        layers = {"persona": estimate_tokens(persona), "packet": estimate_tokens(packet["text"]),
+                  "task_and_tools": estimate_tokens(task.objective + _tool_signatures(task.allowed_tools)),
+                  "handoffs": estimate_tokens(json.dumps(findings)) if findings else 0,
+                  "history": estimate_tokens(history), "latest_output": estimate_tokens(latest),
+                  "total": estimate_tokens(prompt)}
         with _keep_alive(task.plan_task_id, run.agent_run_id, worker_id):
             result = core_llm.GATEWAY.call(CallRequest(
                 project_id=task.project_id, task_id=plan.task_id, agent_run_id=run.agent_run_id, stage="IMPLEMENTATION",
@@ -166,6 +187,7 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
         decision = json.loads(result.text)
         locks = {lock.resource_key: lock.fencing_token for lock in _locks(db, task)}
         steps_shown: list[dict] = []  # readable trace for the live feed: tool + target + one redacted result line
+        step_start = len(observations)
         for action in decision["actions"][:10]:
             before = len(observations)
             path = action["arguments"].get("path", "")
@@ -192,16 +214,26 @@ def _agent_loop(db, task: PlanTask, worker_id: str) -> None:
                      reason=decision.get("summary", "")[:255],
                      evidence={"step": step, "observations": observations[-10:], "model_call_id": result.model_call_id,
                                "summary": redact(str(decision.get("summary", "")))[:2000], "actions": steps_shown,
-                               "done": bool(decision.get("done"))})
+                               "done": bool(decision.get("done")), "prompt_layers": layers})
         db.commit()
         summaries.append(str(decision.get("summary", "")))
+        changed = any(o.get("status") == "SUCCESS" and o["tool"] in MUTATING_TOOLS for o in observations[step_start:])
+        if checkable and (changed or decision["done"]):
+            passed, seen, observed, checked = lean.check_now(db, task, worker_id)
+            observations.append(observed)
+            excerpts.append(seen)
+            db.commit()
+            if passed:
+                verified = checked
+                break
+            continue  # the check failed: keep going with the failure in view, even if the agent said done
         if decision["done"]:
             break
     _send_handoffs(db, task, run, summaries, observations)
     _remember_run(db, task, run, summaries)
     end_agent_run(db, run, "SUCCEEDED", "proposal ready for verification")
     submit_for_verification(db, task, worker_id=worker_id, summary=f"agent proposal after {len(observations)} actions")
-    verify(db, task, worker_id, run.agent_run_id)
+    verify(db, task, worker_id, run.agent_run_id, prior=verified)
 
 
 def agent_persona(db, task: PlanTask) -> str:
@@ -389,7 +421,11 @@ def execute(db, task: PlanTask, worker_id: str) -> PlanTask:
     db.commit()
     try:
         if task.owner_type == "AGENT":
-            _agent_loop(db, task, worker_id)
+            mode = lean.mode_for(task)
+            if mode:
+                lean.run(db, task, worker_id, mode)
+            else:
+                _agent_loop(db, task, worker_id)
         else:
             if task.task_type not in ("TEST",) and not task.verification.get("command"):
                 # human-owned work: the worker parks it for the human owner instead of pretending to do it

@@ -91,7 +91,7 @@ def _models(db) -> dict[str, ModelRegistry]:
 def test_routing_invariants_hold_across_the_matrix(fleet, domain, constraint):
     db, models = fleet["db"], _models(fleet["db"])
     name, task_class, risk, context, output, caps = domain
-    cname, data_class, multiplier, extra = constraint
+    _constraint, data_class, multiplier, extra = constraint
     req = RouteRequest(project_id=fleet["project_id"], stage=f"matrix-{name}", task_class=task_class, risk_class=risk,
                        data_class=data_class, capabilities=caps + ([extra] if extra else []),
                        required_context_tokens=context * multiplier, max_output_tokens=output)

@@ -77,6 +77,42 @@ def test_ollama_provider_posts_to_local_endpoint(monkeypatch):
     assert result["response"] == "ok"
 
 
+def _captured_ollama_body(monkeypatch, **infer_kwargs) -> dict:
+    sent: dict = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"response": "{}"}
+
+    def fake_post(url, json, timeout):
+        sent.update(json)
+        return Response()
+
+    monkeypatch.setattr("src.st_app.providers.httpx.post", fake_post)
+    OllamaAdapter().infer("hello", "qwen3:4b", **infer_kwargs)
+    return sent
+
+
+def test_structured_ollama_calls_do_not_think_by_default(monkeypatch):
+    monkeypatch.delenv("OLLAMA_THINK", raising=False)
+    body = _captured_ollama_body(monkeypatch, max_output_tokens=2048, response_schema={"type": "object"})
+    assert body["think"] is False and body["options"]["num_predict"] == 2048
+    assert body["keep_alive"] == "30m"  # the model stays loaded between an agent's steps
+
+
+def test_thinking_gets_its_own_budget_so_the_json_answer_is_never_truncated(monkeypatch):
+    # Live run: with OLLAMA_THINK=true, qwen3 spent the whole 2048-token budget reasoning; every reply was cut off.
+    monkeypatch.setenv("OLLAMA_THINK", "True")
+    monkeypatch.setenv("OLLAMA_THINK_TOKENS", "3000")
+    body = _captured_ollama_body(monkeypatch, max_output_tokens=2048, response_schema={"type": "object"})
+    assert "think" not in body and body["options"]["num_predict"] == 5048
+    free_text = _captured_ollama_body(monkeypatch, max_output_tokens=500)
+    assert free_text["options"]["num_predict"] == 500  # unstructured calls are unchanged
+
+
 def test_sandbox_records_restricted_process_fallback(monkeypatch, tmp_path):
     class Completed:
         returncode = 0
