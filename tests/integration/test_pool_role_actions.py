@@ -39,7 +39,7 @@ def test_reviewer_takes_the_next_claim_and_queue_empties():
         tenant.run(service.take_next_claim, "claimant")  # not a reviewer
 
 
-def test_escalation_goes_to_a_senior_with_notes_hidden_from_the_claimant():
+def test_escalated_claim_is_taken_by_another_owner_with_notes_hidden_from_the_claimant():
     tenant = make_tenant("Escalate")
     view = _manual_claim(tenant)
     reviewer = next(n for n, a in tenant.actors.items() if a.user_id == view["assigned_reviewers"][0])
@@ -47,8 +47,8 @@ def test_escalation_goes_to_a_senior_with_notes_hidden_from_the_claimant():
     escalated = tenant.run(service.escalate_claim, reviewer, view["claim_id"], reason="Needs a senior opinion",
                            expected_version=view["state_version"])
     assert escalated["status"] == "ESCALATED"
-    with pytest.raises(PoolError):  # plain reviewers do not take escalations
-        tenant.run(service.take_next_claim, "reviewer2" if reviewer == "reviewer1" else "reviewer1")
+    with pytest.raises(PoolError):  # claimants never take claims from the queue
+        tenant.run(service.take_next_claim, "claimant")
     taken = tenant.run(service.take_next_claim, "senior1")
     assert taken["claim_id"] == view["claim_id"]
     decided = tenant.run(service.decide, "senior1", view["claim_id"], outcome="REJECT", rationale="Not causal",
@@ -59,15 +59,15 @@ def test_escalation_goes_to_a_senior_with_notes_hidden_from_the_claimant():
     assert kinds == ["note", "escalation", "flag"]
     assert "notes" not in tenant.run(service.get_claim, "claimant", view["claim_id"])
     with pytest.raises(PoolError):
-        tenant.run(service.add_claim_note, "reviewer2", view["claim_id"], text="x", flag=True)  # only audit/admin flag
+        tenant.run(service.add_claim_note, "claimant", view["claim_id"], text="x", flag=True)  # only owners flag
 
 
-def test_approver_returns_a_policy_to_its_author_who_resubmits():
+def test_owner_returns_a_policy_which_is_resubmitted():
     tenant = make_tenant("Policy")
     draft = tenant.run(service.create_policy_draft, "author", "Returned", default_policy_config(SYNTHETIC_RATE_CARD))
     submitted = tenant.run(service.submit_policy, "author", draft["policy_version_id"], draft["state_version"])
-    with pytest.raises(PoolError):
-        tenant.run(service.return_policy, "author", draft["policy_version_id"], submitted["state_version"])
+    with pytest.raises(PoolError):  # claimants never touch policies
+        tenant.run(service.return_policy, "claimant", draft["policy_version_id"], submitted["state_version"])
     returned = tenant.run(service.return_policy, "approver", draft["policy_version_id"], submitted["state_version"])
     assert returned["state"] == "DRAFT" and returned["policy_version_id"] != draft["policy_version_id"]
     again = tenant.run(service.submit_policy, "author", returned["policy_version_id"], returned["state_version"])

@@ -117,6 +117,9 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
   const [lastExport, setLastExport] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const canFile = isOwner;
+  // Connecting a provider is the project owner's decision (the server requires OWNER).
+  const isProjectOwner = role === "OWNER";
+  const [copied, setCopied] = useState(false);
   const [claimType, setClaimType] = useState("");
   const [categories, setCategories] = useState<string[]>(["AC_RESULTS", "USAGE", "FAILURE_ATTRIBUTION", "USER_FEEDBACK"]);
   const [modelCalls, setModelCalls] = useState<"ALL" | "LINKED">("ALL");
@@ -174,6 +177,21 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
       setSigningKey(await api<SigningKey>("/api/v1/pool/core-signing-key"));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Unable to read the Core signing key", true);
+    }
+  };
+
+  const connectDemo = async () => {
+    if (!projectId) return;
+    setBusy(true);
+    try {
+      const created = await api<Integration>(`/api/v1/projects/${projectId}/pool-integrations/demo`, { method: "POST" });
+      setSelectedIntegration(created.integration_id);
+      onNotify("Connected to the demo provider. You can file claims now.");
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Connecting the demo provider failed", true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -327,9 +345,21 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
             ))}
           </div>
         )}
-        {isOwner && (
+        {isOwner && !isProjectOwner && integrations.length === 0 && (
+          <p className="muted-text">Only the project owner can connect a provider. Ask them to open Insurance and connect one.</p>
+        )}
+        {isProjectOwner && integrations.every((i) => i.status !== "ACTIVE") && (
+          <div className="btn-row">
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void connectDemo()}>
+              Connect the demo provider
+            </button>
+            <span className="field-hint">One click, development only: wires this project to the simulated provider
+              running in this server and funds its pool. Use the form below for any other provider.</span>
+          </div>
+        )}
+        {isProjectOwner && (
           <details>
-            <summary className="muted-text">Connect a simulated provider</summary>
+            <summary className="muted-text">Connect a provider by hand</summary>
             <div className="btn-row">
               <button type="button" className="btn-secondary" onClick={() => void showSigningKey()}>
                 Show Core export key for the provider
@@ -339,21 +369,39 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
               <pre className="code-block">{`issuer: ${signingKey.issuer}\nkey_id: ${signingKey.key_id}\nalg: ${signingKey.alg}\npublic_key: ${signingKey.public_key}`}</pre>
             )}
             <form className="inline-form" onSubmit={connect}>
+              <p className="field-hint">Steps: 1) click "Show Core export key" above; 2) in the provider portal, as the
+                pool owner, open Integrations → Create integration and paste that key; 3) copy the values it returns
+                into these fields.</p>
               <div className="field-row">
-                <input className="field" name="provider_name" placeholder="Provider name" required />
-                <input className="field" name="provider_base_url" placeholder="Provider base URL" required />
+                <label className="field-label">Provider name
+                  <input className="field" name="provider_name" placeholder="Provider name" required />
+                  <span className="field-hint">Any label you will recognise, e.g. Demo Insurance Pool</span></label>
+                <label className="field-label">Provider base URL
+                  <input className="field" name="provider_base_url" placeholder="Provider base URL" required />
+                  <span className="field-hint">The provider portal's API address, e.g. http://127.0.0.1:8000</span></label>
               </div>
               <div className="field-row">
-                <input className="field" name="provider_org_id" placeholder="Provider org id" required />
-                <input className="field" name="provider_integration_id" placeholder="Provider integration id" required />
+                <label className="field-label">Provider org id
+                  <input className="field" name="provider_org_id" placeholder="Provider org id" required />
+                  <span className="field-hint">Provider portal → Integrations → the new row (provider_org_id)</span></label>
+                <label className="field-label">Provider integration id
+                  <input className="field" name="provider_integration_id" placeholder="Provider integration id" required />
+                  <span className="field-hint">Provider portal → Integrations → the new row (integration_id)</span></label>
               </div>
               <div className="field-row">
-                <input className="field" name="client_ref" placeholder="Client reference" required />
-                <input className="field" name="callback_key_id" placeholder="Callback key id" required />
+                <label className="field-label">Client reference
+                  <input className="field" name="client_ref" placeholder="Client reference" required />
+                  <span className="field-hint">The client reference you typed when creating the integration</span></label>
+                <label className="field-label">Callback key id
+                  <input className="field" name="callback_key_id" placeholder="Callback key id" required />
+                  <span className="field-hint">Shown once after Create integration (callback_key_id)</span></label>
               </div>
-              <input className="field" name="callback_public_key" placeholder="Callback public key (base64)" required />
-              <input className="field" name="service_token" type="password" placeholder="Integration service token"
-                     autoComplete="off" required />
+              <label className="field-label">Callback public key (base64)
+                  <input className="field" name="callback_public_key" placeholder="Callback public key (base64)" required />
+                  <span className="field-hint">Shown once after Create integration (callback_public_key)</span></label>
+              <label className="field-label">Integration service token
+                  <input className="field" name="service_token" placeholder="Integration service token" required type="password" autoComplete="off" />
+                  <span className="field-hint">Provider portal → People: the integration service identity's token, shown once when created</span></label>
               <label className="checkbox-row">
                 <input name="ack" type="checkbox" required />
                 <span>I understand this is an internal simulation with simulated credits only</span>
@@ -393,7 +441,9 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
         ) : !canFile ? (
           <p className="muted-text">Only project owners and admins file claims. You can follow the status of claims about your tasks below.</p>
         ) : !selectedIntegration ? (
-          <p className="muted-text">An active provider connection is required.</p>
+          <p className="muted-text">An active provider connection is required: {isProjectOwner
+            ? "use \"Connect the demo provider\" above."
+            : "ask the project owner to connect one (Insurance → Provider connections)."}</p>
         ) : (
           <>
             <div className="claim-options">
@@ -467,6 +517,14 @@ export function PoolClaimPanel({ session, activeProject, activeTask: openTask, t
                   One-time claim token, shown once. Use it in the provider portal to file the claim before {new Date(lastExport.expires_at).toLocaleString()}.
                 </p>
                 <pre className="code-block">{lastExport.claim_token}</pre>
+                <div className="btn-row">
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => {
+                    void navigator.clipboard?.writeText(lastExport.claim_token).then(() => setCopied(true));
+                  }}>{copied ? "Copied" : "Copy claim token"}</button>
+                  <a className="btn-secondary btn-sm" href="/provider" target="_blank" rel="noreferrer">Open the provider portal</a>
+                </div>
+                <p className="field-hint">Next: sign in to the provider portal as a claimant, open File a claim and paste
+                  this token. The claim's status comes back here automatically.</p>
               </div>
             )}
           </>

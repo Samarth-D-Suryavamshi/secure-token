@@ -230,30 +230,20 @@ def test_unassigned_reviewer_stale_version_and_claimant_self_review_are_refused(
     assert _code(exc) == "STALE_STATE_VERSION"
 
 
-def test_reserve_ratio_above_ten_percent_needs_two_people_and_conflict_escalates():
-    tenant = make_tenant("TwoPerson", monthly_limit=Decimal("1.0"))  # 0.18 debit = 18% of limit
+def test_large_claims_go_to_manual_review_and_one_owner_decides():
+    tenant = make_tenant("OneOwner", monthly_limit=Decimal("1.0"))  # 0.18 debit = 18% of limit
     claim = file_claim(tenant)
     assert claim["status"] == "MANUAL_REVIEW"
     view = tenant.run(service.get_claim, "admin", claim["claim_id"])
-    assert view["requires_two_person"] and len(view["assigned_reviewers"]) == 2
     names = {a.user_id: n for n, a in tenant.actors.items()}
-    first, second = (names[r] for r in view["assigned_reviewers"])
-    pending = tenant.run(service.decide, first, claim["claim_id"], outcome="APPROVE", rationale="ok",
-                         evidence_refs=["AC-1"], expected_version=view["state_version"])
-    assert pending["quorum"] == "PENDING" and pending["status"] == "MANUAL_REVIEW"
-    with pytest.raises(PoolError) as exc:  # the same reviewer cannot vote twice
-        tenant.run(service.decide, first, claim["claim_id"], outcome="APPROVE", rationale="again",
+    owner = names[view["assigned_reviewers"][0]]
+    assert "PROVIDER_ORG_OWNER" in tenant.actor(owner).roles
+    final = tenant.run(service.decide, owner, claim["claim_id"], outcome="APPROVE", rationale="ok",
+                       evidence_refs=["AC-1"], expected_version=view["state_version"])
+    assert final["quorum"] == "FINAL" and final["status"] == "SETTLEMENT_PENDING"
+    with pytest.raises(PoolError):  # decided once; a second decision is refused
+        tenant.run(service.decide, owner, claim["claim_id"], outcome="APPROVE", rationale="again",
                    evidence_refs=["AC-1"], expected_version=view["state_version"])
-    assert _code(exc) == "DUPLICATE_VOTE"
-    conflict = tenant.run(service.decide, second, claim["claim_id"], outcome="REJECT", rationale="disagree",
-                          evidence_refs=["AC-1"], expected_version=view["state_version"])
-    assert conflict["quorum"] == "CONFLICT" and conflict["status"] == "ESCALATED"
-    escalated = tenant.run(service.get_claim, "admin", claim["claim_id"])
-    senior = names[escalated["assigned_reviewers"][0]]
-    assert senior.startswith("senior") and senior not in (first, second)
-    final = tenant.run(service.decide, senior, claim["claim_id"], outcome="APPROVE", rationale="senior decides",
-                       evidence_refs=["AC-1"], expected_version=escalated["state_version"])
-    assert final["status"] == "SETTLEMENT_PENDING"
 
 
 def test_insufficient_reserve_blocks_without_partial_settlement_then_recovers():
@@ -294,7 +284,7 @@ def test_parallel_settlement_posts_exactly_one_ledger_pair():
 
 
 # ------------------------------------------------------------------ appeals
-def test_appeal_excludes_original_decider_and_changed_outcome_compensates():
+def test_appeal_is_decided_by_one_owner_and_changed_outcome_compensates():
     tenant = make_tenant("Appeal")
     claim = file_claim(tenant, payload_for(tenant, **{"failure.attribution_certainty": "PROBABLE"}))
     view = tenant.run(service.get_claim, "admin", claim["claim_id"])
@@ -304,17 +294,12 @@ def test_appeal_excludes_original_decider_and_changed_outcome_compensates():
                evidence_refs=["AC-1"], expected_version=view["state_version"])
     appeal = tenant.run(service.submit_appeal, "claimant", claim["claim_id"], grounds="Failure was model-caused",
                         idempotency_key="appeal-1")
-    reviewers = [names[r] for r in appeal["assigned_reviewers"]]
-    assert len(reviewers) == 2 and original not in reviewers and any(r.startswith("senior") for r in reviewers)
-    with pytest.raises(PoolError) as exc:
-        tenant.run(service.vote_appeal, original, appeal["appeal_id"], outcome="UPHELD", rationale="mine",
+    with pytest.raises(PoolError):  # the claimant never decides their own appeal
+        tenant.run(service.vote_appeal, "claimant", appeal["appeal_id"], outcome="CHANGED", rationale="mine",
                    expected_version=appeal["state_version"])
-    assert _code(exc) == "SELF_REVIEW_FORBIDDEN"
-    first = tenant.run(service.vote_appeal, reviewers[0], appeal["appeal_id"], outcome="CHANGED",
+    decider = names[appeal["assigned_reviewers"][0]]
+    final = tenant.run(service.vote_appeal, decider, appeal["appeal_id"], outcome="CHANGED",
                        rationale="evidence supports", expected_version=appeal["state_version"])
-    assert first["quorum"] == "PENDING"
-    final = tenant.run(service.vote_appeal, reviewers[1], appeal["appeal_id"], outcome="CHANGED",
-                       rationale="agree", expected_version=appeal["state_version"])
     assert final["status"] == "CHANGED"
     after = tenant.run(service.get_claim, "admin", claim["claim_id"])
     assert after["status"] == "APPEAL_CHANGED" and after["credit_quantity"] == 48_000
@@ -339,19 +324,20 @@ def test_appeal_window_is_72_hours_inclusive():
 
 
 # ------------------------------------------------------------------ policy separation of duties
-def test_policy_author_cannot_approve_and_activation_requires_approval():
+def test_owner_writes_approves_and_activates_policies_in_order():
     tenant = make_tenant("Policy", with_policy=False)
     from src.st_app.pool.fixtures import SYNTHETIC_RATE_CARD
     from src.st_app.pool.rules import default_policy_config
     draft = tenant.run(service.create_policy_draft, "author", "P", default_policy_config(SYNTHETIC_RATE_CARD))
-    with pytest.raises(PoolError) as exc:
+    with pytest.raises(PoolError) as exc:  # a draft cannot go live before it is submitted and approved
         tenant.run(service.activate_policy, "admin", draft["policy_version_id"], draft["state_version"])
     assert _code(exc) == "INVALID_STATE"
     submitted = tenant.run(service.submit_policy, "author", draft["policy_version_id"], draft["state_version"])
-    tenant.actors["author"].roles.add("POLICY_APPROVER")  # even holding both roles, the author cannot approve
-    with pytest.raises(PoolError) as exc:
-        tenant.run(service.approve_policy, "author", draft["policy_version_id"], submitted["state_version"])
-    assert _code(exc) == "SELF_REVIEW_FORBIDDEN"
+    approved = tenant.run(service.approve_policy, "author", draft["policy_version_id"], submitted["state_version"])
+    assert approved["state"] == "APPROVED"  # the owner approves their own draft (two roles only)
+    with pytest.raises(PoolError) as exc:  # claimants never write policies
+        tenant.run(service.create_policy_draft, "claimant", "X", default_policy_config(SYNTHETIC_RATE_CARD))
+    assert _code(exc) == "FORBIDDEN"
     bad = default_policy_config(SYNTHETIC_RATE_CARD) | {"score_threshold": "0.700"}
     with pytest.raises(PoolError) as exc:
         tenant.run(service.create_policy_draft, "author", "Loose", bad)
@@ -361,41 +347,47 @@ def test_policy_author_cannot_approve_and_activation_requires_approval():
 
 
 # ------------------------------------------------------------------ mandatory list: remaining items
-def test_auditor_is_read_only():
-    tenant = make_tenant("Auditor")
-    claim = file_claim(tenant, payload_for(tenant, **{"failure.attribution_certainty": "PROBABLE"}))
-    view = tenant.run(service.get_claim, "auditor", claim["claim_id"])  # can read everything
-    assert "gates" in view
+def test_claimant_sees_dashboard_and_own_ledger_but_runs_nothing():
+    tenant = make_tenant("Claimant")
+    claim = file_claim(tenant)
+    other = file_claim(tenant, payload_for(tenant), claimant="claimant2")
+    tenant.run(service.settle, "ledger", claim["claim_id"])
+    assert tenant.run(service.list_reserves, "claimant")  # the pool dashboard
+    rows = tenant.run(service.list_ledger, "claimant")
+    assert rows and {r["claim_id"] for r in rows} == {claim["claim_id"]}
+    assert other["claim_id"] not in {r["claim_id"] for r in rows}
+    view = tenant.run(service.get_claim, "claimant", claim["claim_id"])
     attempts = [
-        lambda: tenant.run(service.decide, "auditor", claim["claim_id"], outcome="APPROVE", rationale="x",
-                           evidence_refs=["a"], expected_version=view["state_version"]),
-        lambda: tenant.run(service.assign_reviewer, "auditor", claim["claim_id"], tenant.actor("reviewer1").user_id),
-        lambda: tenant.run(service.settle, "auditor", claim["claim_id"]),
-        lambda: tenant.run(service.replenish_reserve, "auditor", tenant.reserve_id, Decimal(1), "a"),
-        lambda: tenant.run(service.create_policy_draft, "auditor", "x", {}),
+        lambda: tenant.run(service.assign_reviewer, "claimant", claim["claim_id"], tenant.actor("reviewer1").user_id),
+        lambda: tenant.run(service.settle, "claimant", claim["claim_id"]),
+        lambda: tenant.run(service.replenish_reserve, "claimant", tenant.reserve_id, Decimal(1), "a"),
+        lambda: tenant.run(service.create_policy_draft, "claimant", "x", {}),
+        lambda: tenant.run(service.list_users, "claimant"),
+        lambda: tenant.run(service.list_audit, "claimant"),
     ]
     for attempt in attempts:
         with pytest.raises(PoolError) as exc:
             attempt()
         assert _code(exc) == "FORBIDDEN"
+    assert view["claim_id"] == claim["claim_id"]
 
 
-def test_claimant_cannot_review_their_own_claim():
+def test_claimants_cannot_be_made_reviewers_or_decide_claims():
     tenant = make_tenant("SelfReview")
-    tenant.actors["claimant"].roles.add("CLAIM_REVIEWER")  # same person holds both roles
     from src.st_app.pool.auth import grant_role
-    with tenant_scope(tenant.org_id) as db:
-        grant_role(db, tenant.actor("owner"), tenant.actor("claimant").user_id, "CLAIM_REVIEWER")
+    for retired in ("CLAIM_REVIEWER", "POOL_ADMIN", "POOL_AUDITOR", "POLICY_AUTHOR"):
+        with tenant_scope(tenant.org_id) as db, pytest.raises(PoolError) as exc:
+            grant_role(db, tenant.actor("owner"), tenant.actor("claimant").user_id, retired)
+        assert _code(exc) == "INVALID_INPUT"
     claim = file_claim(tenant, payload_for(tenant, **{"failure.attribution_certainty": "PROBABLE"}))
     view = tenant.run(service.get_claim, "admin", claim["claim_id"])
-    assert tenant.actor("claimant").user_id not in view["assigned_reviewers"]  # never auto-assigned
+    assert tenant.actor("claimant").user_id not in view["assigned_reviewers"]
     with pytest.raises(PoolError) as exc:
         tenant.run(service.assign_reviewer, "admin", claim["claim_id"], tenant.actor("claimant").user_id)
     assert _code(exc) == "SELF_REVIEW_FORBIDDEN"
-    with pytest.raises(PoolError) as exc:
+    with pytest.raises(PoolError):
         tenant.run(service.decide, "claimant", claim["claim_id"], outcome="APPROVE", rationale="mine",
                    evidence_refs=["AC-1"], expected_version=view["state_version"])
-    assert _code(exc) == "SELF_REVIEW_FORBIDDEN"
 
 
 def test_reconciliation_detects_ledger_drift_and_negative_reserve_is_impossible():
@@ -412,13 +404,3 @@ def test_reconciliation_detects_ledger_drift_and_negative_reserve_is_impossible(
                    {"r": tenant.reserve_id})
 
 
-def test_two_person_review_keeps_an_independent_senior_for_escalation():
-    """Regression: the second slot used to draw from all reviewer roles, so random id ordering could put
-    both seniors on a claim and leave a conflict escalation with no independent senior (claim stranded)."""
-    for index in range(8):  # ids are random per tenant; eight orderings make the old behaviour fail reliably
-        tenant = make_tenant(f"SeniorSpare{index}", monthly_limit=Decimal("1.0"))
-        claim = file_claim(tenant)
-        view = tenant.run(service.get_claim, "admin", claim["claim_id"])
-        roles = {name: a for name, a in tenant.actors.items()}
-        seniors = {roles["senior1"].user_id, roles["senior2"].user_id}
-        assert len(seniors & set(view["assigned_reviewers"])) == 1

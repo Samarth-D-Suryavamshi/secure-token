@@ -31,6 +31,7 @@ from ..crypto_primitives import (
 from . import rules
 from .auth import PoolError, ProviderActor, audit
 from .models import (
+    OWNER_DUTIES,
     TERMINAL_CLAIM_STATES,
     AppealDecision,
     ClaimantCreditAccount,
@@ -197,8 +198,7 @@ def approve_policy(db: Session, actor: ProviderActor, version_id: str, expected_
     actor.require("POLICY_APPROVER")
     version = _policy_version(db, version_id, lock=True)
     _check_version(version, expected_version)
-    if version.author_id == actor.user_id:
-        raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "A policy author cannot approve their own policy")
+    # The owner writes and approves policies (two roles only); both steps stay recorded in the audit trail.
     if version.state != "SUBMITTED":
         raise PoolError(409, "INVALID_STATE", "Only submitted policies can be approved")
     if canonical_hash(version.config_json) != version.policy_hash:
@@ -216,8 +216,7 @@ def return_policy(db: Session, actor: ProviderActor, version_id: str, expected_v
     actor.require("POLICY_APPROVER")
     version = _policy_version(db, version_id, lock=True)
     _check_version(version, expected_version)
-    if version.author_id == actor.user_id:
-        raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "A policy author cannot review their own policy")
+    # The owner may return their own draft for rework.
     if version.state != "SUBMITTED":
         raise PoolError(409, "INVALID_STATE", "Only submitted policies can be returned")
     version.state, version.disabled_at = "DISABLED", utcnow()
@@ -415,8 +414,8 @@ def reserve_view(reserve: PoolReserve) -> dict:
 
 
 def list_reserves(db: Session, actor: ProviderActor) -> list[dict]:
-    """Every client's reserve cycles with claims paid out of them: the pool balance as the provider sees it."""
-    actor.require("POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR", "SENIOR_REVIEWER", "SYSTEM_LEDGER")
+    """Every client's reserve cycles with claims paid out of them: the pool dashboard (owner and claimants)."""
+    actor.require("POOL_ADMIN", "PROVIDER_ORG_OWNER", "POOL_AUDITOR", "SENIOR_REVIEWER", "SYSTEM_LEDGER", "CLAIMANT")
     out = []
     for reserve in db.scalars(select(PoolReserve).order_by(PoolReserve.client_ref, PoolReserve.cycle_start.desc())):
         paid = db.scalar(select(func.coalesce(func.sum(SimulatedLedgerEntry.reserve_delta), 0)).where(
@@ -742,12 +741,14 @@ def _store_routing(claim: PoolClaim, routing: rules.Routing) -> None:
 # ----------------------------------------------------------------------- assignment
 def _reviewer_candidates(db: Session, *, roles: tuple[str, ...], exclude: set[str]) -> list[dict]:
     now = utcnow()
-    grants = db.scalars(select(ProviderRoleGrant).where(ProviderRoleGrant.role.in_(roles),
+    wanted = set(roles) | ({"PROVIDER_ORG_OWNER"} if set(roles) & set(OWNER_DUTIES) else set())
+    grants = db.scalars(select(ProviderRoleGrant).where(ProviderRoleGrant.role.in_(wanted),
                                                          ProviderRoleGrant.revoked_at.is_(None))).all()
     reviewer_roles: dict[str, set[str]] = {}
     for grant in grants:
         if grant.valid_from <= now and (grant.expires_at is None or grant.expires_at > now):
-            reviewer_roles.setdefault(grant.provider_user_id, set()).add(grant.role)
+            held_roles = {grant.role} | (set(OWNER_DUTIES) if grant.role == "PROVIDER_ORG_OWNER" else set())
+            reviewer_roles.setdefault(grant.provider_user_id, set()).update(held_roles)
     candidates = []
     for reviewer_id, held in sorted(reviewer_roles.items()):
         if reviewer_id in exclude:
@@ -837,8 +838,7 @@ def assign_reviewer(db: Session, actor: ProviderActor, claim_id: str, reviewer_i
         appeal = db.get(PoolClaimAppeal, appeal_id)
         if appeal is None or appeal.claim_id != claim_id:
             raise PoolError(404, "NOT_FOUND")
-        if reviewer_id in _deciders(db, claim_id):
-            raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "Original decision makers cannot review the appeal")
+        # Owners decide appeals too, including on claims they decided: appeals are recorded separately.
     candidates = {c["reviewer_id"]: c for c in _reviewer_candidates(db, roles=REVIEWER_ROLES, exclude=set())}
     candidate = candidates.get(reviewer_id)
     if candidate is None:
@@ -1259,8 +1259,9 @@ def vote_appeal(db: Session, actor: ProviderActor, appeal_id: str, *, outcome: s
     claim = _claim_for_update(db, appeal.claim_id)          # claim lock first (lock order)
     appeal = db.execute(select(PoolClaimAppeal).where(PoolClaimAppeal.appeal_id == appeal_id)
                         .with_for_update()).scalar_one()
-    if actor.user_id in _deciders(db, claim.claim_id):
-        raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "Original decision makers cannot decide the appeal")
+    # Owners may decide the appeal of a claim they decided (two roles only); the claimant never decides.
+    if actor.user_id == claim.claimant_id:
+        raise PoolError(403, "SELF_REVIEW_FORBIDDEN", "A claimant cannot decide their own appeal")
     role = _require_assignment(db, actor, claim, appeal_id)
     if appeal.status not in ("APPEAL_REVIEW", "ESCALATED"):
         raise PoolError(409, "INVALID_STATE")
@@ -1492,9 +1493,13 @@ def list_claims(db: Session, actor: ProviderActor, status: str | None = None) ->
 
 
 def list_ledger(db: Session, actor: ProviderActor, *, limit: int = 100, offset: int = 0) -> list[dict]:
-    actor.require("POOL_AUDITOR", "POOL_ADMIN", "PROVIDER_ORG_OWNER")
-    entries = db.scalars(select(SimulatedLedgerEntry).order_by(SimulatedLedgerEntry.created_at,
-                                                               SimulatedLedgerEntry.entry_id)
+    """The owner sees the whole ledger; a claimant sees the entries of their own claims."""
+    actor.require("POOL_AUDITOR", "POOL_ADMIN", "PROVIDER_ORG_OWNER", "CLAIMANT")
+    query = select(SimulatedLedgerEntry)
+    if not actor.has("PROVIDER_ORG_OWNER", "POOL_AUDITOR", "POOL_ADMIN"):
+        own = select(PoolClaim.claim_id).where(PoolClaim.claimant_id == actor.user_id)
+        query = query.where(SimulatedLedgerEntry.claim_id.in_(own))
+    entries = db.scalars(query.order_by(SimulatedLedgerEntry.created_at, SimulatedLedgerEntry.entry_id)
                          .limit(min(limit, 500)).offset(max(offset, 0))).all()
     return [{"entry_id": e.entry_id, "account": e.account, "entry_type": e.entry_type, "claim_id": e.claim_id,
              "reserve_delta": str(e.reserve_delta), "credit_delta": e.credit_delta, "currency": e.currency,

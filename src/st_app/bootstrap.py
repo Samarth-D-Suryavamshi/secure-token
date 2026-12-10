@@ -20,10 +20,9 @@ from decimal import Decimal
 from .crypto_primitives import new_token, password_policy_violation, utcnow
 from .database import SessionLocal
 
+# Two human roles: a second owner ("admin") and two claimants, plus the two service identities.
 DEMO_ROLES = {
-    "admin": ["POOL_ADMIN"], "author": ["POLICY_AUTHOR"], "approver": ["POLICY_APPROVER"],
-    "reviewer": ["CLAIM_REVIEWER"], "reviewer2": ["CLAIM_REVIEWER"], "senior": ["SENIOR_REVIEWER"],
-    "senior2": ["SENIOR_REVIEWER"], "auditor": ["POOL_AUDITOR"], "claimant": ["CLAIMANT"],
+    "admin": ["PROVIDER_ORG_OWNER"], "claimant": ["CLAIMANT"], "claimant2": ["CLAIMANT"],
     "integration": ["INTEGRATION_SERVICE"], "ledger": ["SYSTEM_LEDGER"],
 }
 
@@ -72,7 +71,9 @@ def seed_pool_demo(domain: str = "provider.example.test") -> dict:
             with tenant_scope(org_id) as db:
                 created = create_provider_user(db, owner, email, f"{name.title()} {label.upper()}", roles,
                                                password=None if service_role else password)
-            actors[name] = ProviderActor(org_id, created["provider_user_id"], created["kind"], set(roles))
+            with tenant_scope(org_id) as db:
+                held = set(roles) if service_role else active_roles(db, org_id, created["provider_user_id"])
+            actors[name] = ProviderActor(org_id, created["provider_user_id"], created["kind"], held)
             if service_role:
                 tokens[name] = created["service_token"]
             else:
@@ -82,11 +83,11 @@ def seed_pool_demo(domain: str = "provider.example.test") -> dict:
             with tenant_scope(_org) as db:
                 return fn(db, _actors[who], *args, **kwargs)
 
-        draft = run(service.create_policy_draft, "author", "Default simulated coverage",
+        draft = run(service.create_policy_draft, "admin", "Default simulated coverage",
                     default_policy_config(SYNTHETIC_RATE_CARD))
         vid = draft["policy_version_id"]
-        submitted = run(service.submit_policy, "author", vid, draft["state_version"])
-        approved = run(service.approve_policy, "approver", vid, submitted["state_version"])
+        submitted = run(service.submit_policy, "admin", vid, draft["state_version"])
+        approved = run(service.approve_policy, "owner", vid, submitted["state_version"])
         run(service.activate_policy, "admin", vid, approved["state_version"])
         client_ref = f"client-{label}-{suffix}"
         now = utcnow()

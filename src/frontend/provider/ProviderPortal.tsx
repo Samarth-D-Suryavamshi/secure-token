@@ -34,38 +34,22 @@ type ProviderPerson = { provider_user_id: string; email: string; display_name: s
                         roles: string[] };
 type ProviderIntegrationRow = { integration_id: string; client_ref: string; status: string; processing_region: string;
                                 callback_url?: string | null; created_at?: string };
-const GRANTABLE = ["POOL_ADMIN", "POLICY_AUTHOR", "POLICY_APPROVER", "CLAIM_REVIEWER", "SENIOR_REVIEWER",
-                   "POOL_AUDITOR", "CLAIMANT"];
+/** Two human roles. The owner runs the pool; the claimant files claims. (Service identities are machines.) */
+const GRANTABLE = ["PROVIDER_ORG_OWNER", "CLAIMANT"];
+const OWNER_DUTIES = ["PROVIDER_ORG_OWNER", "POOL_ADMIN", "POLICY_AUTHOR", "POLICY_APPROVER", "CLAIM_REVIEWER",
+                      "SENIOR_REVIEWER", "POOL_AUDITOR"];
 type ProviderWorkspaceDef = { name: string; tagline: string; nav: { tab: Tab; label: string }[] };
 
-/** One workspace per provider role; a person holding several roles switches between them. */
+/** One workspace per provider role; a person holding both switches between them. */
 const PROVIDER_WORKSPACES: Record<string, ProviderWorkspaceDef> = {
-  CLAIMANT: { name: "Claimant", tagline: "File claims from Secure Token exports, answer reviewers and appeal decisions.",
-              nav: [{ tab: "claims", label: "My claims" }, { tab: "file", label: "File a claim" }] },
-  CLAIM_REVIEWER: { name: "Review desk", tagline: "Decide the claims assigned to you and vote on appeals.",
-                    nav: [{ tab: "claims", label: "Review queue" }] },
-  SENIOR_REVIEWER: { name: "Senior review desk", tagline: "Escalations, two-person reviews and appeals, with oversight.",
-                     nav: [{ tab: "claims", label: "Review queue" }, { tab: "reserves", label: "Pool balance" },
-                           { tab: "ledger", label: "Ledger" }, { tab: "audit", label: "Audit log" }] },
-  POLICY_AUTHOR: { name: "Policy studio", tagline: "Draft policy versions and submit them for approval.",
-                   nav: [{ tab: "policies", label: "Policy drafts" }] },
-  POLICY_APPROVER: { name: "Policy approvals", tagline: "Approve submitted policy versions (never your own).",
-                     nav: [{ tab: "policies", label: "Approval queue" }] },
-  POOL_ADMIN: { name: "Pool administration", tagline: "Assign reviewers, activate policies, fund the pool and manage people.",
-                nav: [{ tab: "claims", label: "All claims" }, { tab: "reserves", label: "Pool balance" },
-                      { tab: "policies", label: "Policies" }, { tab: "people", label: "People & roles" },
-                      { tab: "integrations", label: "Integrations" }, { tab: "ledger", label: "Ledger" },
-                      { tab: "audit", label: "Audit log" }] },
-  PROVIDER_ORG_OWNER: { name: "Organization", tagline: "Full oversight of the provider organization.",
-                        nav: [{ tab: "reserves", label: "Pool balance" }, { tab: "claims", label: "All claims" },
-                              { tab: "people", label: "People & roles" }, { tab: "integrations", label: "Integrations" },
+  PROVIDER_ORG_OWNER: { name: "Pool owner", tagline: "Run the pool: claims and appeals, policies, reserves, integrations and people.",
+                        nav: [{ tab: "claims", label: "Claims & appeals" }, { tab: "reserves", label: "Pool dashboard" },
                               { tab: "policies", label: "Policies" }, { tab: "ledger", label: "Ledger" },
+                              { tab: "integrations", label: "Integrations" }, { tab: "people", label: "People & roles" },
                               { tab: "audit", label: "Audit log" }] },
-  POOL_AUDITOR: { name: "Audit", tagline: "Read-only access to claims, policies, the ledger and the audit trail.",
-                  nav: [{ tab: "audit", label: "Audit log" }, { tab: "reserves", label: "Pool balance" },
-                        { tab: "ledger", label: "Ledger" }, { tab: "claims", label: "Claims" },
-                        { tab: "policies", label: "Policies" }, { tab: "people", label: "People" },
-                        { tab: "integrations", label: "Integrations" }] },
+  CLAIMANT: { name: "Claimant", tagline: "File claims from Secure Token exports, follow them and appeal decisions.",
+              nav: [{ tab: "claims", label: "My claims" }, { tab: "file", label: "File a claim" },
+                    { tab: "reserves", label: "Pool dashboard" }, { tab: "ledger", label: "My ledger" }] },
 };
 
 type RoleGuide = { duties: string[]; actions: string[]; limits: string[] };
@@ -73,63 +57,22 @@ type RoleGuide = { duties: string[]; actions: string[]; limits: string[] };
 /** What each provider role is responsible for, what it can do here, and what it may never do. Mirrors the
  *  server rules in pool/service.py (the server enforces every one). */
 const ROLE_GUIDE: Record<string, RoleGuide> = {
+  PROVIDER_ORG_OWNER: {
+    duties: ["Run the pool: write, approve and activate policies; decide claims and appeals; keep reserves funded.",
+             "Connect Secure Token projects (integrations) and manage the people in the organisation."],
+    actions: ["Create, submit, approve and activate policy versions", "Take the next claim and decide it (approve / partial / reject)",
+              "Ask a claimant for more information", "Decide appeals", "Add funds to a client's pool",
+              "Create and confirm integrations", "Add people as owner or claimant", "Read the ledger and the audit log"],
+    limits: ["You never decide a claim you filed yourself.", "Active policies are immutable: write a new version.",
+             "Settlement is posted by the ledger service, never by hand.", "Every decision is recorded in the audit log."],
+  },
   CLAIMANT: {
     duties: ["File a claim from the one-time claim token a Secure Token project owner or admin gives you.",
-             "Answer reviewers' information requests before the deadline.", "Appeal a decision you disagree with."],
+             "Answer the owner's information requests before the deadline.", "Appeal a decision you disagree with."],
     actions: ["File a claim", "Respond to an information request", "Open an appeal (within the appeal window)",
-              "Withdraw your own claim"],
-    limits: ["You see only your own claims, without reviewer identities or scores.",
-             "A claim token works once and expires after 48 hours.", "You cannot review or settle any claim."],
-  },
-  CLAIM_REVIEWER: {
-    duties: ["Take claims from the shared review queue (\"Take next claim\") and review them: check gates, evidence and the token calculation.",
-             "Approve, partially approve, reject or ask for more information, with a written rationale.",
-             "Vote on appeals you are assigned to."],
-    actions: ["Take the next claim from the queue", "Ask the claimant for more information",
-              "Add internal notes", "Escalate a hard claim to a senior reviewer",
-              "Decide (approve / partial / reject)", "Exclude specific model calls", "Vote on an appeal"],
-    limits: ["You never review a claim you filed or one from your own organisation account.",
-             "You cannot decide on a claim you are not assigned to.",
-             "Claims flagged two-person need a second, different reviewer."],
-  },
-  SENIOR_REVIEWER: {
-    duties: ["Handle escalations, two-person reviews and appeals.", "Oversee reviewer decisions and the ledger."],
-    actions: ["Everything a reviewer can do", "Take escalated claims from the queue",
-              "Second decision on two-person claims", "Decide appeals",
-              "Read the ledger and audit log"],
-    limits: ["You cannot second your own first decision.", "You cannot decide appeals on claims you decided originally."],
-  },
-  POLICY_AUTHOR: {
-    duties: ["Write policy versions: eligibility, rates, windows, thresholds and caps.",
-             "Submit drafts for approval."],
-    actions: ["Create a draft", "Edit your draft", "Submit for approval"],
-    limits: ["You cannot approve or activate your own policy.", "Active policies are immutable; write a new version."],
-  },
-  POLICY_APPROVER: {
-    duties: ["Check submitted policy versions against the pool's rules and approve or return them."],
-    actions: ["Approve a submitted version", "Return it to the author (they get a new draft to fix)"],
-    limits: ["You never approve a version you wrote.", "Approval does not activate it; a pool admin does."],
-  },
-  POOL_ADMIN: {
-    duties: ["Assign reviewers to claims and appeals.", "Activate approved policies.",
-             "Keep the reserve funded and watch the ledger."],
-    actions: ["Assign or reassign reviewers", "Activate a policy version", "Add funds to a client's pool",
-              "Add people and grant or remove roles", "Confirm project integrations",
-              "Add notes and flag claims", "View all claims, the ledger and the audit log"],
-    limits: ["You cannot decide claims unless you also hold a reviewer role.",
-             "Settlement is done by the ledger service, not by a person."],
-  },
-  PROVIDER_ORG_OWNER: {
-    duties: ["Own the provider organisation: its members, roles and integrations with Secure Token projects."],
-    actions: ["Add people and grant or remove any provider role", "Confirm project integrations",
-              "Add funds to a client's pool", "Full read access"],
-    limits: ["Role changes and integrations are audited.", "Same separation-of-duty rules apply if you also review."],
-  },
-  POOL_AUDITOR: {
-    duties: ["Independently check claims, policies, the ledger and the audit trail."],
-    actions: ["Read everything", "Export the audit log as CSV", "Add notes to a claim",
-              "Flag a claim for the pool admins' attention"],
-    limits: ["You cannot decide, assign or settle claims, or change any policy or ledger entry."],
+              "Withdraw your own claim", "See the pool dashboard", "See the ledger entries of your own claims"],
+    limits: ["You see only your own claims and ledger rows.", "A claim token works once and expires after 48 hours.",
+             "You cannot decide, settle or change any claim or policy."],
   },
 };
 
@@ -231,7 +174,9 @@ function ProviderWorkspace({ me, banner, setBanner, notify, fail, onSignOut }: W
   const tab: Tab | undefined = workspace?.nav.some((n) => n.tab === requestedTab) ? requestedTab! : workspace?.nav[0]?.tab;
   const [reloadKey, setReloadKey] = useState(0);
   // Actions follow the workspace you are working in, not every role you hold. The server still enforces each rule.
-  const has = (...roles: string[]) => roles.includes(activeRole);
+  // The owner workspace carries every pool duty (the server grants the owner all of them).
+  const held = activeRole === "PROVIDER_ORG_OWNER" ? OWNER_DUTIES : [activeRole];
+  const has = (...roles: string[]) => roles.some((r) => held.includes(r));
 
   return (
     <div className="gemini-shell">
@@ -875,7 +820,7 @@ function PeopleView({ has, notify, fail }: ViewProps) {
             <input className="field" name="email" type="email" placeholder="Email" aria-label="Email" required />
             <input className="field" name="password" type="password" placeholder="Initial password (12+ characters)"
                    aria-label="Initial password" minLength={12} required />
-            <select className="field" name="role" aria-label="First role" defaultValue="CLAIM_REVIEWER">
+            <select className="field" name="role" aria-label="First role" defaultValue="CLAIMANT">
               {GRANTABLE.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ").toLowerCase()}</option>)}
             </select>
             <button type="submit" className="btn-primary">Add</button>
@@ -887,14 +832,37 @@ function PeopleView({ has, notify, fail }: ViewProps) {
 }
 
 /** Secure Token projects connected to this provider. Both sides must confirm before claims can be filed. */
+type CreatedIntegration = { integration_id: string; provider_org_id: string; client_ref: string; status: string;
+                            callback_key_id: string; callback_public_key: string };
+
 function IntegrationsView({ has, notify, fail }: ViewProps) {
   const [rows, setRows] = useState<ProviderIntegrationRow[]>([]);
+  const [created, setCreated] = useState<CreatedIntegration | null>(null);
   const load = useCallback(() => providerApi<ProviderIntegrationRow[]>("/integrations").then(setRows)
     .catch((err) => fail(err, "Unable to load integrations")), [fail]);
   useEffect(() => { void load(); }, [load]);
-  const confirm = async (id: string) => {
-    try { await providerApi(`/integrations/${id}/confirm`, { method: "POST" }); notify("Integration confirmed"); await load(); }
-    catch (err) { fail(err, "Confirming failed"); }
+  const canManage = has("PROVIDER_ORG_OWNER");
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const projects = String(form.get("projects") ?? "").split(/[\s,]+/).filter(Boolean);
+    try {
+      const result = await providerApi<CreatedIntegration>("/integrations", {
+        method: "POST",
+        body: JSON.stringify({
+          core_issuer: form.get("core_issuer"), client_ref: form.get("client_ref"), allowed_project_refs: projects,
+          callback_url: form.get("callback_url") || null, core_key_id: form.get("core_key_id"),
+          core_public_key: form.get("core_public_key"),
+        }),
+      });
+      setCreated(result);
+      notify("Integration created. Copy the values below into Secure Token.");
+      await load();
+    } catch (err) { fail(err, "Creating the integration failed"); }
+  };
+  const revoke = async (id: string) => {
+    try { await providerApi(`/integrations/${id}/revoke`, { method: "POST" }); notify("Integration revoked"); await load(); }
+    catch (err) { fail(err, "Revoking failed"); }
   };
   return (
     <div className="drawer-section">
@@ -906,13 +874,48 @@ function IntegrationsView({ has, notify, fail }: ViewProps) {
             {rows.map((r) => (
               <tr key={r.integration_id}>
                 <td>{r.client_ref}</td><td>{r.processing_region}</td>
-                <td><span className={statusBadgeClass(r.status)}>{r.status.replace(/_/g, " ").toLowerCase()}</span></td>
-                <td>{r.status === "PENDING" && has("POOL_ADMIN", "PROVIDER_ORG_OWNER") && (
-                  <button type="button" className="btn-secondary btn-sm" onClick={() => void confirm(r.integration_id)}>Confirm</button>)}</td>
+                <td><span className={statusBadgeClass(r.status)}>{r.status.replace(/_/g, " ").toLowerCase()}</span>
+                  {r.status === "PENDING" && <div className="field-hint">Waiting for Secure Token: it confirms
+                    automatically when the project owner connects with these values.</div>}</td>
+                <td>{canManage && r.status !== "REVOKED" && (
+                  <button type="button" className="btn-danger btn-sm" onClick={() => void revoke(r.integration_id)}>Revoke</button>)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+      )}
+      {canManage && (
+        <details>
+          <summary className="muted-text">Create integration</summary>
+          <form className="inline-form" onSubmit={(e) => void create(e)}>
+            <label className="field-label">Core issuer
+              <input className="field" name="core_issuer" placeholder="st-core" required />
+              <span className="field-hint">Secure Token → Insurance → "Show Core export key" (issuer)</span></label>
+            <label className="field-label">Core key id
+              <input className="field" name="core_key_id" placeholder="core-..." required />
+              <span className="field-hint">Same panel (key_id)</span></label>
+            <label className="field-label">Core public key
+              <input className="field" name="core_public_key" placeholder="base64 public key" required />
+              <span className="field-hint">Same panel (public_key)</span></label>
+            <label className="field-label">Client reference
+              <input className="field" name="client_ref" placeholder="acme-web" required />
+              <span className="field-hint">A short name for this customer; its pool reserve uses it</span></label>
+            <label className="field-label">Allowed project ids
+              <input className="field" name="projects" placeholder="project id(s), comma separated" required />
+              <span className="field-hint">Secure Token → the project's Overview or URL (project_id)</span></label>
+            <label className="field-label">Callback URL (optional)
+              <input className="field" name="callback_url" placeholder="http://127.0.0.1:8000/core/v1/pool-callbacks/claim-status" />
+              <span className="field-hint">Where claim status updates are sent back to Secure Token</span></label>
+            <button type="submit" className="btn-primary">Create integration</button>
+          </form>
+        </details>
+      )}
+      {created && (
+        <div className="sub-item">
+          <strong>Copy these into Secure Token → Insurance → Connect a provider by hand</strong>
+          <pre className="code-block">{`provider_org_id: ${created.provider_org_id}\nprovider_integration_id: ${created.integration_id}\nclient_ref: ${created.client_ref}\ncallback_key_id: ${created.callback_key_id}\ncallback_public_key: ${created.callback_public_key}`}</pre>
+          <p className="field-hint">The service token is the integration service identity's token (People → shown once on creation).</p>
+        </div>
       )}
     </div>
   );

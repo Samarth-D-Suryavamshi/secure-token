@@ -28,10 +28,11 @@ from src.st_app.pool.rules import default_policy_config
 from src.st_app.pool.service import MANIFEST_VERSION
 from tests.support import TEST_PASSWORD
 
+# Two human roles: the people who used to hold operating roles are owners now (distinct people, same role).
+OWNER = ["PROVIDER_ORG_OWNER"]
 ROLE_SET = {
-    "admin": ["POOL_ADMIN"], "author": ["POLICY_AUTHOR"], "approver": ["POLICY_APPROVER"],
-    "reviewer1": ["CLAIM_REVIEWER"], "reviewer2": ["CLAIM_REVIEWER"], "senior1": ["SENIOR_REVIEWER"],
-    "senior2": ["SENIOR_REVIEWER"], "auditor": ["POOL_AUDITOR"], "claimant": ["CLAIMANT"],
+    "admin": OWNER, "author": OWNER, "approver": OWNER, "reviewer1": OWNER, "reviewer2": OWNER, "senior1": OWNER,
+    "senior2": OWNER, "auditor": OWNER, "claimant": ["CLAIMANT"],
     "claimant2": ["CLAIMANT"], "integration": ["INTEGRATION_SERVICE"], "ledger": ["SYSTEM_LEDGER"],
 }
 
@@ -91,7 +92,9 @@ def make_tenant(label: str = "A", *, monthly_limit: Decimal = Decimal(1000), fun
             created = create_user(db, owner, f"{name}-{suffix}@provider.test", f"{name} {label}", roles,
                                   password=None if roles[0] in ("INTEGRATION_SERVICE", "SYSTEM_LEDGER") else TEST_PASSWORD)
         kind = created["kind"]
-        actors[name] = ProviderActor(org_id, created["provider_user_id"], kind, set(roles))
+        with tenant_scope(org_id) as db:  # the roles the server resolves (owners hold every pool duty)
+            held = active_roles(db, org_id, created["provider_user_id"]) if kind == "HUMAN" else set(roles)
+        actors[name] = ProviderActor(org_id, created["provider_user_id"], kind, held)
         if created["service_token"]:
             tokens[name] = created["service_token"]
     issuer = f"st-core-{suffix}"

@@ -825,3 +825,82 @@ async def callback(request: Request, db: Session = Depends(get_db)):
 
     # receive_callback does blocking database work; keep it off the event loop
     return await run_in_threadpool(receive_callback, db, body if isinstance(body, dict) else {})
+
+
+def connect_demo_provider(db: Session, principal: Principal, project_id: str, send: Sender) -> dict:
+    """Development only: wire this project to the simulated provider that runs inside this API, in one step.
+
+    Does what an operator does by hand: register the integration on the provider side (as its owner), confirm it
+    with the provider's integration service, enable it in Core and open a funded reserve cycle for the project."""
+    from .deployment import is_production
+    from .pool import service as pool_service
+    from .pool.auth import ProviderActor, active_roles, create_user
+    from .pool.db import system_scope, tenant_scope
+    from .pool.models import ProviderOrganization, ProviderRoleGrant
+
+    if is_production():
+        raise _error(404, "NOT_FOUND")
+    existing = db.scalar(select(CorePoolIntegration).where(CorePoolIntegration.project_id == project_id,
+                                                            CorePoolIntegration.status == "ACTIVE"))
+    if existing is not None:
+        return integration_view(existing)
+    wanted = os.getenv("ST_DEMO_PROVIDER_ORG", "")
+    with system_scope() as pdb:
+        orgs = pdb.scalars(select(ProviderOrganization).where(ProviderOrganization.status == "ACTIVE")
+                           .order_by(ProviderOrganization.name)).all()
+    org = next((o for o in orgs if wanted and wanted in (o.provider_org_id, o.name)), None) or \
+        next((o for o in orgs if "demo" in o.name.lower()), None) or (orgs[0] if orgs else None)
+    if org is None:
+        raise _error(409, "NO_DEMO_PROVIDER", "No simulated provider exists yet: run scripts/start.ps1 -Seed first")
+    org_id = org.provider_org_id
+    with tenant_scope(org_id) as pdb:
+        grant = pdb.scalar(select(ProviderRoleGrant).where(ProviderRoleGrant.role == "PROVIDER_ORG_OWNER",
+                                                           ProviderRoleGrant.revoked_at.is_(None))
+                           .order_by(ProviderRoleGrant.valid_from))
+        if grant is None:
+            raise _error(409, "NO_DEMO_PROVIDER", "The simulated provider has no owner")
+        owner = ProviderActor(org_id, grant.provider_user_id, "HUMAN", active_roles(pdb, org_id, grant.provider_user_id))
+    tag = new_token(6).lower().replace("-", "x").replace("_", "y")
+    services: dict[str, tuple[ProviderActor, str]] = {}
+    for name, role in (("integration", "INTEGRATION_SERVICE"), ("ledger", "SYSTEM_LEDGER")):
+        with tenant_scope(org_id) as pdb:
+            created = create_user(pdb, owner, f"{name}-{tag}@service.demo.securetoken.local",
+                                  f"Demo {name} service", [role], password=None)
+        services[name] = (ProviderActor(org_id, created["provider_user_id"], "SERVICE", {role}),
+                          created["service_token"])
+    key = active_signing_key(db)
+    db.commit()
+    client_ref = f"demo-{project_id[:8]}-{tag}"
+    base = os.getenv("ST_PUBLIC_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    with tenant_scope(org_id) as pdb:
+        registered = pool_service.register_integration(
+            pdb, owner, core_issuer=ISSUER, client_ref=client_ref, allowed_project_refs=[project_id],
+            callback_url=f"{base}/core/v1/pool-callbacks/claim-status", core_key_id=key.key_id,
+            core_public_key=key.public_key)
+    with tenant_scope(org_id) as pdb:  # the provider's half of the two-sided confirmation
+        pool_service.confirm_integration(pdb, services["integration"][0], registered["integration_id"])
+    now = utcnow()
+    with tenant_scope(org_id) as pdb:
+        pool_service.open_reserve_cycle(pdb, services["ledger"][0], client_ref=client_ref, currency="SIMCUR",
+                                        monthly_limit=Decimal(5000), funding=Decimal(5000),
+                                        cycle_start=now - timedelta(days=1), cycle_end=now + timedelta(days=29))
+    for row in db.scalars(select(CorePoolIntegration).where(CorePoolIntegration.project_id == project_id)):
+        db.delete(row)  # a half-connected earlier attempt is replaced
+    db.flush()
+    view = enable_integration(db, principal, project_id, {
+        "provider_org_id": org_id, "provider_integration_id": registered["integration_id"],
+        "provider_name": org.name, "provider_base_url": base, "client_ref": client_ref,
+        "callback_key_id": registered["callback_key_id"], "callback_public_key": registered["callback_public_key"],
+        "service_token": services["integration"][1], "simulation_acknowledged": True}, send)
+    current = db.get(CorePoolIntegration, view["integration_id"])
+    if current is not None and current.status != "ACTIVE":  # both sides are confirmed in-process already
+        current.status, current.provider_confirmed_at = "ACTIVE", utcnow()
+        db.commit()
+        view = integration_view(current)
+    return view
+
+
+@router.post("/api/v1/projects/{project_id}/pool-integrations/demo")
+def connect_demo(project_id: str, principal: Principal = Depends(require_project_role("OWNER")),
+                 db: Session = Depends(get_db)):
+    return connect_demo_provider(db, principal, project_id, _send())
