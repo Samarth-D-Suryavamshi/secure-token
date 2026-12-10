@@ -1684,3 +1684,14 @@ tr.clickable:hover, tr.clickable:focus { background: var(--bg-surface-hover); ou
 /* Field hints: where to find an id or key */
 .field-hint { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .field::placeholder, input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: .8; font-style: italic; }
+
+/* Searchable dropdown */
+.combobox { position: relative; flex: 1; min-width: 240px; }
+.combobox .field { width: 100%; }
+.combobox-list { position: absolute; z-index: 40; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px; list-style: none;
+  max-height: 260px; overflow-y: auto; background: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border-medium); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+.combobox-list li { padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.combobox-list li span { color: var(--text-muted); }
+.combobox-list li.active, .combobox-list li:hover { background: var(--bg-surface-hover); }
+.combobox-list .combobox-empty { cursor: default; color: var(--text-muted); }
