@@ -47,6 +47,8 @@ show_missing = true
 
 [tool.ruff]
 target-version = "py311"
+# fixture repositories stand in for users' code; the benchmark's bug anchors depend on their exact text
+extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 ignore = ["B008", "TRY004"]
