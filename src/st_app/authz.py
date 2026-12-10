@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from .database import get_db
 from .identity import (
@@ -214,6 +215,19 @@ async def _json_body(request: Request) -> dict:
 
 
 async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -> Principal | None:
+    """Runs the blocking session and membership checks in the thread pool. Doing them on the event loop froze
+    every request under load: a loop blocked waiting for a pooled connection cannot let other requests finish and
+    return theirs (found by tests/load with 50 concurrent users)."""
+    body = await _json_body(request)  # Starlette caches the bytes; the route reads them again
+    principal = await run_in_threadpool(_enforce_core_access_sync, request, db, body)
+    if principal is not None:
+        from .cancellation import claim, current_run_id
+
+        claim(current_run_id(), principal.user_id)  # only this user may stop the run
+    return principal
+
+
+def _enforce_core_access_sync(request: Request, db: Session, body: dict) -> Principal | None:
     path = request.url.path
     method = request.method
     route = request.scope.get("route")
@@ -243,11 +257,6 @@ async def enforce_core_access(request: Request, db: Session = Depends(get_db)) -
                           email=resolved.user.email, display_name=resolved.user.display_name)
     request.state.principal = principal
     request.state.auth_session = resolved
-    from .cancellation import claim, current_run_id
-
-    claim(current_run_id(), principal.user_id)  # only this user may stop the run
-
-    body = await _json_body(request)
     for source in (request.query_params, body):
         for key in ACTOR_KEYS:
             value = source.get(key) if hasattr(source, "get") else None
