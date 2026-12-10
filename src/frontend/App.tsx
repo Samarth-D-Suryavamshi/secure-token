@@ -19,6 +19,7 @@ import { OverviewPage } from "./pages/OverviewPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { FeedbackPage } from "./pages/FeedbackPage";
 import { InboxPage } from "./pages/InboxPage";
+import { NotificationBell } from "./components/NotificationBell";
 import { StudioPage } from "./pages/StudioPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { TasksPage } from "./pages/TasksPage";
@@ -599,6 +600,8 @@ function Workspace({ session, onSessionChange }: { session: Session; onSessionCh
                 <span>{routingDecision.model_id}</span>
               </button>
             )}
+
+            <NotificationBell />
 
             <button type="button" className="btn-secondary" onClick={toggleTheme}
                     aria-label="Toggle color theme" title="Toggle color theme">
