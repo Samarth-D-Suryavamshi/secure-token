@@ -490,7 +490,7 @@ class TokenUsageSnapshot(Base):
     model_call_id: Mapped[str] = mapped_column(String(36), ForeignKey("model_call.model_call_id"), nullable=False, unique=True)
     usage_status: Mapped[str] = mapped_column(String(16), nullable=False)
     usage_provenance: Mapped[str] = mapped_column(String(32), nullable=False)
-    provider_schema_version: Mapped[str | None] = mapped_column(String(32))
+    provider_schema_version: Mapped[str | None] = mapped_column(String(128))
     input_tokens: Mapped[int | None] = mapped_column(BigInteger)
     output_tokens: Mapped[int | None] = mapped_column(BigInteger)
     total_tokens: Mapped[int | None] = mapped_column(BigInteger)

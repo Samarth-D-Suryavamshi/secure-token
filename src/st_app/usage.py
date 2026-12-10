@@ -155,7 +155,7 @@ def normalize(provider: str, payload: dict | None, *, estimated_input: int | Non
     else:
         reconciliation = "MATCHED" if reported_total == consumed else "PROVIDER_TOTAL_DIFFERS"
     return {**base, "usage_status": status, "usage_provenance": provenance,
-            "provider_schema_version": fields.get("schema"),
+            "provider_schema_version": (fields.get("schema") or None) and str(fields.get("schema"))[:128],
             "input_tokens": inp, "output_tokens": out, "total_tokens": consumed,
             "cached_input_tokens": None if invalid else values["cached"],
             "reasoning_tokens": None if invalid else values["reasoning"],
