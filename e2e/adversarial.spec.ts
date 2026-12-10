@@ -78,16 +78,21 @@ test("uploads with a fake PDF and an oversized file are refused with a reason", 
   const data = seed();
   await signIn(page, "OWNER");
   const headers = await csrfHeaders(page);
-  const fake = await page.request.post(`/api/v1/projects/${data.project_id}/inputs`, {
+  const fake = await page.request.post(`/api/v1/tasks/${data.task_id}/inputs`, {
     headers, multipart: { files: { name: "spec.pdf", mimeType: "application/pdf", buffer: Buffer.from("not a pdf") } },
   });
-  expect(fake.status()).toBeGreaterThanOrEqual(400);
-  expect(fake.status()).toBeLessThan(500);
-  const big = await page.request.post(`/api/v1/projects/${data.project_id}/inputs`, {
+  // a batch upload answers per file: the request succeeds, each bad file is REJECTED with a reason
+  expect(fake.status()).toBe(201);
+  const [fakeRow] = (await fake.json()) as { status: string; rejection_reason: string }[];
+  expect(fakeRow.status).toBe("REJECTED");
+  expect(fakeRow.rejection_reason).toContain("does not match");
+  const big = await page.request.post(`/api/v1/tasks/${data.task_id}/inputs`, {
     headers, multipart: { files: { name: "big.txt", mimeType: "text/plain", buffer: Buffer.alloc(30 * 1024 * 1024, 97) } },
   });
-  expect(big.status()).toBeGreaterThanOrEqual(400);
-  expect(big.status()).toBeLessThan(500);
+  expect(big.status()).toBe(201);
+  const [bigRow] = (await big.json()) as { status: string; rejection_reason: string }[];
+  expect(bigRow.status).toBe("REJECTED");
+  expect(bigRow.rejection_reason).toContain("larger than 25 MB");
 });
 
 test("a stale or missing snapshot never blocks handoff with an unexplained error", async ({ page }) => {
