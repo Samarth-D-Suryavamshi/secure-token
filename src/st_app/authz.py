@@ -43,6 +43,7 @@ UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Reachable without a Core session. Provider and callback namespaces authenticate themselves.
 PUBLIC_PATHS = {
     "/api/health",
+    "/api/health/ready",
     "/api/v1/auth/login",
     "/api/v1/auth/register",
     "/api/v1/auth/password-reset/request",

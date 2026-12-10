@@ -12,11 +12,19 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, NoResultFound, SQLAlchemyError
+from sqlalchemy.exc import (
+    DataError,
+    IntegrityError,
+    NoResultFound,
+    OperationalError,
+    SQLAlchemyError,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
 from .artifact_routes import router as artifact_router
@@ -180,6 +188,39 @@ async def conflict_handler(_request: Request, _exc: IntegrityError):
                          "code": "CONFLICT"}, status_code=409)
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_handler(_request: Request, exc: RequestValidationError):
+    """FastAPI's default echoes the raw input back; input with a lone surrogate (\ud800) then cannot be encoded
+    and the 422 became a 500. Return the location, message and type only, ASCII-escaped."""
+    import json as _json
+
+    from fastapi.responses import Response
+
+    errors = [{"loc": list(e.get("loc", ())), "msg": str(e.get("msg", "")), "type": str(e.get("type", ""))}
+              for e in exc.errors()]
+    first = errors[0] if errors else {"loc": [], "msg": "invalid request"}
+    where = ".".join(str(p) for p in first["loc"] if p != "body")
+    message = f"{where}: {first['msg']}" if where else first["msg"]
+    return Response(_json.dumps({"detail": errors, "code": "VALIDATION_FAILED", "message": message},
+                                ensure_ascii=True, default=str), status_code=422,
+                    media_type="application/json")
+
+
+@app.exception_handler(DataError)
+async def bad_value_handler(_request: Request, _exc: DataError):
+    # A value the database cannot store or compare (NUL byte, out-of-range number): the client's input, not a 500
+    return JSONResponse({"detail": "Error:INVALID_VALUE: a value in the request is not valid",
+                         "code": "INVALID_VALUE"}, status_code=422)
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(PoolTimeoutError)
+async def database_unavailable_handler(_request: Request, _exc: Exception):
+    # Database down, restarting, or every pooled connection busy: tell the client to retry, never a bare 500
+    return JSONResponse({"detail": "Error:DATABASE_UNAVAILABLE: the service is busy or restarting; retry shortly",
+                         "code": "DATABASE_UNAVAILABLE"}, status_code=503, headers={"Retry-After": "5"})
+
+
 @app.exception_handler(IdentityError)
 async def identity_exception_handler(_request: Request, exc: IdentityError):
     return JSONResponse({"detail": f"Error:{exc.code}", "code": exc.code, "message": exc.message},
@@ -265,6 +306,19 @@ def require_version_owner(db: Session, version: RequirementVersion, user_id: str
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "baseline": "2.0"}
+
+
+@app.get("/api/health/ready")
+def ready() -> JSONResponse:
+    """Readiness for load balancers: 200 only when the database answers."""
+    from .database import engine
+
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+    except SQLAlchemyError:
+        return JSONResponse({"status": "unavailable", "database": "down"}, status_code=503)
+    return JSONResponse({"status": "ready", "database": "ok"})
 
 
 @app.get("/api/tools/registry")
