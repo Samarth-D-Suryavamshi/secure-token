@@ -32,10 +32,24 @@ def estimate_tokens(text: str) -> int:
     return (len(text.encode("utf-8")) + 3) // 4
 
 
+# Every provider speaking the OpenAI chat-completions schema (the free-tier hosts included). Before this list
+# existed, groq/cerebras/openrouter/github/huggingface replies were read as empty text and never succeeded.
+OPENAI_SHAPED = frozenset({"openai", "mistral", "deepseek", "vllm", "openai_compatible", "groq", "cerebras",
+                           "openrouter", "github", "huggingface"})
+_OTHER_SCHEMAS = frozenset({"anthropic", "gemini", "ollama"})
+
+
+def _openai_shaped(provider: str, payload: dict | None) -> bool:
+    """Known OpenAI-compatible provider, or any other unknown provider whose reply has ``choices``."""
+    provider = provider.lower()
+    return provider in OPENAI_SHAPED or (provider not in _OTHER_SCHEMAS and isinstance(payload, dict)
+                                         and "choices" in payload)
+
+
 def _extract(provider: str, payload: dict | None) -> tuple[dict | None, dict]:
     """Return (raw usage block, fields) for the provider's documented response schema."""
     payload = payload or {}
-    if provider in ("openai", "mistral", "deepseek", "vllm", "openai_compatible"):
+    if _openai_shaped(provider, payload):
         usage = payload.get("usage")
         if not isinstance(usage, dict):
             return None, {}
@@ -153,7 +167,7 @@ def normalize(provider: str, payload: dict | None, *, estimated_input: int | Non
 def response_text(provider: str, payload: dict) -> str:
     """Extract the generated text for each provider's response schema (empty string if absent)."""
     provider = provider.lower()
-    if provider in ("openai", "mistral", "deepseek", "vllm", "openai_compatible"):
+    if _openai_shaped(provider, payload):
         choices = payload.get("choices") or []
         return ((choices[0].get("message") or {}).get("content") or "") if choices else ""
     if provider == "anthropic":

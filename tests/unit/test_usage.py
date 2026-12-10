@@ -79,3 +79,17 @@ def test_response_text_per_provider():
     assert response_text("anthropic", {"content": [{"type": "text", "text": "a"}, {"type": "tool_use"}]}) == "a"
     assert response_text("gemini", {"candidates": [{"content": {"parts": [{"text": "b"}]}}]}) == "b"
     assert response_text("openai", {"choices": []}) == ""
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("provider", ["groq", "cerebras", "openrouter", "github", "huggingface", "some-new-host"])
+def test_openai_compatible_free_hosts_are_read(provider):
+    """Regression: replies from the free-tier hosts were read as empty text, so they could never succeed."""
+    from src.st_app.usage import normalize, response_text
+    payload = {"choices": [{"message": {"content": "hello"}}],
+               "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}
+    assert response_text(provider, payload) == "hello"
+    usage = normalize(provider, payload)
+    assert usage["input_tokens"] == 10 and usage["output_tokens"] == 2
