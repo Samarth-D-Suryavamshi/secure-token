@@ -79,6 +79,27 @@ def test_sign_out_stops_only_your_own_work(ctx):
         assert row.cancel_requested_at is not None or row.state == "CANCELLED"
 
 
+def test_owner_sign_out_does_not_stop_a_plan_a_teammate_started_on_their_task(ctx):
+    """Regression (adversarial e2e): sign-out used to stop every plan on tasks the user created."""
+    teammate = user_client(app, "Teammate").user_id
+    with SessionLocal() as db:
+        agent = AgentIdentity(project_id=ctx["project_id"], agent_name=f"c-{uuid4().hex[:5]}",
+                              agent_type="CONTEXT_CURATOR", created_by_user_id=ctx["owner"])
+        db.add(agent)
+        db.flush()
+        plan = h.create_plan(db, ctx["task_id"], [h.TaskSpec(task_key="look", title="look", task_type="DISCOVERY",
+                                                              role="CONTEXT_CURATOR", objective="look", owner_type="AGENT",
+                                                              owner_id=agent.agent_id)],
+                             created_by_user_id=teammate, actor_role="OWNER")
+        h.activate_plan(db, plan.plan_id, actor_id=teammate)
+        db.commit()
+        assert all(p not in stop_user_work(db, ctx["owner"])
+                   for p in db.scalars(select(PlanTask.plan_task_id).where(PlanTask.plan_id == plan.plan_id)))
+        db.commit()
+        assert len(stop_user_work(db, teammate)) == 1
+        db.commit()
+
+
 def test_logout_reports_and_running_work_endpoint():
     user = user_client(app, "Logger out")
     assert user.get("/api/v1/me/running-work").json() == {"running_tasks": 0}

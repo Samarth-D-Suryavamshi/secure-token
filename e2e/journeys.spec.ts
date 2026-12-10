@@ -25,7 +25,9 @@ test("OWNER changes a member's role and the change applies on the member's next 
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText("MFA on")).toBeVisible();
   rememberTotp("OWNER", secret);
+  page.once("dialog", (dialog) => void dialog.accept()); // "Signing out stops N running tasks" when there are any
   await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByPlaceholder("Email")).toBeVisible(); // sign-out finished before signing in again
   await signIn(page, "OWNER"); // new session: password + authenticator code, no step-up yet
 
   await openPage(page, "Team & roles");

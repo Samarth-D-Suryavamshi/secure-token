@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -2002,8 +2003,25 @@ def reevaluate_review(
     return successor
 
 
+_GENERATING: set[str] = set()
+_GENERATING_LOCK = threading.Lock()
+
+
 @app.post("/api/tasks/{task_id}/generate-documents")
 def generate_task_documents(task_id: str, db: Session = Depends(get_db)):
+    """One generation per task at a time: a double click or a second tab gets 409 instead of paying twice."""
+    with _GENERATING_LOCK:
+        if task_id in _GENERATING:
+            raise HTTPException(409, "documents are already being generated for this task; wait for them to finish")
+        _GENERATING.add(task_id)
+    try:
+        return _generate_task_documents(task_id, db)
+    finally:
+        with _GENERATING_LOCK:
+            _GENERATING.discard(task_id)
+
+
+def _generate_task_documents(task_id: str, db: Session):
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(404, "task not found")

@@ -3,13 +3,14 @@ import { openPage, Role, seed, signIn } from "./helpers";
 
 // Each role gets its own console: different pages, names and order (rbac.consoleFor).
 const CONSOLES: Record<Role, string[]> = {
-  OWNER: ["Overview", "Agent workspace", "Task board", "Approvals", "Projects", "Team & roles", "Agents",
-          "Usage & spend", "Security", "Feedback", "Insurance"],
-  ADMIN: ["Overview", "Task board", "Approvals queue", "Agent workspace", "Team", "Agents", "Usage", "Security",
-          "Feedback", "Insurance", "Projects"],
-  MEMBER: ["Agent workspace", "Home", "My tasks", "Reviews & plans", "My usage", "My feedback", "Team directory",
-           "Agents", "Projects"],
-  VIEWER: ["Overview", "Tasks", "Artifacts & snapshots", "Usage", "My feedback", "Projects"],
+  OWNER: ["Overview", "Agent workspace", "Task board", "Approvals", "Studio", "Projects", "Team & roles", "Agents",
+          "Usage & spend", "Security", "Feedback", "Escalations", "Insurance"],
+  ADMIN: ["Overview", "Task board", "Approvals queue", "Agent workspace", "Studio", "Team", "Agents", "Usage",
+          "Security", "Feedback", "Escalations", "Insurance", "Projects"],
+  MEMBER: ["Agent workspace", "Home", "Studio", "My tasks", "Reviews & plans", "My usage", "My feedback",
+           "Reports & appeals", "Team directory", "Agents", "Projects"],
+  VIEWER: ["Overview", "Task threads", "Designs", "Tasks", "Artifacts & snapshots", "Usage", "My feedback",
+           "Reports & requests", "Projects"],
 };
 
 for (const role of Object.keys(CONSOLES) as Role[]) {

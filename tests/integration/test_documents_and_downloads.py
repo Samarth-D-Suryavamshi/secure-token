@@ -5,6 +5,8 @@ import io
 import re
 import zipfile
 
+import pytest
+
 from src.st_app import doc_service, main, spec_service
 from src.st_app.input_text import extract
 from tests.support import ActorClient
@@ -151,3 +153,19 @@ def test_declared_command_checks_can_be_run(tmp_path):
     assert ran.status_code == 200, ran.text
     results = ran.json()["results"]
     assert len(results) == 1 and results[0]["criterion_code"] == "AC-01"  # file checks need no run
+
+
+def test_a_second_generation_while_one_runs_is_refused(monkeypatch):
+    """Regression (adversarial e2e): double clicks used to start several paid generations for one task."""
+    from fastapi import HTTPException
+
+    from src.st_app import main as main_module
+
+    main_module._GENERATING.add("busy-task")
+    try:
+        with pytest.raises(HTTPException) as exc:
+            main_module.generate_task_documents("busy-task", None)  # type: ignore[arg-type]
+        assert exc.value.status_code == 409
+    finally:
+        main_module._GENERATING.discard("busy-task")
+    assert "busy-task" not in main_module._GENERATING

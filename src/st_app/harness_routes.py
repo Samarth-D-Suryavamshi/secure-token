@@ -221,15 +221,14 @@ def stop_task(task_id: str, principal: Principal = Depends(require_project_role(
 
 
 def stop_user_work(db: Session, user_id: str) -> list[str]:
-    """Sign-out stops the user's work: every agent step still queued or running on a task this user started.
-    The flag is in the database, so workers in any process stop at their next check."""
+    """Sign-out stops the user's work: every agent step still queued or running in a plan this user started
+    (not plans a teammate started on the user's task). The flag is in the database, so workers in any process
+    stop at their next check."""
     from .harness_models import TERMINAL_STATES
-    from .models import Task
 
     stopped: list[str] = []
     rows = db.scalars(select(PlanTask).join(ExecutionPlan, ExecutionPlan.plan_id == PlanTask.plan_id)
-                      .join(Task, Task.task_id == ExecutionPlan.task_id)
-                      .where(Task.user_id == user_id, PlanTask.state.notin_(TERMINAL_STATES),
+                      .where(ExecutionPlan.created_by_user_id == user_id, PlanTask.state.notin_(TERMINAL_STATES),
                              PlanTask.cancel_requested_at.is_(None))
                       .with_for_update(of=PlanTask)).all()
     for row in rows:
@@ -243,13 +242,12 @@ def stop_user_work(db: Session, user_id: str) -> list[str]:
 
 @router.get("/api/v1/me/running-work")
 def running_work(principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    """How many of the caller's tasks have agent steps still queued or running (the sign-out warning)."""
+    """How many tasks have agent steps still running in plans the caller started (the sign-out warning)."""
     from .harness_models import TERMINAL_STATES
-    from .models import Task
 
     task_ids = db.scalars(select(ExecutionPlan.task_id).join(PlanTask, PlanTask.plan_id == ExecutionPlan.plan_id)
-                          .join(Task, Task.task_id == ExecutionPlan.task_id)
-                          .where(Task.user_id == principal.user_id, PlanTask.state.notin_(TERMINAL_STATES))
+                          .where(ExecutionPlan.created_by_user_id == principal.user_id,
+                                 PlanTask.state.notin_(TERMINAL_STATES))
                           .distinct()).all()
     return {"running_tasks": len(task_ids)}
 
