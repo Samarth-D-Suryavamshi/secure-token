@@ -26,6 +26,8 @@ In two more terminals:
 ```powershell
 npm run dev                                                      # web app on http://127.0.0.1:5173
 .\.venv\Scripts\python.exe -m src.st_app.worker --worker-id w1   # runs the agents
+# or several workers that restart on a crash and deliver notifications:
+pwsh scripts/run_workers.ps1 -Count 3
 ```
 
 Sign in with an account from [`docs/USERS_INFO.md`](docs/USERS_INFO.md) (development only). The provider portal is

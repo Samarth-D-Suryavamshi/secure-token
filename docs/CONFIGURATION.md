@@ -10,7 +10,8 @@ All settings are environment variables. For local runs they are read from `.env`
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | `postgresql+psycopg://secure_token:secure_token_dev_only@127.0.0.1:5432/secure_token` | PostgreSQL (the only supported database) |
-| `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, `DATABASE_CONNECT_TIMEOUT`, `DATABASE_STATEMENT_TIMEOUT_MS` | driver defaults | Connection pool tuning |
+| `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW` | `10`, `20` | Connections per API or worker process (30 at peak). Sized for 50 concurrent users (tested in `tests/load`); keep the sum across processes under PostgreSQL's `max_connections` (100 by default) |
+| `DATABASE_POOL_TIMEOUT`, `DATABASE_CONNECT_TIMEOUT`, `DATABASE_STATEMENT_TIMEOUT_MS` | `30`, `10`, `30000` | Waits; a request that cannot get a connection in time gets `503 DATABASE_UNAVAILABLE` with `Retry-After` |
 | `TEST_DATABASE_URL` | local Compose DB | Tests (isolated schemas) |
 
 ## Models and research
@@ -64,7 +65,8 @@ All settings are environment variables. For local runs they are read from `.env`
 | `ST_GIT_AUTOCOMMIT` | `true` | Commit merged agent changes on `st/task-<id>` (never pushed) |
 | `ST_ALLOW_UNSANDBOXED` | `false` | Allow commands without Docker (development only, unsafe) |
 | `ST_SANDBOX_IMAGE` | `python:3.11-slim` | Docker image agent commands run in |
-| `ST_ALLOW_LOCAL_SERVICES` | `false` | Let owners/admins start registered local services (real processes on this machine) |
+| `ST_ALLOW_LOCAL_SERVICES` | `false` | Let owners/admins start registered local services (real processes on this machine). Refused at startup when `ST_ENV=production` |
+| `ST_MAX_CALL_SECONDS` | `900` | Longest a single model call may hold its task's lease; after this the lease lapses and recovery hands the task to another worker |
 | `ST_SERVICE_LOG_ROOT` | `.st_services` | Where local service output is logged |
 
 ## Pool

@@ -8,7 +8,12 @@
 | Integration | pytest + real PostgreSQL | `tests/integration/` | API and services end to end: identity and RBAC, requirements, snapshots, review, artifacts, harness and agents (stubbed gateway), quality, context, Pool (RLS, signatures, settlement, retention), claim preview |
 | Frontend unit | Vitest + Testing Library | `src/frontend/**/*.test.tsx` | Pages, RBAC map, workflow panel |
 | Browser journeys | Playwright | `e2e/` | Real browser against a real API and worker in a throwaway schema: role consoles and use-case journeys |
+| Load | pytest + real uvicorn + PostgreSQL | `tests/load/` | 50 users at once (sign-in, projects, tasks, lists), 20 members writing one project, 100 parallel failed logins: no 5xx, no lost writes, no cross-user leaks, p95 < 10 s |
+| Concurrency | pytest + threads | `tests/integration/test_worker_concurrency.py`, `test_notifications.py` | 10 workers racing for tasks (unique claims, cap of 3 per project), 6 parallel outbox dispatchers (each event once) |
+| Security sweep | pytest | `tests/integration/test_idor_sweep.py` | Every route with an id in its path (100+), called as an outsider and anonymously against a real project: nothing succeeds, leaks or 500s |
+| Failure injection | pytest | `tests/integration/test_failure_injection.py` | Database outage and pool exhaustion (503), malformed and hostile bodies, NUL bytes, garbage ids: never a 500 |
 | Live capability | `scripts/capability_run.py` | — | One real task through a real model (optional) |
+| Token benchmark | `scripts/benchmark.py` | — | Baseline single agent vs ST on the same cases and model; results in `TOKEN_BENCHMARK.md` |
 
 Integration tests create isolated PostgreSQL schemas and drop them afterwards; set `TEST_DATABASE_URL` to use a
 dedicated database. Model calls are stubbed, so no API keys are needed. Git auto-commit is off under pytest unless
@@ -25,7 +30,11 @@ pwsh scripts/check.ps1                 # everything: ruff, mypy, pytest, tsc, es
 $env:ST_RUN_E2E="1"; pwsh scripts/check.ps1   # plus Playwright
 ```
 
-## Latest results (2026-12-09)
+## Latest results
+
+See the bottom of [STATUS.md](STATUS.md) for the most recent full run.
+
+### 2026-12-09
 
 | Check | Result |
 |---|---|

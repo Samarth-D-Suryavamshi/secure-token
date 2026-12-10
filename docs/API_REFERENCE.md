@@ -8,6 +8,29 @@ Base URL `http://127.0.0.1:8000`. Interactive docs: `/docs` (Swagger) and `/redo
   403 = role or step-up missing (`REAUTHENTICATION_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`), 409 = state conflict,
   410 = retired route.
 - Roles: OWNER / ADMIN / MEMBER / VIEWER per project ([SECURITY.md](SECURITY.md)).
+- 422 validation errors: `{"detail": [{"loc", "msg", "type"}], "code": "VALIDATION_FAILED", "message": "name: Field required"}`
+  (the raw input is never echoed). A value the database cannot hold is `422 INVALID_VALUE`.
+- 503 `DATABASE_UNAVAILABLE` with `Retry-After: 5` when the database is down or every connection is busy.
+- A path, query or body `user_id` (or other actor field) naming someone other than the signed-in user is
+  `403 ACTOR_MISMATCH`.
+
+## Health
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/health` | Liveness; no database access |
+| GET | `/api/health/ready` | Readiness: 200 when the database answers, else 503 |
+
+## Notifications — `/api/v1/notifications`
+
+In-app notifications for the signed-in user, fed by the transactional outbox (delivered by the worker).
+Kinds: `escalation.raised`, `escalation.changed`, `budget.alert`, `task.failed`, `review.decided`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/v1/notifications?unread_only=&limit=` | `{"unread": n, "items": [...]}`, newest first, limit ≤ 200 |
+| POST | `/api/v1/notifications/{id}/read` | Mark one read; another user's id is 404 |
+| POST | `/api/v1/notifications/read-all` | `{"marked": n}` |
 
 ## Identity, team and agents — `/api/v1`
 

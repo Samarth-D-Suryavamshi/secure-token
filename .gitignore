@@ -29,3 +29,4 @@ test-results/
 playwright-report/
 e2e/.totp.json
 .st_mail/
+logs/
