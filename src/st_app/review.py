@@ -159,6 +159,11 @@ def decide(db: Session, *, task_id: str, object_type: str, object_id: str, objec
         db.flush()
     except IntegrityError as error:
         raise HarnessError("STALE_REVIEW_STATE", "another decision was recorded first") from error
+    from .outbox import emit
+
+    emit(db, "review.decided", project_id=project_id,
+         payload={"task_id": task_id, "decision": decision, "object_type": object_type,
+                  "actor_user_id": actor_user_id, "reason": reason[:500]})
     return row
 
 

@@ -20,6 +20,7 @@ from .escalation_models import Escalation, EscalationEvent
 from .identity import audit
 from .identity_models import ProjectMembership
 from .models import ModelCall, Project, TokenUsageSnapshot, UserAccount, utcnow
+from .outbox import emit
 
 RAISE_TIER = {"VIEWER": "ADMIN", "MEMBER": "ADMIN", "REVIEWER": "ADMIN", "ADMIN": "OWNER"}
 OPEN_STATES = ("OPEN", "ACKNOWLEDGED")
@@ -77,7 +78,9 @@ def raise_escalation(db: Session, *, project_id: str, user_id: str, role: str, k
     _event(db, esc, actor_id=user_id, actor_role=role, action="RAISE", from_state=None, from_tier=None, note=None)
     audit(db, "ESCALATION_RAISED", "escalation", esc.escalation_id, actor_id=user_id, project_id=project_id,
           metadata={"kind": kind, "tier": tier})
-    _notify(db, esc, f"New {kind.lower().replace('_', ' ')}")
+    headline = f"New {kind.lower().replace('_', ' ')}"
+    _notify(db, esc, headline)
+    _emit_raised(db, esc, headline)
     return esc
 
 
@@ -127,7 +130,18 @@ def act(db: Session, esc: Escalation, *, user_id: str, role: str, action: str, n
           metadata={"state": esc.state, "tier": esc.tier})
     if action == "ESCALATE":
         _notify(db, esc, "Escalated to you")
+        _emit_raised(db, esc, "Escalated to you")
+    if action != "COMMENT":
+        emit(db, "escalation.changed", project_id=esc.project_id,
+             payload={"escalation_id": esc.escalation_id, "kind": esc.kind, "state": esc.state, "tier": esc.tier,
+                      "raised_by": esc.raised_by, "actor_id": user_id, "note": note})
     return esc
+
+
+def _emit_raised(db: Session, esc: Escalation, headline: str) -> None:
+    emit(db, "escalation.raised", project_id=esc.project_id,
+         payload={"escalation_id": esc.escalation_id, "tier": esc.tier, "raised_by": esc.raised_by,
+                  "subject": esc.subject, "headline": headline})
 
 
 def _grant_requested_role(db: Session, esc: Escalation, *, granted_by_role: str) -> None:
@@ -208,6 +222,7 @@ def check_budget(db: Session, project_id: str) -> None:
                                 f"used in {status['month']}. Central model calls stop at 100%.")
         audit(db, "BUDGET_ALERT", "project", project_id, actor_id=None, actor_type="SYSTEM", project_id=project_id,
               metadata=status)
+        emit(db, "budget.alert", project_id=project_id, payload=dict(status))
 
 
 # ===================================================================== exports

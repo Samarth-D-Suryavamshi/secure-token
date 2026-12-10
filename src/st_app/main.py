@@ -30,6 +30,7 @@ from .database import get_db, verify_migrations
 from .evaluation import evaluate_execution
 from .generation_routes import router as generation_router
 from .harness_routes import router as harness_router
+from .notifications import router as notifications_router
 from .quality_routes import router as quality_router
 from .review_routes import router as review_router
 from .role_ops_routes import router as role_ops_router
@@ -207,6 +208,7 @@ app.include_router(services_router)
 app.include_router(role_ops_router)
 app.include_router(generation_router)
 app.include_router(retired_router)
+app.include_router(notifications_router)
 
 
 @app.exception_handler(RunCancelled)

@@ -154,6 +154,13 @@ def transition(db: Session, task: PlanTask, to_state: str, *, actor_type: str, a
         _release_dependents(db, task, actor_id)
     elif to_state in ("FAILED", "CANCELLED", "SKIPPED"):
         _block_descendants(db, task, actor_id)
+    if to_state in ("FAILED", "BUDGET_EXHAUSTED"):
+        from .outbox import emit
+
+        plan = db.get(ExecutionPlan, task.plan_id)
+        emit(db, "task.failed", project_id=task.project_id,
+             payload={"plan_task_id": task.plan_task_id, "task_id": plan.task_id if plan else None,
+                      "title": task.title, "state": to_state, "reason": (reason or failure_code or "")[:500]})
     if to_state in TERMINAL_STATES:
         release_locks(db, task, "TASK_" + to_state)
         _maybe_close_plan(db, task.plan_id)

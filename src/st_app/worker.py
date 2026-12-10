@@ -539,6 +539,18 @@ def run_once(worker_id: str, project_id: str | None = None) -> dict:
         return {"claimed": task.plan_task_id, "state": task.state, "recovered": recovered}
 
 
+def dispatch_events() -> dict:
+    """Deliver due outbox events (notifications). A failure here never stops the worker from running tasks."""
+    from .outbox import dispatch_once
+
+    try:
+        with SessionLocal() as db:
+            return dispatch_once(db)
+    except SQLAlchemyError:
+        log.warning("outbox dispatch failed; will retry next cycle", exc_info=True)
+        return {"dispatched": 0, "failed": 0, "dead": 0}
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Secure Token harness worker")
     parser.add_argument("--worker-id", required=True)
@@ -547,6 +559,7 @@ def main(argv=None) -> None:
     parser.add_argument("--idle-seconds", type=float, default=5.0)
     args = parser.parse_args(argv)
     while True:
+        dispatch_events()
         result = run_once(args.worker_id, args.project_id)
         print(json.dumps(result))
         if args.once:
