@@ -19,7 +19,7 @@
 ├── scripts/                 start, check, seed, reset, capability run
 ├── schemas/                 JSON schemas for structured model output
 ├── contracts/               JSON task contract
-├── st-specs/                The 17 original design specifications (00–16)
+├── st-specs/                The 17 original design specifications (local only, git-ignored)
 ├── docs/                    This documentation
 ├── docker-compose.yml       postgres, api, worker, pool-outbox
 ├── sandbox/Dockerfile       image for sandboxed commands (ST_SANDBOX_IMAGE)

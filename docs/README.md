@@ -5,7 +5,7 @@ someone who has never seen the project: read them in the order below and you wil
 it is designed, what data it collects and where that data lives, how requests and model calls are routed, how the
 agents work, and how to run, test and operate it.
 
-The original design specifications (17 chapters, `00`–`16`) live in [`../st-specs`](../st-specs). The docs here
+The original design specifications (17 chapters, `00`–`16`) are kept privately (`st-specs/`, not in this repository). The docs here
 explain how those specs were implemented and where the implementation differs; [STATUS.md](STATUS.md) maps every
 spec to its state.
 

@@ -77,4 +77,4 @@ must run as a role allowed to `CREATE ROLE`. To rebuild a broken local database 
 | [API](docs/API_REFERENCE.md) · [Configuration](docs/CONFIGURATION.md) · [Project structure](docs/PROJECT_STRUCTURE.md) | Reference |
 | [Status](docs/STATUS.md) · [Decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP_SPEC.md) | Spec status, limitations, design decisions (ADRs), what is planned |
 
-The original design specifications are in [`st-specs/`](st-specs).
+The original design specifications (`st-specs/`, chapters 00–16) are kept privately and are not part of this repository.
