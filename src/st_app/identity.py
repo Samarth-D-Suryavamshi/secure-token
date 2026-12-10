@@ -54,7 +54,8 @@ LOGIN_WINDOW = timedelta(minutes=15)
 IP_FAILURE_LIMIT = 30
 AGENT_GRANT_MAX = timedelta(hours=2)
 DEFAULT_AGENT_TOOLS = ["read_file", "list_directory", "search_code", "inspect_diff"]
-MUTATING_TOOLS = {"create_file", "modify_file", "apply_patch"}
+from .tool_names import MUTATING_TOOLS
+
 COMMAND_TOOLS = {"run_command", "run_tests"}
 ROLE_RANK = {"VIEWER": 0, "REVIEWER": 1, "MEMBER": 1, "ADMIN": 2, "OWNER": 3}
 

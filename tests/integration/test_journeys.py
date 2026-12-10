@@ -511,6 +511,59 @@ def test_uc4_build_journey_researches_designs_builds_tests_and_verifies(tmp_path
     assert run_unittests(team["repo"]) == 0
 
 
+class FileOpsEngineer(ScriptedEngineer):
+    """Builds the module the long way round, the way an agent that drafts and tidies up would: a directory, a draft
+    file, an exact edit, a move into place, and a scratch file it creates and deletes."""
+
+    def decide(self, prompt: str) -> dict:
+        objective = _section(prompt, "# Task\n", "\nAllowed tools")
+        if objective.startswith("Implement module todo"):
+            draft = TODO_APP.replace('"""Command-line todo list persisted to a JSON file."""', '"""DRAFT"""')
+            return {"actions": [
+                {"tool": "make_directory", "arguments": {"path": "todo"}},
+                {"tool": "create_file", "arguments": {"path": "todo/__init__.py", "content": ""}},
+                {"tool": "create_file", "arguments": {"path": "todo/notes.tmp", "content": "scratch"}},
+                {"tool": "create_file", "arguments": {"path": "todo/draft_app.py", "content": draft}},
+                {"tool": "edit_file", "arguments": {"path": "todo/draft_app.py", "old_text": '"""DRAFT"""',
+                                                    "new_text": '"""Command-line todo list persisted to a JSON file."""'}},
+                {"tool": "move_file", "arguments": {"source": "todo/draft_app.py", "destination": "todo/app.py"}},
+                {"tool": "delete_file", "arguments": {"path": "todo/notes.tmp"}}],
+                "summary": "drafted, edited, moved into place and cleaned up", "done": True}
+        return super().decide(prompt)
+
+
+def test_uc4b_agents_create_edit_move_and_delete_files_and_the_merge_reflects_it(tmp_path, engineer):
+    engineer(FileOpsEngineer())
+    team = onboard(tmp_path, "greenfield")
+    seeded = seed_task(team, "Build a command-line todo app with add, list and done, persisted to JSON, with tests.",
+                       {"task_category": "NEW_PRODUCT", "modules": ["todo"], "verification_command": VERIFY},
+                       [("AC-1", "add/list/done work"), ("AC-2", "automated tests pass")])
+    approve_snapshot_and_artifacts(team, seeded)
+    provision_agents(team, ["CONTEXT_CURATOR", "PLANNER", "IMPLEMENTER", "TESTER"], seeded["task_id"])
+    plan = auto_plan(team, seeded["task_id"], who="owner")
+    rows = drive(team, seeded["task_id"], plan["plan_id"])
+    assert all(r.state == "SUCCEEDED" for r in rows.values()), {k: (r.state, r.failure_code) for k, r in rows.items()}
+
+    todo = team["repo"] / "todo"
+    assert sorted(p.name for p in todo.iterdir() if p.name != "__pycache__") == ["__init__.py", "app.py"]
+    assert "DRAFT" not in (todo / "app.py").read_text() and run_unittests(team["repo"]) == 0
+    with SessionLocal() as db:
+        mutations = db.execute(text(
+            "SELECT tool_name, file_path, change_type FROM tool_mutation WHERE task_id = :t ORDER BY recorded_at"),
+            {"t": seeded["task_id"]}).all()
+        merged = db.execute(text(
+            "SELECT changed_files FROM merge_record mr JOIN plan_task pt ON pt.plan_task_id = mr.plan_task_id "
+            "WHERE pt.plan_id = :p AND pt.task_key = 'impl-todo' AND mr.status = 'MERGED'"), {"p": plan["plan_id"]}).scalar()
+    tools_used = {m[0] for m in mutations}
+    assert {"edit_file", "move_file", "delete_file"} <= tools_used
+    assert ("move_file", "todo/draft_app.py", "DELETED") in mutations and ("move_file", "todo/app.py", "ADDED") in mutations
+    # Only the net effect reaches the project: drafts and scratch files never get merged.
+    assert sorted(c["path"] for c in merged) == ["todo/__init__.py", "todo/app.py"]
+    feed = team["member"].get(f"/api/v1/tasks/{seeded['task_id']}/agent-feed").json()
+    targets = [a.get("target") for item in feed["items"] for a in item.get("actions") or []]
+    assert "todo/draft_app.py -> todo/app.py" in targets
+
+
 # ------------------------------------------------------------------ UC5: failure, retry, correction
 def test_uc5_a_wrong_patch_fails_verification_and_the_bounded_retry_recovers(tmp_path, engineer):
     model = engineer(ScriptedEngineer(wrong_first_fix=True))

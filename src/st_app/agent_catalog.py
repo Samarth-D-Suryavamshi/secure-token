@@ -21,10 +21,11 @@ from .harness_models import ACTIVE_AGENT_RUN_STATES, AGENT_ROLES, AgentRun
 from .identity import AGENT_GRANT_MAX, audit
 from .identity_models import AgentGrant, AgentIdentity
 from .models import utcnow
+from .tool_names import WRITE_TOOLS
 
 READ = ("read_file", "list_directory", "search_code", "inspect_diff", "find_symbol", "find_references",
         "index_search", "recall")
-WRITE = ("create_file", "modify_file", "apply_patch")
+WRITE = WRITE_TOOLS
 
 
 @dataclass(frozen=True)

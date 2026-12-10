@@ -233,6 +233,8 @@ def attempt_model(task: PlanTask) -> tuple[str | None, list[str]]:
 
 def _target(arguments: dict) -> str:
     """What an action points at (a path, query or command), never file contents."""
+    if arguments.get("source") and arguments.get("destination"):
+        return redact(f"{arguments['source']} -> {arguments['destination']}")[:200]
     for key in ("path", "query", "symbol", "name", "pattern", "command", "kind"):
         value = arguments.get(key)
         if value:

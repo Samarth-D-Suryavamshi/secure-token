@@ -38,6 +38,8 @@ DEBUG_CATEGORIES = {"BUG", "BUGFIX", "FIX", "DEBUG", "DEFECT", "REGRESSION"}
 CHANGE_CATEGORIES = {"CHANGE", "REFACTOR", "MIGRATION", "UPGRADE"}
 DEBUG_HINT = re.compile(r"\b(bug\w*|fix\w*|debug\w*|failing|fails?|regression|broken|crash\w*|error\w*|incorrect|"
                         r"off[- ]by[- ]one)\b")
+from .tool_names import WRITE_TOOLS
+
 READ_ONLY_TOOLS = ("read_file", "list_directory", "search_code", "find_symbol", "find_references",
                    "index_search", "recall", "remember")
 DEFAULT_VERIFY = "python -m pytest -q"
@@ -247,7 +249,7 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
                               objective=discover_goal))
         specs.append(TaskSpec(task_key=edit_key, title=steps[1][1], task_type="IMPLEMENTATION", role="IMPLEMENTER",
                               depends_on=("discover",), write_paths=tuple(fix["write_paths"]),
-                              allowed_tools=(*READ_ONLY_TOOLS, "apply_patch", "create_file", "modify_file"),
+                              allowed_tools=(*READ_ONLY_TOOLS, *WRITE_TOOLS),
                               acceptance_criteria=codes, verification=verification, **own("IMPLEMENTER"),
                               objective=fix["objective"] or f"Apply the minimal {'fix' if mode == 'DEBUG' else 'change'}"
                                                             f" for: {objective}. "
@@ -276,7 +278,7 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
             impl_keys.append(key)
             specs.append(TaskSpec(task_key=key, title=f"Implement {module['name']}", task_type="IMPLEMENTATION",
                                   role="IMPLEMENTER", depends_on=("design",), write_paths=tuple(module["write_paths"]),
-                                  allowed_tools=(*READ_ONLY_TOOLS, "create_file", "modify_file", "apply_patch"),
+                                  allowed_tools=(*READ_ONLY_TOOLS, *WRITE_TOOLS),
                                   # a compile check is not evidence for a criterion; tests/verify carry the codes
                                   verification=module_verification(module["write_paths"]),
                                   **own("IMPLEMENTER"),
@@ -284,7 +286,7 @@ def build_specs(db: Session, task_id: str, *, user_id: str, proposer: Proposer |
                                                                     f"{', '.join(module['write_paths'])} for: {objective}"))
         specs.append(TaskSpec(task_key="tests", title="Author tests", task_type="IMPLEMENTATION", role="IMPLEMENTER",
                               depends_on=tuple(impl_keys), write_paths=("tests",),
-                              allowed_tools=(*READ_ONLY_TOOLS, "create_file", "modify_file", "apply_patch"),
+                              allowed_tools=(*READ_ONLY_TOOLS, *WRITE_TOOLS),
                               acceptance_criteria=codes, verification=verification, **own("IMPLEMENTER"),
                               objective="Write automated tests under tests/ covering every acceptance criterion."))
         specs.append(_review_step("tests", objective, codes, own("REVIEWER")))

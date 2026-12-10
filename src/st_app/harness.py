@@ -62,7 +62,8 @@ DEFAULT_TASK_BUDGET = {"central_token_budget": 30_000, "local_token_budget": 15_
 RESERVE_RATIO = 0.20
 RESERVE_STAGES = ("EVALUATION", "DIAGNOSIS", "CORRECTION")
 READ_TOOLS = {n for n, t in TOOL_REGISTRY.items() if t["allowed_operation"] == "READ"}
-MUTATING_TOOLS = {"create_file", "modify_file", "apply_patch"}
+from .tool_names import MUTATING_TOOLS, mutated_paths
+
 EXEC_TOOLS = {"run_command", "run_tests"}
 ACTIVE_STATES = ("CLAIMED", "RUNNING", "VERIFYING")
 WORKSPACE_IGNORE = {".git", "node_modules", ".venv", "venv", "__pycache__", ".st_blobs", ".st_workspaces",
@@ -793,7 +794,8 @@ def run_tool(db: Session, task: PlanTask, *, worker_id: str, tool_name: str, arg
     if tool_name in MUTATING_TOOLS:
         if task.read_only:
             raise HarnessError("READ_ONLY_TASK", "read-only tasks cannot mutate", status=403)
-        verify_fence(db, task, arguments.get("path", ""), fencing_token)
+        for written in mutated_paths(tool_name, arguments):  # both ends of a move are fenced
+            verify_fence(db, task, written, fencing_token)
     charge_tool_call(db, task)
     if tool_name in KNOWLEDGE_TOOL_NAMES:  # shared memory / code index: no workspace involved
         from .agent_knowledge import run as run_knowledge

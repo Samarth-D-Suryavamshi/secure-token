@@ -82,6 +82,30 @@ class CreateFileArgs(ToolArguments):
 class ModifyFileArgs(ToolArguments):
     path: str = Field(min_length=1)
     content: str = Field(min_length=0)
+    # Optimistic concurrency: refuse to overwrite a file that changed since the agent read it.
+    expected_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+class EditFileArgs(ToolArguments):
+    path: str = Field(min_length=1)
+    old_text: str = Field(min_length=1)
+    new_text: str
+    expected_occurrences: int = Field(default=1, ge=1, le=1000)
+
+
+class DeleteFileArgs(ToolArguments):
+    path: str = Field(min_length=1)
+    expected_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+class MoveFileArgs(ToolArguments):
+    source: str = Field(min_length=1)
+    destination: str = Field(min_length=1)
+    overwrite: bool = False
+
+
+class MakeDirectoryArgs(ToolArguments):
+    path: str = Field(min_length=1)
 
 
 class PatchHunk(ToolArguments):
@@ -141,7 +165,11 @@ ARGUMENT_TYPES: dict[str, Any] = {
     "search_code": SearchCodeArgs,
     "create_file": CreateFileArgs,
     "modify_file": ModifyFileArgs,
+    "edit_file": EditFileArgs,
     "apply_patch": ApplyPatchArgs,
+    "delete_file": DeleteFileArgs,
+    "move_file": MoveFileArgs,
+    "make_directory": MakeDirectoryArgs,
     "inspect_diff": InspectDiffArgs,
     "run_command": RunCommandArgs,
     "run_tests": RunTestsArgs,
@@ -301,6 +329,28 @@ def record_mutation(
     ))
 
 
+def _writable(root: Path, path: Path) -> None:
+    """Agents never write Git metadata or excluded directories (dependencies, build output, virtualenvs)."""
+    reject_git_metadata(root, path)
+    if any(part in EXCLUDED_PARTS for part in path.relative_to(root).parts):
+        raise ToolError("Path is in an excluded directory")
+
+
+def _verify_written(path: Path, expected_hash: str | None) -> None:
+    """Effect check: the bytes on disk must be exactly what was recorded (or the file must be gone)."""
+    if expected_hash is None:
+        if path.exists():
+            raise ToolError("Verification failed: the file still exists after the operation")
+        return
+    if not path.is_file() or sha256_bytes(path.read_bytes()) != expected_hash:
+        raise ToolError("Verification failed: the file on disk does not match what was written")
+
+
+def _guard_hash(before: bytes, expected: str | None) -> None:
+    if expected is not None and sha256_bytes(before) != expected:
+        raise ToolError("The file changed since it was read (sha256 mismatch); read it again before writing")
+
+
 def tool_input_hash(tool_name: str, arguments: dict[str, Any]) -> str:
     """Identify a tool call by its validated arguments, with defaults applied."""
     parsed = ARGUMENT_TYPES[tool_name].model_validate(arguments)
@@ -373,7 +423,7 @@ def execute_tool(
     *,
     workspace_root: Path | None = None,
 ) -> dict:
-    """Run one of the nine registered tools.
+    """Run one of the registered tools (TOOL_REGISTRY).
 
     ``workspace_root`` is passed only by the harness (child 08/09) after it has re-checked the agent
     grant, path scope, lock fencing token and budget; the call then runs inside that task's isolated
@@ -424,6 +474,7 @@ def execute_tool(
                 raise ToolError("File exceeds configured size limit")
             path.write_bytes(content_bytes)
             after_hash = sha256_bytes(content_bytes)
+            _verify_written(path, after_hash)
             record_mutation(db, task, execution_id, tool_name, path.relative_to(root).as_posix(), None, after_hash, "ADDED")
             output = {
                 "path": path.relative_to(root).as_posix(),
@@ -432,13 +483,15 @@ def execute_tool(
             }
         elif tool_name == "modify_file":
             path, before = validate_existing_file(root, parsed.path)
-            reject_git_metadata(root, path)
+            _writable(root, path)
+            _guard_hash(before, parsed.expected_sha256)
             content_bytes = parsed.content.encode("utf-8")
             if len(content_bytes) > MAX_FILE_SIZE:
                 raise ToolError("File exceeds configured size limit")
             before_hash = sha256_bytes(before)
             path.write_bytes(content_bytes)
             after_hash = sha256_bytes(content_bytes)
+            _verify_written(path, after_hash)
             change_type = "UNCHANGED" if before_hash == after_hash else "MODIFIED"
             record_mutation(db, task, execution_id, tool_name, path.relative_to(root).as_posix(), before_hash, after_hash, change_type)
             output = {
@@ -464,6 +517,7 @@ def execute_tool(
             before_hash = sha256_bytes(before)
             path.write_bytes(content_bytes)
             after_hash = sha256_bytes(content_bytes)
+            _verify_written(path, after_hash)
             change_type = "UNCHANGED" if before_hash == after_hash else "MODIFIED"
             record_mutation(db, task, execution_id, tool_name, path.relative_to(root).as_posix(), before_hash, after_hash, change_type)
             output = {
@@ -473,6 +527,69 @@ def execute_tool(
                 "operation": change_type,
                 "applied_hunks": len(parsed.hunks),
             }
+        elif tool_name == "edit_file":
+            path, before = validate_existing_file(root, parsed.path)
+            _writable(root, path)
+            text = before.decode("utf-8")
+            found = text.count(parsed.old_text)
+            if found == 0:
+                raise ToolError("old_text was not found; read the file again and copy the exact text")
+            if found != parsed.expected_occurrences:
+                raise ToolError(f"old_text occurs {found} times, expected {parsed.expected_occurrences}; "
+                                "add surrounding lines to make it unique or set expected_occurrences")
+            content_bytes = text.replace(parsed.old_text, parsed.new_text).encode("utf-8")
+            if len(content_bytes) > MAX_FILE_SIZE:
+                raise ToolError("Edited file exceeds configured size limit")
+            before_hash, after_hash = sha256_bytes(before), sha256_bytes(content_bytes)
+            path.write_bytes(content_bytes)
+            _verify_written(path, after_hash)
+            change_type = "UNCHANGED" if before_hash == after_hash else "MODIFIED"
+            rel = path.relative_to(root).as_posix()
+            record_mutation(db, task, execution_id, tool_name, rel, before_hash, after_hash, change_type)
+            output = {"path": rel, "before_sha256": before_hash, "after_sha256": after_hash,
+                      "operation": change_type, "replacements": found}
+        elif tool_name == "delete_file":
+            path, before = validate_existing_file(root, parsed.path)
+            _writable(root, path)
+            _guard_hash(before, parsed.expected_sha256)
+            before_hash = sha256_bytes(before)
+            path.unlink()
+            _verify_written(path, None)
+            rel = path.relative_to(root).as_posix()
+            record_mutation(db, task, execution_id, tool_name, rel, before_hash, None, "DELETED")
+            output = {"path": rel, "before_sha256": before_hash, "operation": "DELETED"}
+        elif tool_name == "move_file":
+            source, data = validate_existing_file(root, parsed.source)
+            _writable(root, source)
+            destination, _ = validate_parent(root, parsed.destination, create_parents=True)
+            _writable(root, destination)
+            if destination == source:
+                raise ToolError("Source and destination are the same file")
+            replaced_hash = None
+            if destination.exists():
+                if not parsed.overwrite or not destination.is_file():
+                    raise ToolError("Destination exists; set overwrite to replace a file")
+                replaced_hash = sha256_bytes(destination.read_bytes())
+            digest = sha256_bytes(data)
+            source.replace(destination)
+            _verify_written(source, None)
+            _verify_written(destination, digest)
+            src_rel, dst_rel = source.relative_to(root).as_posix(), destination.relative_to(root).as_posix()
+            record_mutation(db, task, execution_id, tool_name, src_rel, digest, None, "DELETED")
+            record_mutation(db, task, execution_id, tool_name, dst_rel, replaced_hash, digest,
+                            "MODIFIED" if replaced_hash else "ADDED")
+            output = {"source": src_rel, "destination": dst_rel, "sha256": digest, "operation": "MOVED",
+                      "replaced_sha256": replaced_hash}
+        elif tool_name == "make_directory":
+            path = resolve_workspace_path(root, parsed.path)
+            _writable(root, path)
+            if path.exists() and not path.is_dir():
+                raise ToolError("A file with that name already exists")
+            existed = path.is_dir()
+            path.mkdir(parents=True, exist_ok=True)
+            if path.resolve() != path or not path.is_dir():
+                raise ToolError("Verification failed: the directory was not created inside the workspace")
+            output = {"path": path.relative_to(root).as_posix(), "operation": "EXISTS" if existed else "CREATED"}
         elif tool_name == "inspect_diff":
             path, after = validate_existing_file(root, parsed.path)
             before_lines = parsed.before.splitlines(keepends=True)
